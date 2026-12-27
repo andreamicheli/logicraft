@@ -1,0 +1,69 @@
+//! Tune: the notes of a recording of one voice, as a region has them. Notes that were changed are kept with the region's
+//! Warp data ([`crate::warp::WarpClip::notes`]); the others are found in the audio each time.
+
+use soundcraft_dsp::pitch_track::PitchTrack;
+use soundcraft_dsp::tune::{Note, notes};
+use soundcraft_model::{Session, SourceAudio, SourceId};
+use soundcraft_time::SampleRate;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+
+/// The pitch of a recording and the notes in it.
+pub struct Voice {
+    pub track: PitchTrack,
+    pub notes: Vec<Note>,
+}
+
+/// Longer recordings than this aren't analysed: the pitch is followed from the first sample to the last.
+const LONGEST_SECONDS: f64 = 600.0;
+
+/// Analysing a song takes seconds and every edit needs it: the last few are kept while their audio is there.
+static KNOWN: Mutex<Vec<(Weak<SourceAudio>, u32, Arc<Voice>)>> = Mutex::new(Vec::new());
+const KEPT: usize = 8;
+
+/// The voice in `audio`, or why it can't be had.
+pub(crate) fn voice(audio: &Arc<SourceAudio>, rate: SampleRate) -> Result<Arc<Voice>, String> {
+    let known = |list: &mut Vec<(Weak<SourceAudio>, u32, Arc<Voice>)>| {
+        list.retain(|(a, ..)| a.strong_count() > 0);
+        list.iter().find(|(a, hz, _)| *hz == rate.hz() && a.as_ptr() == Arc::as_ptr(audio)).map(|(.., v)| Arc::clone(v))
+    };
+    if let Some(v) = known(&mut KNOWN.lock().unwrap_or_else(PoisonError::into_inner)) {
+        return Ok(v);
+    }
+    let frames = soundcraft_mix::source_frames(audio);
+    if frames as f64 > LONGEST_SECONDS * rate.as_f64() {
+        return Err("Tune works on recordings of up to ten minutes; consolidate the region first".into());
+    }
+    let ch = soundcraft_mix::source_span(audio, 0, frames)?;
+    let sr = rate.as_f64() as f32;
+    let mono: Vec<f32> = (0..frames).map(|i| ch.iter().filter_map(|c| c.get(i)).sum::<f32>() / ch.len().max(1) as f32).collect();
+    let track = soundcraft_dsp::pitch_track::track(&mono, sr);
+    let attacks = soundcraft_dsp::warp::attacks(&ch, sr, 0.5);
+    let v = Arc::new(Voice { notes: notes(&track, &attacks), track });
+    let mut list = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    if list.len() >= KEPT {
+        list.remove(0);
+    }
+    list.push((Arc::downgrade(audio), rate.hz(), Arc::clone(&v)));
+    Ok(v)
+}
+
+/// The voice in a source of `s`.
+pub fn voice_of(s: &Session, source: u64) -> Result<Arc<Voice>, String> {
+    voice(s.pool.get(SourceId(source)).ok_or("its audio file is missing")?, s.sample_rate)
+}
+
+/// The notes of a source when `changed` are changed: those, and the found ones they don't take the place of.
+pub fn merged(found: &[Note], changed: &[Note]) -> Vec<Note> {
+    let replaced = |n: &Note| {
+        let middle = (n.from + n.to) * 0.5;
+        changed.iter().any(|c| c.from <= middle && middle < c.to)
+    };
+    let mut all: Vec<Note> = found.iter().copied().filter(|n| !replaced(n)).chain(changed.iter().copied()).collect();
+    all.sort_by(|a, b| a.from.total_cmp(&b.from));
+    all
+}
+
+/// The notes to keep with the region when its notes are `all`: those that are not as they were found.
+pub fn changed(found: &[Note], all: &[Note]) -> Vec<Note> {
+    all.iter().copied().filter(|n| !found.contains(n)).collect()
+}

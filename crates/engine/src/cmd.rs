@@ -61,6 +61,7 @@ pub(crate) mod track_more;
 mod track_paths;
 mod track_rename;
 mod transport;
+mod tune;
 mod video;
 pub(crate) mod view;
 mod view_more;
@@ -247,6 +248,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(midifx::specs());
         v.extend(pattern::specs());
         v.extend(loops::specs());
+        v.extend(tune::specs());
         v.extend(warp::specs());
         #[cfg(test)]
         v.extend(panic_probe::specs());

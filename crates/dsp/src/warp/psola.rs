@@ -79,6 +79,14 @@ fn lay(ch: &[Vec<f32>], marks: &[Mark], s: &Shaping<'_>, out_len: usize, read: i
         if m.voiced && used.is_some_and(|u| marks.get(u).is_some_and(|u| !u.voiced)) {
             to = to.max(s.map.out_at(m.at));
         }
+        // Where the voice goes on at its own pitch and speed, its periods drift back to where they were: from there on
+        // the result is the source.
+        let own = s.map.out_at(m.at);
+        let as_is = (s.pitch)(m.at) == 1.0 && (s.map.stretch_at(m.at) - 1.0).abs() < 1e-9;
+        if as_is && used != Some(i) {
+            let most = if m.voiced { (after - m.at) * 0.03 } else { f64::INFINITY };
+            to += (own - to).clamp(-most, most);
+        }
         let (pitch, formant) = if m.voiced { (ratio((s.pitch)(m.at)), ratio((s.formant)(m.at))) } else { (1.0, ratio((s.formant)(m.at))) };
         let again = !m.voiced && used == Some(i);
         // Grains closer together are more of them: the level stays with half the difference in power.

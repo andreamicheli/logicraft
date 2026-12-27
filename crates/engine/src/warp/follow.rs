@@ -2,6 +2,7 @@
 
 use super::render::{Job, detect};
 use super::{Clock, KEY, Layout, Place, Rendered, SAME, TRACK_KEY, TRANSIENTS_KEY, WarpClip, algorithm, set_transients, transients};
+use soundcraft_dsp::tune::Note;
 use soundcraft_dsp::warp::{Algorithm, Pin, WarpMap};
 use soundcraft_model::{Clip, ClipContent, ClipId, FileFormat, Session, SourceId, Track};
 use soundcraft_time::Samples;
@@ -147,10 +148,15 @@ impl Edit {
                     ((from - HANDLE_SECONDS * sr).max(0.0).floor(), (to + HANDLE_SECONDS * sr).min(frames).ceil())
                 };
                 let map = layout.map(span.0, span.1, new.start as f64);
-                if layout.plain(&map) {
+                let tuned = w.notes.iter().any(|n| !n.plain());
+                if layout.plain(&map) && !tuned {
                     plain(&mut w)
                 } else {
-                    let algorithm = Known { algorithm, attacks: digest(&transients(s, w.source).unwrap_or_default()) };
+                    let algorithm = Known {
+                        algorithm,
+                        attacks: digest(&transients(s, w.source).unwrap_or_default()),
+                        notes: if tuned { stamp(&w.notes) } else { 0 },
+                    };
                     let rendered = self.rendered(s, &c.name, &mut w, algorithm, &map)?;
                     let map = rendered.map();
                     let offset = map.out_at(from).round().max(0.0) as Samples;
@@ -191,7 +197,7 @@ impl Edit {
     /// The file that plays `map`: the one there is when it does, or a new one.
     fn rendered(&self, s: &mut Session, name: &str, w: &mut WarpClip, now: Known, map: &WarpMap) -> Result<Rendered, String> {
         if let Some(r) = &w.render
-            && (r.algorithm, r.attacks) == (now.algorithm, now.attacks)
+            && (r.algorithm, r.attacks, r.notes) == (now.algorithm, now.attacks, now.notes)
             && s.source(SourceId(r.source)).is_some()
             && alike(&r.map(), map)
         {
@@ -200,13 +206,20 @@ impl Edit {
         let shift = map.pins().first().map_or(0.0, |p| (-p.out).round());
         let map = WarpMap::new(map.pins().iter().map(|p| Pin { src: p.src, out: p.out + shift }));
         let end = map.pins().last().map_or(0.0, |p| p.out);
-        let job = Job { source: SourceId(w.source), algorithm: now.algorithm, len: end.round().max(1.0) as usize, map };
+        let job = Job {
+            source: SourceId(w.source),
+            algorithm: now.algorithm,
+            notes: if now.notes == 0 { Vec::new() } else { w.notes.clone() },
+            len: end.round().max(1.0) as usize,
+            map,
+        };
         let audio = job.run(s)?;
         let source = crate::io::add_source(s, &format!("{name}-Warp"), audio, None, FileFormat::Wav);
         let r = Rendered {
             source: source.0,
             algorithm: now.algorithm,
             attacks: now.attacks,
+            notes: now.notes,
             map: job.map.pins().iter().map(|p| (p.src, p.out)).collect(),
         };
         w.render = Some(r.clone());
@@ -237,6 +250,14 @@ impl Edit {
 struct Known {
     algorithm: Algorithm,
     attacks: u64,
+    notes: u64,
+}
+
+/// Stands for notes, never 0.
+fn stamp(notes: &[Note]) -> u64 {
+    let mut h = std::hash::DefaultHasher::new();
+    format!("{notes:?}").hash(&mut h);
+    (h.finish() >> 12).max(1)
 }
 
 fn digest(list: &[usize]) -> u64 {

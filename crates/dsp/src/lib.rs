@@ -24,6 +24,7 @@ pub mod pitch_track;
 pub mod plugin_activity;
 pub mod plugins;
 pub mod spectrum;
+pub mod tune;
 mod util;
 pub mod view;
 pub mod warp;

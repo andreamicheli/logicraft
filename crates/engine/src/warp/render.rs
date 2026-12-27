@@ -2,6 +2,7 @@
 
 use super::transients;
 use craft_audio::AudioBuffer;
+use soundcraft_dsp::tune::{Note, Shape};
 use soundcraft_dsp::warp::{Algorithm, Pin, WarpMap};
 use soundcraft_model::{Session, SourceAudio, SourceId};
 use std::sync::Arc;
@@ -12,6 +13,8 @@ pub(super) struct Job {
     pub(super) algorithm: Algorithm,
     /// From places in the source to samples of the result.
     pub(super) map: WarpMap,
+    /// Those that Tune changed: with any, the region is made a period of the voice at a time, whatever the algorithm.
+    pub(super) notes: Vec<Note>,
     pub(super) len: usize,
 }
 
@@ -23,6 +26,9 @@ impl Job {
         if self.len > crate::io::render_limit(channels) {
             return Err("it would be too long".into());
         }
+        if !self.notes.is_empty() {
+            return self.tuned(s, audio);
+        }
         let (Some(first), Some(last)) = (self.map.pins().first(), self.map.pins().last()) else { return Err("it is empty".into()) };
         let (from, to) = (first.src.floor().max(0.0) as usize, last.src.ceil().max(0.0) as usize);
         let ch = soundcraft_mix::source_span(audio, from, to.saturating_sub(from))?;
@@ -32,6 +38,14 @@ impl Job {
         let sr = s.sample_rate;
         let channels = soundcraft_dsp::warp::render(&ch, &map, &attacks, self.algorithm, sr.as_f64() as f32, self.len);
         Ok(AudioBuffer { sample_rate: sr.hz(), channels })
+    }
+
+    fn tuned(&self, s: &Session, audio: &Arc<SourceAudio>) -> Result<AudioBuffer, String> {
+        let voice = crate::tune::voice(audio, s.sample_rate)?;
+        let ch = soundcraft_mix::source_span(audio, 0, soundcraft_mix::source_frames(audio))?;
+        let rate = s.sample_rate;
+        let channels = Shape::new(&voice.track, &self.notes).render(&ch, &voice.track, &self.map, rate.as_f64() as f32, self.len);
+        Ok(AudioBuffer { sample_rate: rate.hz(), channels })
     }
 }
 

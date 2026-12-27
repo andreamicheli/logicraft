@@ -4,7 +4,7 @@ use soundcraft_dsp::pitch_track::{midi, track};
 use soundcraft_dsp::warp::{Algorithm, Pin, Shaping, WarpMap, attacks, render, shape};
 use std::f64::consts::TAU;
 
-const SR: f32 = 48_000.0;
+pub(crate) const SR: f32 = 48_000.0;
 
 fn pin(src: f64, out: f64) -> Pin {
     Pin { src, out }
@@ -16,7 +16,7 @@ fn stretched(len: usize, ratio: f64) -> (WarpMap, usize) {
 }
 
 /// Harmonics of `f` with a formant near 700 Hz and one near 1200 Hz, as in an open vowel.
-fn vowel(f: impl Fn(f64) -> f64, secs: f64) -> Vec<f32> {
+pub(crate) fn vowel(f: impl Fn(f64) -> f64, secs: f64) -> Vec<f32> {
     let mut phase = 0.0f64;
     (0..(secs * f64::from(SR)) as usize)
         .map(|i| {
@@ -41,7 +41,7 @@ fn chord(secs: f64) -> Vec<f32> {
 }
 
 /// The strength of `hz` in the middle of `x`.
-fn strength(x: &[f32], hz: f64) -> f64 {
+pub(crate) fn strength(x: &[f32], hz: f64) -> f64 {
     let n = x.len();
     let (mut re, mut im) = (0.0, 0.0);
     for (i, v) in x.iter().enumerate() {
@@ -54,18 +54,18 @@ fn strength(x: &[f32], hz: f64) -> f64 {
 }
 
 /// How far, in cents, the partial near `hz` is from it.
-fn cents_off(x: &[f32], hz: f64) -> f64 {
+pub(crate) fn cents_off(x: &[f32], hz: f64) -> f64 {
     let at = |c: f64| strength(x, hz * 2f64.powf(c / 1200.0));
     let coarse = (-12..=12).map(|c| f64::from(c) * 4.0).max_by(|a, b| at(*a).total_cmp(&at(*b))).unwrap();
     (-20..=20).map(|c| coarse + f64::from(c) * 0.2).max_by(|a, b| at(*a).total_cmp(&at(*b))).unwrap()
 }
 
 /// The largest bend from one sample to the next, which a click stands out in.
-fn roughness(x: &[f32]) -> f32 {
+pub(crate) fn roughness(x: &[f32]) -> f32 {
     x.windows(3).map(|w| (w[0] - 2.0 * w[1] + w[2]).abs()).fold(0.0, f32::max)
 }
 
-fn hits(at: &[usize], len: usize) -> Vec<f32> {
+pub(crate) fn hits(at: &[usize], len: usize) -> Vec<f32> {
     let mut x = vec![0.0f32; len];
     let mut seed = 9u32;
     for a in at {

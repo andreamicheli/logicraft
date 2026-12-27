@@ -17,6 +17,7 @@ pub(crate) use render::detect;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use soundcraft_dsp::tune::Note;
 use soundcraft_dsp::warp::{Algorithm, Pin, WarpMap};
 use soundcraft_mix::RegionParams;
 use soundcraft_model::{Clip, ClipContent, Session, SourceId, Track};
@@ -53,6 +54,9 @@ pub struct WarpClip {
     /// Where the region began and ended when a marker was last placed: they hold.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ends: Vec<Marker>,
+    /// The notes that Tune changed ([`crate::tune`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<Note>,
     /// The part of the source the region shows, for as long as it is where this says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<Place>,
@@ -76,8 +80,15 @@ pub struct Rendered {
     pub algorithm: Algorithm,
     /// Stands for the transients it was made with.
     pub attacks: u64,
+    /// Stands for the notes Tune changed in it; 0: none.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub notes: u64,
     /// Places in the source and the sample of the rendered file they play at.
     pub map: Vec<(f64, f64)>,
+}
+
+fn is_zero(v: &u64) -> bool {
+    *v == 0
 }
 
 impl WarpClip {
@@ -87,7 +98,7 @@ impl WarpClip {
         }
         let w = WarpClip::deserialize(c.extensions.get(KEY)?).ok()?;
         let sound = |m: &[Marker]| m.iter().all(|m| m.src.is_finite() && m.tick.is_finite());
-        (w.base.len() >= 2 && sound(&w.base) && sound(&w.markers) && sound(&w.ends)).then_some(w)
+        (w.base.len() >= 2 && sound(&w.base) && sound(&w.markers) && sound(&w.ends) && w.notes.iter().all(Note::sound)).then_some(w)
     }
 
     pub fn write(&self, c: &mut Clip) {
@@ -104,6 +115,11 @@ impl WarpClip {
         (own && s.source(SourceId(w.source)).is_some_and(|src| src.frames == w.frames)).then_some(w)
     }
 
+    /// What `c` remembers, or what it would when Warp comes on for it.
+    pub fn of_or_new(s: &Session, c: &Clip) -> Option<WarpClip> {
+        Self::of(s, c).or_else(|| Self::new(s, c, &Clock::new(s)))
+    }
+
     /// A region that plays `c`'s source as it is, along the bars of `clock`.
     fn new(s: &Session, c: &Clip, clock: &Clock) -> Option<WarpClip> {
         let ClipContent::Audio { source, offset } = c.content else { return None };
@@ -118,7 +134,17 @@ impl WarpClip {
         let point = |src: f64| Marker { src, tick: clock.tick_at(zero + src) - from };
         let turns = clock.changes().map(|(_, at)| at - zero).filter(|src| *src > 0.0 && *src < end);
         let base = std::iter::once(0.0).chain(turns).chain(std::iter::once(end)).map(point).collect();
-        Some(WarpClip { source: source.0, frames, off: false, base, markers: Vec::new(), ends: Vec::new(), place: None, render: None })
+        Some(WarpClip {
+            source: source.0,
+            frames,
+            off: false,
+            base,
+            markers: Vec::new(),
+            ends: Vec::new(),
+            notes: Vec::new(),
+            place: None,
+            render: None,
+        })
     }
 
     /// The local tick of each place in the source.

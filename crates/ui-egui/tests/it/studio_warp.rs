@@ -82,7 +82,7 @@ fn the_keys_pick_and_move_a_transient() {
         h.key_press(Key::ArrowRight);
         h.run_steps(2);
     }
-    assert!(h.query_by_label_contains("Transient 2 of 4 at").is_some());
+    assert!(h.query_all_by_label_contains("Transient 2 of 4 at").count() > 0);
     h.key_press_modifiers(Modifiers::SHIFT, Key::ArrowRight);
     h.run_steps(3);
     let moved: Vec<(i64, i64)> = lines(&mut h, "markers").into_iter().filter(|(src, at)| src != at).collect();

@@ -36,6 +36,7 @@ pub mod record_safe;
 pub mod recovery;
 pub mod score;
 mod selection_repeat;
+pub mod tune;
 mod undo_options;
 pub mod warp;
 
