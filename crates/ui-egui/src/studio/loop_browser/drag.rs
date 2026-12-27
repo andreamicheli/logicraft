@@ -30,14 +30,11 @@ struct Target {
     refused: bool,
 }
 
-/// The start of the bar `at` is nearest to.
-fn bar_line(app: &SoundApp, at: Samples) -> Samples {
+/// The start of the bar `at` is in.
+fn bar_start(app: &SoundApp, at: Samples) -> Samples {
     let s = app.engine.session();
-    let at = at.max(0);
-    let bar = s.tempo.bar_beat_at(at, s.sample_rate).bar;
-    let start_of = |bar| s.tempo.samples_at_bar_beat(BarBeat { bar, beat: 1, tick: 0 }, s.sample_rate);
-    let (before, after) = (start_of(bar), start_of(bar.saturating_add(1)));
-    if at - before <= after - at { before.max(0) } else { after }
+    let bar = s.tempo.bar_beat_at(at.max(0), s.sample_rate).bar;
+    s.tempo.samples_at_bar_beat(BarBeat { bar, beat: 1, tick: 0 }, s.sample_rate).max(0)
 }
 
 fn target(app: &mut SoundApp, drag: &Drag, pointer: Pos2) -> Option<Target> {
@@ -45,7 +42,7 @@ fn target(app: &mut SoundApp, drag: &Drag, pointer: Pos2) -> Option<Target> {
     if !tl.contains(pointer) {
         return None;
     }
-    let at = bar_line(app, sample_at(app.engine.session(), tl, pointer.x));
+    let at = bar_start(app, sample_at(app.engine.session(), tl, pointer.x));
     let length = loops::clip_length(&mut app.engine, &drag.path, at).filter(|n| *n > 0).unwrap_or_else(|| {
         let s = app.engine.session();
         let tick = s.tempo.samples_to_ticks(at, s.sample_rate);

@@ -63,6 +63,7 @@ mod left_out_automation;
 mod lfe_lowpass;
 mod list_keyboard_focus;
 mod long_menu_scroll;
+mod loop_browser;
 mod loudness_window;
 mod marker_dialog;
 mod master_and_vca_strips;

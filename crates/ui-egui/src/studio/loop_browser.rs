@@ -7,6 +7,7 @@ mod view;
 
 pub(super) use view::show;
 
+use super::state::{Pane, Right};
 use crate::SoundApp;
 use serde_json::{Value, json};
 use soundcraft_engine::loops::{self, View};
@@ -46,6 +47,8 @@ pub(crate) struct Browser {
     folder_text: String,
     /// The loop being dragged onto the tracks.
     drag: Option<drag::Drag>,
+    /// Whether the pane showed at the last frame, so closing it stops what it plays.
+    was_shown: bool,
 }
 
 #[derive(PartialEq)]
@@ -347,6 +350,12 @@ fn spawn_scan(app: &mut SoundApp, added: usize) -> Result<(), String> {
 /// Take in a finished scan and notice an audition that ended. Once a frame.
 pub(crate) fn tick(app: &mut SoundApp, ctx: &egui::Context) {
     follow_audition(app);
+    let pane = Pane::Right(Right::LoopBrowser);
+    let shown = super::on(app) && app.ui.studio.shows(pane);
+    if std::mem::replace(&mut app.loop_browser.was_shown, shown) && !shown {
+        stop_audition(app);
+        app.loop_browser.drag = None;
+    }
     #[cfg(not(target_arch = "wasm32"))]
     {
         let Some(scan) = &app.loop_browser.scan else { return };

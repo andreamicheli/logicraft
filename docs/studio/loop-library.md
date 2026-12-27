@@ -1,8 +1,25 @@
 # Loop library
 
 Audio and MIDI files in folders you choose, indexed by tempo, key and tags, previewed and inserted
-at the session tempo. This is the engine side; it has no panel yet. Every command works from the
-CLI, the control channel and MCP.
+at the session tempo. The `loops.*` commands work from the CLI, the control channel and MCP; the
+Studio layout's Loop Browser (key `O`) is their panel.
+
+## Loop Browser
+
+The pane's code is `crates/ui-egui/src/studio/loop_browser.rs` and the folder beside it. It adds
+these interface commands (the window only):
+
+| Command | What it does |
+|---|---|
+| `studio.loops` | Reads or sets the search text, tags, kind, scale, compatible keys, favorites, folder, sort, key to play in and volume |
+| `studio.loops_add_folder` | Adds a folder and scans it off the interface thread |
+| `studio.loops_scan` | Scans again, or cancels the scan |
+| `studio.loops_audition` | Listens to a loop, moves through the list, or stops |
+
+A click or the arrow keys audition a loop, repeating unless it is a one-shot. Dragging a row shows
+the region it would make from the start of the bar under the pointer; dropping it on a matching
+track, or below the tracks for a new one, is one `loops.insert`. A double-click or Return inserts at
+the playhead on a new track.
 
 ## Commands
 

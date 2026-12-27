@@ -21,7 +21,7 @@ const CAPTION: f32 = 14.0;
 const KIND_W: f32 = 22.0;
 const BEATS_W: f32 = 38.0;
 const KEY_W: f32 = 36.0;
-const BPM_W: f32 = 34.0;
+const BPM_W: f32 = 42.0;
 const FAVORITE_W: f32 = 24.0;
 
 /// What the pane was asked for this frame; run after it is drawn.
@@ -253,10 +253,7 @@ fn filters(app: &mut SoundApp, ui: &mut Ui, view: &View, actions: &mut Vec<Actio
     ui.horizontal(|ui| {
         let key = super::project_key(app);
         let b = &app.loop_browser;
-        let label = key.as_deref().map_or_else(
-            || text("Compatible Keys").to_owned(),
-            |k| crate::localized_format!("Keys that fit {key}", key = k),
-        );
+        let label = key.as_deref().map_or_else(|| text("Compatible Keys").to_owned(), |k| crate::localized_format!("Keys that fit {key}", key = k));
         let resp = ui.add_enabled(key.is_some(), egui::Button::selectable(b.compatible, label));
         if resp.on_disabled_hover_text(text("The session's key signature can't be read")).clicked() {
             actions.push(set(json!({"compatible": !b.compatible})));
@@ -378,8 +375,20 @@ fn tag_grid(b: &Browser, ui: &mut Ui, view: &View, max_height: f32, actions: &mu
                     let label = tag_label(tag);
                     let name = crate::localized_format!("{tag}, {n} loops", tag = label, n = count);
                     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, on, &name));
-                    let fill = if on { t.accent } else if resp.hovered() && enabled { t.button_hi } else { t.button };
-                    let ink = if on { t.ink_on(t.accent) } else if enabled { t.text } else { t.text_dim.gamma_multiply(0.6) };
+                    let fill = if on {
+                        t.accent
+                    } else if resp.hovered() && enabled {
+                        t.button_hi
+                    } else {
+                        t.button
+                    };
+                    let ink = if on {
+                        t.ink_on(t.accent)
+                    } else if enabled {
+                        t.text
+                    } else {
+                        t.text_dim.gamma_multiply(0.6)
+                    };
                     let p = ui.painter();
                     p.rect(r, 4.0, fill, Stroke::new(1.0, t.button_border), StrokeKind::Inside);
                     let number = p.layout_no_wrap(count.to_string(), crate::theme::regular(10.0), ink);
@@ -449,21 +458,26 @@ fn header(b: &Browser, ui: &mut Ui, r: Rect, actions: &mut Vec<Action>) {
         }
         let p = ui.painter().with_clip_rect(cell);
         let ink = if sorted { t.text } else { t.text_dim };
-        let mut arrow_x = cell.max.x - 6.0;
+        let mut arrow_x = None;
         match id {
             "kind" => icons::draw(&p, Rect::from_center_size(cell.center(), vec2(13.0, 13.0)), Icon::Waveform, ink),
             "favorite" => star(&p, cell.center(), sorted, ink),
             "name" => {
                 let shown = p.text(pos2(cell.min.x + 4.0, cell.center().y), Align2::LEFT_CENTER, text(name), crate::theme::bold(11.0), ink);
-                arrow_x = shown.max.x + 8.0;
+                arrow_x = Some(shown.max.x + 7.0);
             }
             _ => {
                 let font = crate::theme::bold(11.0);
-                p.text(pos2(cell.min.x + 2.0, cell.center().y), Align2::LEFT_CENTER, text(name), font, ink);
+                let shown = p.text(pos2(cell.min.x + 2.0, cell.center().y), Align2::LEFT_CENTER, text(name), font, ink);
+                arrow_x = Some(shown.max.x + 6.0);
             }
         }
-        if sorted && matches!(id, "name" | "beats" | "key" | "tempo") {
-            crate::edit_window::arrow(&p, pos2(arrow_x, cell.center().y), !b.descending, t.text);
+        // Which way: the point is up from the smallest, down from the largest.
+        if sorted && let Some(x) = arrow_x {
+            let tip = if b.descending { 2.5 } else { -2.5 };
+            let y = cell.center().y;
+            let points = vec![pos2(x - 3.0, y - tip), pos2(x + 3.0, y - tip), pos2(x, y + tip)];
+            p.add(Shape::convex_polygon(points, t.text, Stroke::NONE));
         }
         show_focus(ui.painter(), cell, &resp);
         if resp.clicked() {
@@ -532,7 +546,14 @@ fn table_row(app: &mut SoundApp, ui: &mut Ui, i: usize, row: &Row, actions: &mut
     let beats = beats_text(row.beats);
     let key = key_text(row.key);
     let tempo = tempo_text(row.tempo);
-    let mut said = crate::localized_format!("{name}, {kind} loop, {beats} beats, key {key}, {tempo} BPM", name = row.name, kind = kind, beats = beats, key = key, tempo = tempo);
+    let mut said = crate::localized_format!(
+        "{name}, {kind} loop, {beats} beats, key {key}, {tempo} BPM",
+        name = row.name,
+        kind = kind,
+        beats = beats,
+        key = key,
+        tempo = tempo
+    );
     if heard {
         said = crate::localized_format!("{said}, playing", said = said);
     }
@@ -574,7 +595,13 @@ fn table_row(app: &mut SoundApp, ui: &mut Ui, i: usize, row: &Row, actions: &mut
     let fav = ui.interact(favorite_cell, id.with("favorite"), Sense::click());
     let label = crate::localized_format!("Favorite {name}", name = row.name);
     fav.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, row.favorite, &label));
-    let gold = if row.favorite { t.studio.cycle_on } else if fav.hovered() { ink } else { dim.gamma_multiply(0.6) };
+    let gold = if row.favorite {
+        t.studio.cycle_on
+    } else if fav.hovered() {
+        ink
+    } else {
+        dim.gamma_multiply(0.6)
+    };
     star(ui.painter(), favorite_cell.center(), row.favorite, gold);
     show_focus(ui.painter(), favorite_cell, &fav);
     if fav.clicked() {
