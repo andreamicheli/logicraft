@@ -140,6 +140,9 @@ pub struct Clip {
     /// `clip.unloop` still recognises the loop after the source's content is edited.
     #[serde(default)]
     pub loop_id: Option<u64>,
+    /// Data other features keep on this clip. Carried, not interpreted ([`crate::Extensions`]).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty", deserialize_with = "crate::extensions::deserialize")]
+    pub extensions: crate::Extensions,
 }
 
 fn one() -> f64 {
@@ -168,6 +171,7 @@ impl Clip {
             stretch: 1.0,
             group: None,
             loop_id: None,
+            extensions: Default::default(),
         }
     }
 

@@ -381,6 +381,9 @@ pub struct Session {
     /// The recorded silence that `edit.room_tone_fill` fills gaps with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub room_tone: Option<crate::RoomTone>,
+    /// Data other features keep on this session. Carried, not interpreted ([`crate::Extensions`]).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty", deserialize_with = "crate::extensions::deserialize")]
+    pub extensions: crate::Extensions,
     #[serde(skip)]
     pub pool: SourcePool,
     /// The folder relative source paths point into: where the session was opened or last saved.
@@ -447,6 +450,7 @@ impl Session {
             comments: String::new(),
             midi_originals: std::collections::BTreeMap::new(),
             room_tone: None,
+            extensions: Default::default(),
             pool: SourcePool::default(),
             folder: None,
         };
@@ -768,6 +772,7 @@ impl Session {
     // ---- persistence ---------------------------------------------------------------------
 
     pub fn to_json(&self) -> Result<String, SessionError> {
+        self.check_extensions()?;
         serde_json::to_string_pretty(&*self.as_saved()).map_err(|e| SessionError::Format(e.to_string()))
     }
 
@@ -837,7 +842,8 @@ impl Session {
         if ver > u64::from(Self::FORMAT_VERSION) {
             return Err(SessionError::Version(u32::try_from(ver).unwrap_or(u32::MAX)));
         }
-        let mut s: Session = serde_json::from_str(text).map_err(|e| SessionError::Format(e.to_string()))?;
+        let mut s: Session =
+            crate::extensions::with_session_budget(|| serde_json::from_str(text)).map_err(|e| SessionError::Format(e.to_string()))?;
         s.sanitize();
         s.validate()?;
         Ok(s)

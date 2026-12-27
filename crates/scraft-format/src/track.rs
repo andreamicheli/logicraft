@@ -309,6 +309,9 @@ pub struct Track {
     /// Pinned to top in the Edit window.
     #[serde(default)]
     pub pinned: bool,
+    /// Data other features keep on this track. Carried, not interpreted ([`crate::Extensions`]).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty", deserialize_with = "crate::extensions::deserialize")]
+    pub extensions: crate::Extensions,
 }
 
 fn yes() -> bool {
@@ -348,6 +351,7 @@ impl Track {
             ticks_timebase: kind.is_midi(),
             elastic: None,
             pinned: false,
+            extensions: Default::default(),
         }
     }
 

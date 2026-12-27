@@ -43,12 +43,13 @@ fn document_values<'a>(s: &'a Session, navigation: &'a EditState) -> impl Partia
         pool,
         folder,
         room_tone,
+        extensions,
     } = s;
     // Tuples implement PartialEq up to twelve elements. These contain only borrowed fields.
     (
         (format_version, name, sample_rate, bit_depth, frame_rate, timecode_start, tempo, key_signatures, sources, videos, busses),
         (outputs, markers, groups, auto_names, edit_values(edit, navigation), next_id, comments, midi_originals, pool, folder),
-        room_tone,
+        (room_tone, extensions),
     )
 }
 
@@ -76,10 +77,11 @@ fn track_values(track: &Track) -> impl PartialEq + '_ {
         ticks_timebase,
         elastic,
         pinned,
+        extensions,
     } = track;
     (
         (id, name, kind, format, color, height, playlists, active_playlist, mixer_values(mixer), automation, view),
-        (hidden, inactive, frozen, comments, folder, folder_open, instrument, ticks_timebase, elastic, pinned),
+        (hidden, inactive, frozen, comments, folder, folder_open, instrument, ticks_timebase, elastic, pinned, extensions),
     )
 }
 

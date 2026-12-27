@@ -1809,6 +1809,10 @@ fn heal_pair(
     let Some(parent) = split_parent(chain, b.start, *ob, a.stretch).ok_or("arithmetic_overflow")? else {
         return Err("not_contiguous");
     };
+    // The joined clip has one set of extensions, so differing ones would be lost.
+    if a.extensions != b.extensions {
+        return Err("extensions_mismatch");
+    }
     // A fade at the seam would be lost by joining; the outer fades stay on the joined clip.
     if a.fade_out.len != 0 || b.fade_in.len != 0 || a.fade_in.len < 0 || b.fade_out.len < 0 {
         return Err("unsupported_fade");

@@ -9,6 +9,7 @@ mod automation;
 pub mod b64;
 pub mod bundle;
 mod clip;
+mod extensions;
 mod ids;
 mod markers;
 mod mixer;
@@ -25,6 +26,7 @@ pub use craft_time::soundcraft as soundcraft_time;
 pub use automation::{AutoParam, AutomationLane, AutomationMode, AutomationPoint};
 pub use bundle::{BUNDLE_EXTENSION, BundleError, BundleLimits, DEFAULT_BUNDLE_LIMITS, check_session_size, read_bundle, write_bundle};
 pub use clip::{Clip, ClipContent, Fade, FadeShape};
+pub use extensions::{Extensions, MAX_EXTENSION_DEPTH, MAX_EXTENSION_KEY_CHARS, MAX_EXTENSION_NODES};
 pub use ids::{BusId, ClipId, GroupId, MarkerId, SourceId, TrackId};
 pub use markers::{Group, MarkerKind, MemoryLocation};
 pub use mixer::{
@@ -57,6 +59,7 @@ pub fn read_session_data(name: &str, bytes: Vec<u8>, limit: u64) -> Result<Strin
 
 /// The size of pretty JSON for `session`, measured without retaining the serialized document.
 pub fn session_json_len(session: &Session) -> Result<u64, BundleError> {
+    session.check_extensions().map_err(|error| BundleError::Session(error.to_string()))?;
     struct Count(u64);
     impl std::io::Write for Count {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
@@ -80,6 +83,7 @@ pub fn write_session(session: &Session, limit: u64) -> Result<String, BundleErro
 
 /// [`write_session`] with the path or label used for the session-size error.
 pub fn write_session_named(session: &Session, name: &str, limit: u64) -> Result<String, BundleError> {
+    session.check_extensions().map_err(|error| BundleError::Session(error.to_string()))?;
     struct Bounded(Vec<u8>, u64, bool);
     impl std::io::Write for Bounded {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
