@@ -435,7 +435,7 @@ impl Clipboard {
     pub fn keep_sources(&mut self, s: &Session) {
         self.sources.clear();
         self.source_rate = self.tracks.iter().flatten().any(|c| c.source().is_some()).then(|| s.sample_rate.hz());
-        for id in self.tracks.iter().flatten().filter_map(Clip::source) {
+        for id in self.tracks.iter().flatten().flat_map(warp::sources) {
             if self.sources.iter().any(|c| c.source.id == id) {
                 continue;
             }
@@ -476,7 +476,7 @@ impl Clipboard {
     /// The sources of the audio clips that a paste onto `dest` tracks places, of those that start
     /// less than `until` after the paste point.
     fn placed_sources(&self, dest: usize, until: Samples) -> std::collections::BTreeSet<soundcraft_model::SourceId> {
-        self.placed_tracks(dest).flat_map(|i| self.tracks[i].iter().filter(|c| c.start < until).filter_map(Clip::source)).collect()
+        self.placed_tracks(dest).flat_map(|i| self.tracks[i].iter().filter(|c| c.start < until).flat_map(warp::sources)).collect()
     }
 
     /// Why the audio that a paste onto `dest` tracks places can't go into `s`, the session of the
@@ -548,6 +548,7 @@ impl Clipboard {
             ids.insert(old, copied.source.id);
         }
         for c in self.tracks.iter_mut().flatten() {
+            warp::renumber(c, |id| ids.get(&id).copied());
             if let soundcraft_model::ClipContent::Audio { source, .. } = &mut c.content {
                 *source = *ids.entry(*source).or_insert_with(|| soundcraft_model::SourceId(s.alloc()));
             }

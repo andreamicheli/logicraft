@@ -197,3 +197,38 @@ fn edited_transients_are_what_quantizing_moves() {
     run(&mut e, "region.set_params", json!({"clip": id.0, "grid": "1/4"}));
     at(&onsets(&e, 2)[..2], &[0, 24_000]);
 }
+
+#[test]
+fn a_warped_region_takes_its_recording_along() {
+    let (mut e, _) = session(&BEATS, 48_000);
+    run(&mut e, "warp.track", json!({"on": true}));
+    run(&mut e, "event.tempo", json!({"bpm": 100.0}));
+    let slow: Vec<i64> = (2..9).map(|b| b * 28_800).collect();
+    let fast: Vec<i64> = (2..9).map(|b| b * 24_000).collect();
+
+    // Through a saved file.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("warped.scraft").to_string_lossy().into_owned();
+    run(&mut e, "session.save_as", json!({"path": path}));
+    let mut opened = Engine::new(Session::default());
+    run(&mut opened, "session.open", json!({"path": path}));
+    at(&onsets(&opened, 6), &slow);
+    run(&mut opened, "event.tempo", json!({"bpm": 120.0}));
+    at(&onsets(&opened, 6), &fast);
+
+    // Into a session at the first tempo, by the clipboard and by a track import.
+    run(&mut e, "edit.copy", json!({"start": 57_600, "end": 288_000}));
+    let mut pasted = Engine::new(Session::default());
+    pasted.clipboard = e.clipboard.clone();
+    run(&mut pasted, "event.tempo", json!({"bpm": 120.0}));
+    run(&mut pasted, "track.new", json!({"kind": "audio", "format": "mono"}));
+    run(&mut pasted, "warp.track", json!({"on": true}));
+    run(&mut pasted, "edit.paste", json!({"at": 48_000}));
+    at(&onsets(&pasted, 6), &fast);
+    let mut imported = Engine::new(Session::default());
+    run(&mut imported, "event.tempo", json!({"bpm": 120.0}));
+    run(&mut imported, "file.import_session_data", json!({"path": path}));
+    let found = onsets(&imported, 6);
+    let beats: Vec<i64> = found.windows(2).map(|w| w[1] - w[0]).collect();
+    at(&beats, &[24_000; 6]);
+}

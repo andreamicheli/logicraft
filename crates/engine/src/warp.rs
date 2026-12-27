@@ -226,6 +226,24 @@ impl Ticks {
     }
 }
 
+/// The files a clip needs: the one it plays and, when that was rendered, the one it was rendered from.
+pub fn sources(c: &Clip) -> impl Iterator<Item = SourceId> + use<> {
+    let original = WarpClip::read(c).map(|w| SourceId(w.source));
+    c.source().into_iter().chain(original.filter(|o| c.source() != Some(*o)))
+}
+
+/// Gives the files that a clip's data names the numbers they have in another session.
+pub(crate) fn renumber(c: &mut Clip, new: impl Fn(SourceId) -> Option<SourceId>) {
+    let Some(mut w) = WarpClip::read(c) else { return };
+    let Some(source) = new(SourceId(w.source)) else {
+        c.extensions.remove(KEY);
+        return;
+    };
+    w.source = source.0;
+    w.render = w.render.and_then(|r| Some(Rendered { source: new(SourceId(r.source))?.0, ..r }));
+    w.write(c);
+}
+
 /// The algorithm of a track with Warp on.
 pub fn algorithm(t: &Track) -> Option<Algorithm> {
     let v = t.extensions.get(TRACK_KEY)?;
