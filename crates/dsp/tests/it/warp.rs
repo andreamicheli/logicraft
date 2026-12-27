@@ -87,7 +87,7 @@ fn stretching_a_chord_keeps_its_pitch_and_adds_no_clicks() {
     let x = chord(2.0);
     for (algorithm, ratio) in [(Algorithm::Polyphonic, 1.37), (Algorithm::Polyphonic, 0.7), (Algorithm::Rhythmic, 1.2)] {
         let (map, len) = stretched(x.len(), ratio);
-        let y = render(&[x.clone()], &map, &[], algorithm, SR, len).remove(0);
+        let y = render(std::slice::from_ref(&x), &map, &[], algorithm, SR, len).remove(0);
         assert_eq!(y.len(), len);
         let middle = &y[len / 4..len * 3 / 4];
         for f in [220.0, 277.18, 329.63] {
@@ -106,7 +106,7 @@ fn stretching_a_voice_keeps_its_pitch_and_adds_no_clicks() {
     let x = vowel(|_| 147.0, 2.0);
     for ratio in [0.8, 1.5] {
         let (map, len) = stretched(x.len(), ratio);
-        let y = render(&[x.clone()], &map, &[], Algorithm::Monophonic, SR, len).remove(0);
+        let y = render(std::slice::from_ref(&x), &map, &[], Algorithm::Monophonic, SR, len).remove(0);
         let middle = &y[len / 4..len * 3 / 4];
         let off = cents_off(middle, 147.0 * 5.0);
         println!("x{ratio}: {off} cents, roughness {} -> {}", roughness(&x), roughness(middle));
@@ -130,7 +130,7 @@ fn attacks_land_where_the_pins_say() {
     let to = [4_800.0, 26_400.0, 45_600.0, 76_800.0];
     let map = WarpMap::new([pin(0.0, 0.0)].into_iter().chain(at.iter().zip(to).map(|(s, o)| pin(*s as f64, o))).chain([pin(96_000.0, 96_000.0)]));
     for algorithm in Algorithm::ALL {
-        let y = render(&[x.clone()], &map, &at, algorithm, SR, 96_000);
+        let y = render(std::slice::from_ref(&x), &map, &at, algorithm, SR, 96_000);
         for t in to {
             // Before each hit is silence: the first sample that rises from it is where the hit is.
             let from = t as usize - 1_500;
@@ -183,7 +183,8 @@ fn a_shifted_voice_has_the_new_pitch_and_the_old_vowel() {
     let (map, len) = stretched(x.len(), 1.0);
     for semitones in [-4.0, 3.0, 7.0] {
         let ratio = 2f64.powf(semitones / 12.0);
-        let y = shape(&[x.clone()], &Shaping { track: &t, map: &map, pitch: &|_| ratio, formant: &|_| 1.0, gain: &|_| 1.0 }, SR, len).remove(0);
+        let y = shape(std::slice::from_ref(&x), &Shaping { track: &t, map: &map, pitch: &|_| ratio, formant: &|_| 1.0, gain: &|_| 1.0 }, SR, len)
+            .remove(0);
         let middle = &y[len / 4..len * 3 / 4];
         let now = track(middle, SR);
         let hz = now.at(24_000.0).unwrap();

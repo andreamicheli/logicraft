@@ -317,7 +317,7 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, v: &Shown<'_>, keys: Rect) {
     let ready = match heard(app, ui.ctx(), v.track, v.clip) {
         Heard::Ready(t) => Ok(t),
         Heard::Listening => Err(crate::localization::text("Listening for notes…").to_owned()),
-        Heard::Failed(why) => Err(crate::localization::error_text(&why).into()),
+        Heard::Failed(why) => Err(crate::localization::error_text(&why)),
     };
     if let Ok(tuned) = &ready {
         place(app, tuned, v.body);

@@ -144,10 +144,11 @@ fn segments(run: &[f64], cuts: &[usize], out: &mut Vec<Note>, first: usize, hop:
     let begun = out.len();
     for to in cuts.iter().copied().chain([run.len()]) {
         if to < from + SHORTEST {
-            if to == run.len() && out.len() > begun {
-                if let Some(n) = out.last_mut() {
-                    n.to = ((first + to) * hop) as f64;
-                }
+            if to == run.len()
+                && out.len() > begun
+                && let Some(n) = out.last_mut()
+            {
+                n.to = ((first + to) * hop) as f64;
             }
             continue;
         }

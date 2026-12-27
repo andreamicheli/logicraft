@@ -240,5 +240,5 @@ fn an_audio_region_shows_its_own_tab() {
     h.state_mut().run("edit.select", json!({"clips": [id]})).unwrap();
     h.run_steps(3);
     assert_eq!(roll(&mut h, json!({}))["tab"], "audio_track");
-    assert!(h.query_by_label_contains("waveform only").is_some());
+    assert!(h.query_by_label_contains("Waveform of Bass").is_some());
 }
