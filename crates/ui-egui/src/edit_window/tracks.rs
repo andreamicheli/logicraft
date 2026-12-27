@@ -376,6 +376,10 @@ pub(crate) fn track_row(app: &mut SoundApp, ui: &mut Ui, id: TrackId, row: Rect,
     } else {
         track_header(app, ui, track, head, selected, head_bg, omitted_rows);
     }
+    // The Clip Grid can be there without the tracks area.
+    if tl.min.x >= ui.clip_rect().max.x {
+        return;
+    }
     // Lane.
     ui.painter().vline(tl.min.x - 0.5, row.y_range(), Stroke::new(1.0, t.border));
     let painter = ui.painter().with_clip_rect(bounds);

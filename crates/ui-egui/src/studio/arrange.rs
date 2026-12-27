@@ -30,29 +30,35 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
     let global_h = if global.is_empty() { 0.0 } else { global.iter().map(|r| crate::edit_window::ruler_height(r)).sum::<f32>() + 6.0 };
     let ruler_h = CYCLE_H + BARS_H + global_h;
     let header_w = app.ui.studio.size(Edge::Headers).min((body.width() - 160.0).max(190.0));
-    let tl = Rect::from_min_max(body.min + vec2(header_w, ruler_h), body.max - vec2(12.0, 14.0));
+    let grid = super::clip_grid::Place::of(app, body, header_w, ruler_h);
+    let (whole, body) = (body, grid.over_foot(body));
+    let tl = grid.lanes(body);
     let top = body.with_max_y(tl.min.y);
     // Zoom Toggle works out the track area from the Edit window's body: give it the one that has these lanes.
-    let columns = crate::edit_window::edit_columns(app.engine.session());
     let probe = Rect::from_min_size(egui::Pos2::ZERO, vec2(4000.0, 4000.0));
     let inner = crate::edit_window::track_area(app.engine.session(), probe);
     let zoom_body = Rect::from_min_max(tl.min - inner.min.to_vec2(), tl.max + (probe.max - inner.max));
-    let area = TimelineArea { full: body, body: zoom_body, top, tl, cols: &columns[..0] };
+    let area = TimelineArea { full: body, body: zoom_body, top, tl, cols: &grid.column() };
     crate::edit_window::timeline(app, ui, &area, |app, ui| {
         ui.painter().rect_filled(top, 0.0, t.ruler_bg);
         let bars = Rect::from_min_max(pos2(tl.min.x, top.min.y), pos2(tl.max.x, top.min.y + CYCLE_H + BARS_H));
-        ruler(app, ui, tl, bars);
-        if !global.is_empty() {
-            crate::edit_window::draw_rulers(app, ui, top.with_min_y(bars.max.y), tl, &global);
+        if grid.tracks {
+            ruler(app, ui, tl, bars);
+            if !global.is_empty() {
+                crate::edit_window::draw_rulers(app, ui, top.with_min_y(bars.max.y), tl, &global);
+            }
         }
-        header_corner(app, ui, Rect::from_min_max(top.min, pos2(tl.min.x, bars.max.y)));
+        header_corner(app, ui, Rect::from_min_max(top.min, pos2(top.min.x + header_w, bars.max.y)));
         ui.painter().hline(top.x_range(), top.max.y - 0.5, Stroke::new(1.0, t.border));
         ui.painter().vline(tl.min.x - 0.5, top.y_range(), Stroke::new(1.0, t.border));
     });
-    playhead(app, ui, tl, top);
-    super::gestures::overlay(app, ui, tl);
-    super::automation::entry(app, ui);
-    super::splitter(app, ui, Edge::Headers, Rect::from_min_max(body.min, pos2(tl.min.x, tl.max.y)), body);
+    super::clip_grid::show(app, ui, &grid, tl);
+    if grid.tracks {
+        playhead(app, ui, tl, top);
+        super::gestures::overlay(app, ui, tl);
+        super::automation::entry(app, ui);
+    }
+    super::splitter(app, ui, Edge::Headers, Rect::from_min_max(body.min, pos2(body.min.x + header_w, tl.max.y)), whole);
 }
 
 /// The playhead: its line down the lanes while stopped (playing, the Edit window's overlay draws it) and its handle.
@@ -372,6 +378,9 @@ fn edit_items(app: &mut SoundApp, ui: &mut Ui) {
 /// The items for the regions selected; the caller has the clicked one among them.
 pub(crate) fn region_menu(app: &mut SoundApp, ui: &mut Ui) {
     items(app, ui, REGION);
+    if let Some(scene) = super::clip_grid::free_scene(app) {
+        command_item(app, ui, "Copy to the Clip Grid", "grid.cell_from_region", json!({"scene": scene}));
+    }
     ui.menu_button(crate::localization::text("Select"), |ui| items(app, ui, SELECT));
     ui.separator();
 }
@@ -479,6 +488,7 @@ fn menu_row(app: &mut SoundApp, ui: &mut Ui, r: Rect) {
     menu_button(&mut left, text("Functions"), text("Functions menu"), |ui| items(app, ui, FUNCTIONS));
     menu_button(&mut left, text("View"), text("View menu of the tracks area"), |ui| view_items(app, ui));
     left.add_space(6.0);
+    super::clip_grid::view_buttons(app, &mut left);
     let shown = super::commands::shows_automation(app);
     let (at, _) = left.allocate_exact_size(vec2(26.0, 19.0), Sense::hover());
     let resp = left.interact(at, left.scope_id().with("automation"), Sense::click());

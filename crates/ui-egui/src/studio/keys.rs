@@ -40,6 +40,8 @@ pub const KEYS: &[(&str, &str)] = &[
     ("D", "studio.list_editors"),
     ("G", "studio.global_tracks"),
     ("A", "studio.automation_view"),
+    ("Alt+B", "studio.clip_grid"),
+    ("Alt+N", "studio.tracks_area"),
     ("Alt+C", "window.color_palette"),
     ("Alt+K", "window.shortcuts"),
     ("Cmd+,", "setup.preferences"),

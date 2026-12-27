@@ -296,6 +296,7 @@ impl SoundApp {
         if let Some(player) = player {
             audio::install_live_plugins(&mut self.engine, &player);
             player.set_auditions(self.engine.auditions());
+            player.set_grid(std::sync::Arc::clone(self.engine.grid_feed()));
             self.last_audition_rev = self.engine.auditions_rev();
             self.player = Some(player);
         }
@@ -443,6 +444,7 @@ impl SoundApp {
         self.watch_signal();
         // Stop the old playback before sending a replacement session to the audio thread.
         self.handle_transport(dt);
+        self.engine.grid_poll();
         // A Stop just handled can have started a punch's tail: its frame is asked for now, or an
         // idle or hidden window would finish the take only at the next idle tick, up to a second on.
         if let Some(left) = self.poll_take_tail() {

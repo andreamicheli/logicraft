@@ -88,6 +88,10 @@ pub(crate) fn drop_overlay(app: &mut SoundApp, ui: &mut Ui) {
         return;
     }
     let Some(pointer) = pointer else { return };
+    if crate::studio::clip_grid::drag::loop_over(app, &ctx, (&drag.path, &drag.name, drag.kind), pointer, released) {
+        app.loop_browser.drag = (!released).then_some(drag);
+        return;
+    }
     let found = target(app, &drag, pointer);
     if released {
         app.loop_browser.drag = None;

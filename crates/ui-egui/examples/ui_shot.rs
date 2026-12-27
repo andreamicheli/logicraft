@@ -1,11 +1,12 @@
 //! Render the real UI offscreen (no window, no focus stealing) and save PNGs.
 //!
-//! `cargo run -p soundcraft-ui-egui --example ui_shot -- out.png [script.jsonl] [--blank] [--size WxH] [--system-theme light|dark|none] [--layout studio|classic]`
+//! `cargo run -p soundcraft-ui-egui --example ui_shot -- out.png [script.jsonl] [--blank] [--size WxH] [--system-theme light|dark|none] [--layout studio|classic] [--player]`
 //!
 //! Script lines are control requests (`{"method": "...", "params": {...}}`), `{"shot": "path.png"}`
 //! or `{"steps": n}`. `{"pointer": [x, y], "down": true, "alt": true}` moves the pointer there and presses (`down`
 //! true) or lets go (false) with the keys named held (`alt`, `shift`, `ctrl`, `command`), so a held drag can be shot. `{"system_theme": "light"}` (also `"dark"` or `"none"`) changes the
 //! simulated OS appearance for subsequent frames. The demo session is loaded unless `--blank`.
+//! With `--player` the session plays through the default device, or a silent clock without one, and `{"sleep": ms}` lets it.
 //! The Studio layout is drawn, as the desktop app starts, unless `--layout classic`.
 
 use soundcraft_ui_egui::studio::LayoutStyle;
@@ -57,6 +58,9 @@ fn main() {
     };
     let mut app = SoundApp::new(engine, None, Services::default()).with_control(rx);
     app.ui.layout = layout;
+    if args.iter().any(|a| a == "--player") {
+        app.set_player(Some(soundcraft_playback::Player::new(app.engine.session_arc())));
+    }
     let mut harness =
         egui_kittest::Harness::builder().with_size(egui::vec2(w, h)).with_pixels_per_point(2.0).with_max_steps(1_000_000).wgpu().build_ui_state(
             |ui, app: &mut SoundApp| {
@@ -123,6 +127,14 @@ fn main() {
                     harness.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers });
                 }
                 step(&mut harness);
+                continue;
+            }
+            if let Some(ms) = v.get("sleep").and_then(serde_json::Value::as_u64) {
+                // In steps, as the app follows the player in each frame.
+                for _ in 0..ms.div_ceil(20) {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    step(&mut harness);
+                }
                 continue;
             }
             if let Some(n) = v.get("steps").and_then(|x| x.as_u64()) {

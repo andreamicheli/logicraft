@@ -1013,12 +1013,10 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
                 let mut cell = CellBlock { s, t, pos, frames, grid: &mut strip.grid };
                 cell.play(inst.plugin.as_mut(), Some((&mut strip.held, &mut strip.live)));
             }
-            if cells {
-                // The clips are silent.
-            } else if edited && !strike {
-                release_edited_notes(s, t, pos, inst, &mut strip.held, &strip.live);
-            }
             if !cells {
+                if edited && !strike {
+                    release_edited_notes(s, t, pos, inst, &mut strip.held, &strip.live);
+                }
                 schedule_notes(s, t, pos, frames, inst, &mut strip.held, &mut strip.live, strike);
             }
         }

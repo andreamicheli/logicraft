@@ -795,6 +795,8 @@ pub(super) fn header_column(app: &mut SoundApp, ui: &mut Ui, track: &Track, col:
                 app.store_track_comments(track.id, &c);
             }
         }
+        // The Studio layout draws the Clip Grid over it.
+        "grid" => {}
         _ => plugin_column(app, ui, track, col, r),
     }
 }

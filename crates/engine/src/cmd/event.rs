@@ -283,6 +283,10 @@ fn on_every_playlist(s: &mut Session, track: TrackId, mut edit: impl FnMut(&mut 
         }
     };
     for playlist in 0..n {
+        // The cells of the Clip Grid are not on the timeline.
+        if s.track(track).and_then(|t| t.playlists.get(playlist)).is_some_and(soundcraft_model::Playlist::holds_cells) {
+            continue;
+        }
         show(s, playlist);
         edit(s);
     }

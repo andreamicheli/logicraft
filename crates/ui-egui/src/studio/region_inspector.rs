@@ -44,7 +44,7 @@ fn percent(v: f64) -> String {
 }
 
 /// A command for a value being edited: drags merge into one undo step.
-fn edit(app: &mut SoundApp, step: &str, change: &Change, cmd: impl Fn(f64) -> Vec<(&'static str, Value)>) {
+pub(super) fn edit(app: &mut SoundApp, step: &str, change: &Change, cmd: impl Fn(f64) -> Vec<(&'static str, Value)>) {
     let v = match change {
         Change::Live(v) | Change::Set(v) => *v,
         Change::Done => return app.engine.end_merge(),
@@ -263,6 +263,9 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, s: &Session) {
             }
         });
         let looped = |c: &Clip| c.extensions.contains_key("region.loop") || c.extensions.contains_key("region.loop_of") || c.loop_id.is_some();
+        // A cell has a section of its own for how it plays.
+        let cell = clips.iter().any(|c| c.extensions.contains_key(soundcraft_model::GRID_CELL_KEY));
+        if !cell {
         field(ui, text("Loop"), |ui| {
             if let Some(on) = value::tri_check(ui, egui::Id::unique("region_loop"), text("Loop region"), "", common(clips.iter().map(|c| looped(c))))
             {
@@ -282,6 +285,7 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, s: &Session) {
                 }
             }
         });
+        }
         let midi: Vec<&Clip> = clips.iter().copied().filter(|c| matches!(c.content, ClipContent::Midi { .. })).collect();
         let audio: Vec<&Clip> = clips.iter().copied().filter(|c| c.is_audio()).collect();
         if !midi.is_empty() {
@@ -301,7 +305,9 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, s: &Session) {
             fade(app, ui, s, &audio, false);
         }
         colour(app, ui, s, &clips);
-        if let [clip] = clips.as_slice() {
+        if let [clip] = clips.as_slice()
+            && !cell
+        {
             field(ui, text("Position"), |ui| shown(ui, s.format_position(clip.start, s.edit.main_counter)));
             field(ui, text("End"), |ui| shown(ui, s.format_position(clip.end(), s.edit.main_counter)));
         }

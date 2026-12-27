@@ -103,6 +103,15 @@ fn cells_are_saved_undone_and_edited_as_regions_are() {
     let source = cell(&saved, ClipId(loop_)).unwrap().1.source().unwrap();
     assert!(saved.source(source).is_some() && saved.clips_using(source).next().is_some(), "its audio stays in use");
 
+    // Commands on the timeline leave them where they are; the ones on what is selected take them too.
+    run(&mut e, "event.insert_time", json!({"start": 0, "length": BAR}));
+    run(&mut e, "event.cut_time", json!({"start": 0, "end": BAR}));
+    assert_eq!(cell(e.session(), ClipId(copy)).unwrap().1.start, 0);
+    run(&mut e, "edit.select", json!({"clips": [copy]}));
+    run(&mut e, "edit.clear", json!({"clips": [copy]}));
+    assert!(cell(e.session(), ClipId(copy)).is_none());
+    run(&mut e, "edit.undo", json!({}));
+
     let scene = id(&run(&mut e, "grid.scene_duplicate", json!({"scene": 3})), "scene");
     assert_eq!(scenes(e.session()).iter().position(|x| x.id == scene), Some(3), "next to the one it copies");
     run(&mut e, "grid.scene_remove", json!({"scene": 3}));

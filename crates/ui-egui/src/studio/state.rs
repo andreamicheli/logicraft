@@ -133,10 +133,12 @@ pub enum Edge {
     Bottom,
     Right,
     Headers,
+    /// The Clip Grid beside the tracks area.
+    Grid,
 }
 
 impl Edge {
-    pub const ALL: [Self; 5] = [Self::Library, Self::Inspector, Self::Bottom, Self::Right, Self::Headers];
+    pub const ALL: [Self; 6] = [Self::Library, Self::Inspector, Self::Bottom, Self::Right, Self::Headers, Self::Grid];
 
     pub const fn id(self) -> &'static str {
         match self {
@@ -145,6 +147,7 @@ impl Edge {
             Self::Bottom => "bottom",
             Self::Right => "right",
             Self::Headers => "headers",
+            Self::Grid => "grid",
         }
     }
 
@@ -155,6 +158,7 @@ impl Edge {
             Self::Bottom => "Height of the lower pane",
             Self::Right => "Width of the right pane",
             Self::Headers => "Track header width",
+            Self::Grid => "Clip Grid width",
         }
     }
 
@@ -170,6 +174,7 @@ impl Edge {
             Self::Bottom => 160.0..=900.0,
             Self::Right => 220.0..=720.0,
             Self::Headers => 190.0..=420.0,
+            Self::Grid => 130.0..=2400.0,
         }
     }
 }
@@ -212,6 +217,8 @@ pub struct StudioState {
     pub loop_original_key: bool,
     /// The editors under the tracks.
     pub editor: super::editors::EditorsState,
+    /// The Clip Grid.
+    pub grid: super::clip_grid::GridState,
     /// The document and its Edit tool when the shell last looked, so a tool chosen elsewhere is told from the one a
     /// document was saved with.
     #[serde(skip)]
@@ -266,6 +273,7 @@ impl Default for StudioState {
             loop_volume: 0.0,
             loop_original_key: false,
             editor: Default::default(),
+            grid: Default::default(),
             tool_seen: None,
             tool_menu: false,
             tool_letters: false,
@@ -315,6 +323,7 @@ impl StudioState {
                 Edge::Bottom => self.bottom_h,
                 Edge::Right => self.right_w,
                 Edge::Headers => self.header_w,
+                Edge::Grid => self.grid.width,
             },
         );
         // A saved size may be anything a file can hold.
@@ -330,6 +339,7 @@ impl StudioState {
             Edge::Bottom => self.bottom_h = size,
             Edge::Right => self.right_w = size,
             Edge::Headers => self.header_w = size,
+            Edge::Grid => self.grid.width = size,
         }
     }
 }

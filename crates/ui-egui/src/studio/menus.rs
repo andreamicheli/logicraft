@@ -158,6 +158,8 @@ const PLAN: &[(&str, &[Item])] = &[
             Own("Loop Browser", "studio.loop_browser"),
             Own("File Browser", "studio.file_browser"),
             Own("Global Tracks", "studio.global_tracks"),
+            Own("Clip Grid", "studio.clip_grid"),
+            Own("Tracks Area", "studio.tracks_area"),
             Own("Zoom to Fit", "studio.zoom_fit"),
             Own("Taller Waveforms", "studio.waveforms_taller"),
             Own("Lower Waveforms", "studio.waveforms_lower"),
@@ -257,6 +259,8 @@ pub(crate) fn ticked(app: &SoundApp, id: &str) -> bool {
         "studio.cycle" => super::cycle::active(app.engine.session()).is_some(),
         "studio.automation_view" => super::commands::shows_automation(app),
         "studio.snap" => super::actions::snaps(app.engine.session()),
+        "studio.clip_grid" => app.ui.studio.grid.shown,
+        "studio.tracks_area" => app.ui.studio.grid.tracks(),
         _ => id.strip_prefix("studio.").and_then(Pane::parse).is_some_and(|pane| app.ui.studio.shows(pane)),
     }
 }

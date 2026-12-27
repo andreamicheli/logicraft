@@ -71,7 +71,7 @@ pub fn cell(s: &Session, id: ClipId) -> Option<(TrackId, &Clip, Cell)> {
 }
 
 /// Why `clip` can't be a cell of `t`.
-pub(crate) fn refusal(s: &Session, clip: &Clip, t: TrackId) -> Option<String> {
+pub fn refusal(s: &Session, clip: &Clip, t: TrackId) -> Option<String> {
     let track = s.track(t)?;
     let fits = match clip.content {
         ClipContent::Audio { .. } => track.kind == TrackKind::Audio,
