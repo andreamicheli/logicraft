@@ -381,6 +381,22 @@ fn crossfade(e: &mut Engine, p: &Value) -> Result<Value> {
 fn loop_regions(e: &mut Engine, p: &Value) -> Result<Value> {
     const ID: &str = "arrange.loop";
     let ids = targets(e, p, ID)?;
+    // A comped take folder is several regions, which cannot loop as one: it repeats as copies.
+    let mut comped: Vec<crate::takes::Instance> = Vec::new();
+    for i in ids.iter().filter_map(|id| crate::takes::instance_of(e.session(), *id)) {
+        if i.parts.len() > 1 && !comped.contains(&i) {
+            comped.push(i);
+        }
+    }
+    if !comped.is_empty() {
+        let until = position_param(e, ID, p, "until")?
+            .ok_or_else(|| bad(ID, "a comped take folder can't loop; drag its loop corner to repeat it as copies, or flatten and merge it first"))?;
+        let copies = crate::takes::repeat_folders(e.session_mut(), &comped, until);
+        if copies.is_empty() {
+            return Err(bad(ID, "no room to repeat the take folder there"));
+        }
+        return Ok(json!({"copies": copies}));
+    }
     let mut params = json!({"clips": ids});
     if let Some(until) = position_param(e, ID, p, "until")? {
         // A repeat stands for the region it repeats, whose own end is where the loops go away.

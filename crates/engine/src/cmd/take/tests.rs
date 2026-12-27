@@ -261,3 +261,17 @@ fn midi_over_midi_can_stack_merge_or_go_to_a_new_track() {
         assert_eq!(takes::instances(e.session(), TrackId(t)).len(), usize::from(mode == "folder"), "{mode}");
     }
 }
+
+#[test]
+fn repeating_a_comped_folder_copies_it_whole() {
+    let d = dir("repeat");
+    let (mut e, t) = session();
+    record(&mut e, t, 0, take_file(&d, "one", 0.2, 48_000));
+    record(&mut e, t, 0, take_file(&d, "two", 0.6, 48_000));
+    let c = clip(&mut e);
+    e.execute("comp.set", &json!({"clip": c, "take": 1, "from": 10_000, "to": 20_000})).unwrap();
+    let c = clip(&mut e);
+    e.execute("arrange.loop", &json!({"clips": [c], "until": 110_000})).unwrap();
+    assert_eq!(heard(&e, t, &[15_000, 63_000, 80_000, 109_000, 111_000]), [0.2, 0.2, 0.6, 0.2, 0.0]);
+    let _ = std::fs::remove_dir_all(d);
+}

@@ -259,7 +259,8 @@ pub fn instances(s: &Session, track: TrackId) -> Vec<Instance> {
     let Some(t) = s.track(track) else { return Vec::new() };
     let mut out: Vec<Instance> = Vec::new();
     for c in t.clips() {
-        let Some(tag) = tag(c) else { continue };
+        // A loop's repeats follow the region they repeat; they are not folders of their own.
+        let Some(tag) = tag(c).filter(|_| crate::live_loop::repeats(c).is_none()) else { continue };
         let origin = c.start.saturating_sub(tag.rel);
         match out.iter_mut().find(|i| i.folder == tag.folder && i.piece == tag.piece && i.origin == origin) {
             Some(i) => {
@@ -291,6 +292,39 @@ pub fn with_folders(s: &Session, ids: &[ClipId]) -> Vec<ClipId> {
     let mut seen = HashSet::new();
     out.retain(|id| seen.insert(*id));
     out
+}
+
+/// Repeats each of `folders`, comped from several parts, as whole copies up to `until` or the
+/// next region on its track; the last is cut there. Returns the parts of the copies.
+pub fn repeat_folders(s: &mut Session, folders: &[Instance], until: Samples) -> Vec<ClipId> {
+    let mut made = Vec::new();
+    for inst in folders {
+        let len = inst.range.end.saturating_sub(inst.range.start);
+        let Some(t) = s.track(inst.track) else { continue };
+        let next = t.clips().iter().filter(|c| c.start >= inst.range.end).map(|c| c.start).min();
+        let until = next.map_or(until, |n| n.min(until));
+        let parts: Vec<Clip> = t.clips().iter().filter(|c| inst.parts.contains(&c.id)).cloned().collect();
+        let mut copies = Vec::new();
+        for k in 1..=crate::live_loop::MAX_REPEATS as i64 {
+            let by = len.saturating_mul(k);
+            if len <= 0 || inst.range.start.saturating_add(by) >= until {
+                break;
+            }
+            for part in &parts {
+                let mut c = part.clone();
+                c.start = c.start.saturating_add(by);
+                let Some(mut c) = slice(s, c, Range::new(0, until)) else { continue };
+                c.id = s.new_clip_id();
+                copies.push(c);
+            }
+        }
+        made.extend(copies.iter().map(|c| c.id));
+        if let Some(pl) = s.track_mut(inst.track).and_then(|t| t.playlist_mut()) {
+            pl.clips.extend(copies);
+            pl.sort();
+        }
+    }
+    made
 }
 
 /// Makes two folders of each of `folders` (as they were before) that was cut at one of `points`.
@@ -460,6 +494,12 @@ fn put_parts(s: &mut Session, track: TrackId, old: &[ClipId], mut parts: Vec<Cli
         p.id = s.new_clip_id();
     }
     let ids = parts.iter().map(|p| p.id).collect();
+    // A looped region stays looped when its take changes and it is still one region.
+    if let ([was], [now]) = (old, parts.as_mut_slice())
+        && let Some(value) = s.find_clip(*was).and_then(|(_, c)| c.extensions.get(crate::live_loop::LOOP_KEY))
+    {
+        now.extensions.insert(crate::live_loop::LOOP_KEY.into(), value.clone());
+    }
     if let Some(pl) = s.track_mut(track).and_then(|t| t.playlist_mut()) {
         pl.clips.retain(|c| !old.contains(&c.id));
         pl.clips.extend(parts);
