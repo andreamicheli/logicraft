@@ -219,7 +219,7 @@ impl Edit {
     }
 }
 
-fn audio_of(s: &Session, source: SourceId) -> Result<Arc<SourceAudio>, Missing> {
+pub(super) fn audio_of(s: &Session, source: SourceId) -> Result<Arc<SourceAudio>, Missing> {
     s.pool.get(source).cloned().ok_or_else(|| Missing::Failed("its audio file is missing".into()))
 }
 

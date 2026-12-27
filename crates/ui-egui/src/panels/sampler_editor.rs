@@ -6,6 +6,7 @@
 mod controls;
 mod keys;
 mod map;
+mod tempo;
 mod wave;
 
 use egui::{Ui, vec2};
@@ -184,6 +185,9 @@ fn mode_bar(app: &mut SoundApp, ui: &mut Ui, cx: &Cx) {
             Tab::Slice => slice_bar(app, ui, cx),
             Tab::Map => {}
         });
+        if cx.tab == Tab::Slice || cx.program.zones.is_empty() {
+            tempo::show(app, ui, cx);
+        }
     });
     if !cx.program.zones.is_empty() && cx.tab != Tab::Slice {
         ui.horizontal(|ui| {
@@ -285,7 +289,7 @@ fn slice_bar(app: &mut SoundApp, ui: &mut Ui, cx: &Cx) {
                     .custom_formatter(|v, _| if v < 1.0 { text("Off").to_string() } else { format!("{v:.0}") }),
             )
             .labelled_by(label.id)
-            .on_hover_text(text("Spreads the slices over this many bars at the session tempo. The audio itself is not time-stretched."));
+            .on_hover_text(text("Spreads the slices over this many bars at the session tempo. Follow Tempo stretches the audio itself."));
             if ui.add_enabled(!cx.program.slices.is_empty(), egui::Button::new(text("Slices to MIDI Region"))).clicked() {
                 let mut p = json!({"track": cx.track.0});
                 if let (Some(o), true) = (p.as_object_mut(), set.bars > 0) {

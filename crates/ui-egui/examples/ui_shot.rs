@@ -6,6 +6,7 @@
 //! or `{"steps": n}`. `{"pointer": [x, y], "down": true, "alt": true}` moves the pointer there and presses (`down`
 //! true) or lets go (false) with the keys named held (`alt`, `shift`, `ctrl`, `command`), so a held drag can be shot. `{"system_theme": "light"}` (also `"dark"` or `"none"`) changes the
 //! simulated OS appearance for subsequent frames. The demo session is loaded unless `--blank`.
+//! A request with `"wait": false` goes on before its audio is rendered.
 //! The Studio layout is drawn, as the desktop app starts, unless `--layout classic`.
 
 use soundcraft_ui_egui::studio::LayoutStyle;
@@ -57,8 +58,13 @@ fn main() {
     };
     let mut app = SoundApp::new(engine, None, Services::default()).with_control(rx);
     app.ui.layout = layout;
-    let mut harness =
-        egui_kittest::Harness::builder().with_size(egui::vec2(w, h)).with_pixels_per_point(2.0).with_max_steps(1_000_000).wgpu().build_ui_state(
+    let mut harness = egui_kittest::Harness::builder()
+        .with_context_setup(soundcraft_ui_egui::framework::install_headless)
+        .with_size(egui::vec2(w, h))
+        .with_pixels_per_point(2.0)
+        .with_max_steps(1_000_000)
+        .wgpu()
+        .build_ui_state(
             |ui, app: &mut SoundApp| {
                 if !READY.load(Ordering::Relaxed) {
                     return;
@@ -76,6 +82,8 @@ fn main() {
         let mut raw = std::mem::take(h.input_mut());
         let ctx = h.ctx.clone();
         h.state_mut().raw_input_hook(&ctx, &mut raw);
+        // The runtime takes the app's theme here; without it the shared widgets draw in their light defaults.
+        h.state_mut().before_input(&ctx, &raw);
         *h.input_mut() = raw;
         h.step();
     };
@@ -135,7 +143,17 @@ fn main() {
             let params = v.get("params").cloned().unwrap_or(serde_json::json!({}));
             let (req, reply) = ControlRequest::new(method, params);
             let _ = tx.send(req);
-            for _ in 0..40 {
+            // `"wait": false` goes on while the edit's audio is still being rendered.
+            let wait = v.get("wait").and_then(serde_json::Value::as_bool).unwrap_or(true);
+            // An edit whose audio is rendered beside the window answers when that is done.
+            for i in 0.. {
+                let renders = wait && harness.state().engine.pending_render().is_some();
+                if i >= 40 && !renders {
+                    break;
+                }
+                if renders {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
                 step(&mut harness);
                 if let Ok(r) = reply.try_recv() {
                     let s = r.to_string();

@@ -54,6 +54,7 @@ mod region;
 mod room_tone;
 pub(crate) mod sampler;
 mod sampler_instrument;
+mod sampler_tempo;
 mod setup_more;
 pub mod source_file;
 mod steps;
@@ -244,6 +245,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(instrument::specs());
         v.extend(sampler::specs());
         v.extend(sampler_instrument::specs());
+        v.extend(sampler_tempo::specs());
         v.extend(impulse::specs());
         v.extend(impulse_library::specs());
         v.extend(video::specs());

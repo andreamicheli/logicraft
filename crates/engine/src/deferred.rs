@@ -226,7 +226,8 @@ impl Engine {
     pub(crate) fn follow_warp(&mut self, before: &Session, outermost: bool, goes: u32) -> Vec<Task> {
         let mut stock = Stock { defer: self.defers && outermost && goes < MOST_GOES, made: std::mem::take(&mut self.stock), wanted: Vec::new() };
         let mut doc = Arc::clone(&self.doc);
-        let problems = crate::warp::follow(before, &mut doc, &mut stock);
+        let mut problems = crate::warp::follow(before, &mut doc, &mut stock);
+        problems.extend(crate::warp::follow_samplers(before, &mut doc, &mut stock));
         if stock.wanted.is_empty() {
             self.doc = doc;
             problems.into_iter().for_each(|why| self.message(why));
