@@ -1,6 +1,7 @@
 use super::clips::Key;
 use super::live_midi::LiveNotes;
 use super::parts::Offered;
+use super::region::{Rtp, Shape};
 use super::strip::{HELD_NOTES, PluginSlot, Strip};
 use super::{Clip, ClipContent, CtrlKind, Range, SampleSource, Samples, Session, SourceAudio, Track, TrackId};
 use std::sync::Arc;
@@ -72,7 +73,12 @@ pub(crate) fn schedule_notes(
     // controller when a note starts, so it must come first; before a note-off it would be applied
     // to the note it is about to release (a pedal down would sustain it). A last pass sends the
     // pedal down that falls on the end tick of a note struck and released on one sample.
+    let rtp = Rtp::of(s, t.id);
     for pass in 0..4 {
+        if pass == 1 || pass == 3 {
+            schedule_ctrls(s, t, pos, end, inst, pass == 3);
+            continue;
+        }
         for clip in t.clips() {
             if clip.muted {
                 continue;
@@ -84,63 +90,13 @@ pub(crate) fn schedule_notes(
                 continue;
             }
             let base = s.tempo.samples_to_ticks(clip.start, sr);
-            // MIDI Real-Time Properties (non-destructive velocity/transpose/duration/delay).
-            let rtp = |name: &str, d: f64| Key::new(format_args!("rtp.{}.{name}", t.id.0)).map_or(d, |k| s.edit.value(k.as_str(), d));
-            let (dv, dp, dur) = if s.edit.values.is_empty() {
-                (0i64, 0i64, 1.0f64)
-            } else {
-                (
-                    rtp("velocity", 0.0).clamp(-127.0, 127.0) as i64,
-                    rtp("transpose", 0.0).clamp(-127.0, 127.0) as i64,
-                    rtp("duration", 100.0).clamp(1.0, 1000.0) / 100.0,
-                )
-            };
-            let delay = rtp_delay(s, t.id);
+            // Region parameters and MIDI Real-Time Properties: the notes themselves stay as they are.
+            let shape = Shape::new(s, clip, rtp);
             // The block in clip ticks, one tick wider on each side so rounding never drops an event.
             let near = s.tempo.samples_to_ticks(pos, sr).saturating_sub(base).saturating_sub(1)
                 ..=s.tempo.samples_to_ticks(end, sr).saturating_sub(base).saturating_add(1);
-            if pass == 1 || pass == 3 {
-                // Whether the clips of the track have a note struck and released on one sample
-                // (see `instant` below) that ends at the tick `abs` (ticks from the session start).
-                let ends_instant_note = |abs: i64| {
-                    t.clips().iter().filter(|c| !c.muted).any(|c| {
-                        let ClipContent::Midi { sequence } = &c.content else { return false };
-                        let cbase = s.tempo.samples_to_ticks(c.start, sr);
-                        sequence.notes.iter().any(|n| {
-                            let start = cbase.saturating_add(delayed_tick(n.start, delay));
-                            let stop = start.saturating_add(((n.length as f64 * dur) as i64).max(1));
-                            start < abs
-                                && abs <= stop
-                                && event_sample(s, c, start) < c.end()
-                                && s.tempo.tick_to_samples(stop, sr).min(c.end()) <= event_sample(s, c, start)
-                        })
-                    })
-                };
-                // Events before tick 0 are what a start trim hid: they don't play.
-                for c in sequence.ctrls.iter().filter(|c| c.tick >= 0) {
-                    let tick = delayed_tick(c.tick, delay);
-                    if !near.contains(&tick) {
-                        continue;
-                    }
-                    // A pedal down on the tick where such a note ends comes after the note's
-                    // note-off (pass 3), not before its note-on: the pedal must not sustain it.
-                    let pedal_down = matches!(c.kind, CtrlKind::Cc(64)) && c.value >= 64;
-                    if (pass == 3) != (pedal_down && ends_instant_note(base.saturating_add(tick))) {
-                        continue;
-                    }
-                    let at = event_sample(s, clip, base.saturating_add(tick));
-                    if at >= pos && at < end && at < clip.end() {
-                        inst.plugin.midi(usize::try_from(at - pos).unwrap_or(0), ctrl_message(c.kind, c.value, dp));
-                    }
-                }
-                continue;
-            }
             for n0 in &sequence.notes {
-                let mut n = *n0;
-                n.velocity = (i64::from(n.velocity) + dv).clamp(1, 127) as u8;
-                n.pitch = (i64::from(n.pitch) + dp).clamp(0, 127) as u8;
-                n.length = ((n.length as f64 * dur) as i64).max(1);
-                n.start = delayed_tick(n.start, delay);
+                let n = shape.note(n0);
                 // A note whose on and off both fall outside the block sends nothing: skip it before
                 // converting its positions, so a long sequence costs a comparison per note per block.
                 if n.start > *near.end() || n.start.saturating_add(n.length) < *near.start() {
@@ -184,9 +140,95 @@ pub(crate) fn schedule_notes(
     }
 }
 
-/// A controller event as a MIDI 1.0 message on channel 1 (where the notes go), with `transpose`
+/// The session was edited while it plays: ends the held notes that the clips don't play at `pos` any more, whose
+/// note-offs would not come. A note that is new there waits for its next strike.
+pub(crate) fn release_edited_notes(s: &Session, t: &Track, pos: Samples, inst: &mut PluginSlot, held: &mut Vec<u8>, live: &LiveNotes) {
+    if held.is_empty() {
+        return;
+    }
+    let pos = pos.saturating_sub(midi_offset(s, t));
+    let rtp = Rtp::of(s, t.id);
+    let mut sounding = [false; 128];
+    for clip in t.clips().iter().filter(|c| !c.muted && c.start <= pos && c.end() >= pos) {
+        let ClipContent::Midi { sequence } = &clip.content else { continue };
+        let shape = Shape::new(s, clip, rtp);
+        let base = s.tempo.samples_to_ticks(clip.start, s.sample_rate);
+        for n in &sequence.notes {
+            let n = shape.note(n);
+            let on = base.saturating_add(n.start);
+            let off = s.tempo.tick_to_samples(on.saturating_add(n.length), s.sample_rate).min(clip.end());
+            if event_sample(s, clip, on) < pos
+                && off >= pos
+                && let Some(sounds) = sounding.get_mut(usize::from(n.pitch))
+            {
+                *sounds = true;
+            }
+        }
+    }
+    held.retain(|p| {
+        let sounds = sounding.get(usize::from(*p)).is_some_and(|s| *s);
+        if !sounds && !live.holds(*p) {
+            inst.plugin.note_off(0, *p);
+        }
+        sounds
+    });
+}
+
+/// The controllers of [`schedule_notes`] in the block from `pos` to `end` (without the track's offset): those that come
+/// before the note-ons, or with `last` the pedal downs that come after them.
+pub(crate) fn schedule_ctrls(s: &Session, t: &Track, pos: Samples, end: Samples, inst: &mut PluginSlot, last: bool) {
+    let sr = s.sample_rate;
+    let rtp = Rtp::of(s, t.id);
+    // Whether the clips of the track have a note struck and released on one sample
+    // (see `instant` in `schedule_notes`) that ends at the tick `abs` (ticks from the session start).
+    let ends_instant_note = |abs: i64| {
+        t.clips().iter().filter(|c| !c.muted).any(|c| {
+            let ClipContent::Midi { sequence } = &c.content else { return false };
+            let cbase = s.tempo.samples_to_ticks(c.start, sr);
+            let shape = Shape::new(s, c, rtp);
+            sequence.notes.iter().any(|n| {
+                let n = shape.note(n);
+                let start = cbase.saturating_add(n.start);
+                let stop = start.saturating_add(n.length);
+                start < abs
+                    && abs <= stop
+                    && event_sample(s, c, start) < c.end()
+                    && s.tempo.tick_to_samples(stop, sr).min(c.end()) <= event_sample(s, c, start)
+            })
+        })
+    };
+    for clip in t.clips() {
+        let ClipContent::Midi { sequence } = &clip.content else { continue };
+        if clip.muted || sequence.ctrls.is_empty() || !clip.range().overlaps(&Range { start: pos, end }) {
+            continue;
+        }
+        let base = s.tempo.samples_to_ticks(clip.start, sr);
+        let shape = Shape::new(s, clip, rtp);
+        let near = s.tempo.samples_to_ticks(pos, sr).saturating_sub(base).saturating_sub(1)
+            ..=s.tempo.samples_to_ticks(end, sr).saturating_sub(base).saturating_add(1);
+        // Events before tick 0 are what a start trim hid: they don't play.
+        for c in sequence.ctrls.iter().filter(|c| c.tick >= 0) {
+            let tick = shape.tick(c.tick);
+            if !near.contains(&tick) {
+                continue;
+            }
+            // A pedal down on the tick where such a note ends comes after the note's
+            // note-off (the last pass), not before its note-on: the pedal must not sustain it.
+            let pedal_down = matches!(c.kind, CtrlKind::Cc(64)) && c.value >= 64;
+            if last != (pedal_down && ends_instant_note(base.saturating_add(tick))) {
+                continue;
+            }
+            let at = event_sample(s, clip, base.saturating_add(tick));
+            if at >= pos && at < end && at < clip.end() {
+                inst.plugin.midi(usize::try_from(at - pos).unwrap_or(0), ctrl_message(c.kind, c.value, |key| shape.key(key)));
+            }
+        }
+    }
+}
+
+/// A controller event as a MIDI 1.0 message on channel 1 (where the notes go), with `transposed`
 /// applied to a poly-pressure key.
-fn ctrl_message(kind: CtrlKind, value: i32, transpose: i64) -> [u8; 3] {
+fn ctrl_message(kind: CtrlKind, value: i32, transposed: impl Fn(u8) -> u8) -> [u8; 3] {
     let v7 = value.clamp(0, 127) as u8;
     match kind {
         CtrlKind::Cc(n) => [0xB0, n & 0x7F, v7],
@@ -195,7 +237,7 @@ fn ctrl_message(kind: CtrlKind, value: i32, transpose: i64) -> [u8; 3] {
             [0xE0, (v & 0x7F) as u8, (v >> 7) as u8]
         }
         CtrlKind::ChannelPressure => [0xD0, v7, 0],
-        CtrlKind::PolyPressure(k) => [0xA0, (i64::from(k) + transpose).clamp(0, 127) as u8, v7],
+        CtrlKind::PolyPressure(k) => [0xA0, transposed(k) & 0x7F, v7],
         CtrlKind::Program => [0xC0, v7, 0],
     }
 }
@@ -209,9 +251,9 @@ pub(crate) fn chase_controllers(s: &Session, t: &Track, pos: Samples, inst: &mut
     const BEND: usize = 128;
     const PRESSURE: usize = 129;
     const PROGRAM: usize = 130;
-    // MIDI Real-Time Properties: the delay moves the track's controllers as it does when they
-    // are played (`schedule_notes`), so a value is in the past here when it was already sent.
-    let delay = rtp_delay(s, t.id);
+    // Region parameters and MIDI Real-Time Properties: the delays move the controllers as they do when
+    // they are played (`schedule_ctrls`), so a value is in the past here when it was already sent.
+    let rtp = Rtp::of(s, t.id);
     let mut last = [(i64::MIN, 0i32); 131];
     let mut sent = 0u128;
     let sr = s.sample_rate;
@@ -222,6 +264,7 @@ pub(crate) fn chase_controllers(s: &Session, t: &Track, pos: Samples, inst: &mut
         }
         let base = s.tempo.samples_to_ticks(clip.start, sr);
         let until = pos.min(clip.end());
+        let shape = Shape::new(s, clip, rtp);
         for c in sequence.ctrls.iter().filter(|c| c.tick >= 0) {
             let slot = match c.kind {
                 CtrlKind::Cc(n) => usize::from(n & 0x7F),
@@ -230,7 +273,7 @@ pub(crate) fn chase_controllers(s: &Session, t: &Track, pos: Samples, inst: &mut
                 CtrlKind::Program => PROGRAM,
                 CtrlKind::PolyPressure(_) => continue,
             };
-            let at = event_sample(s, clip, base.saturating_add(delayed_tick(c.tick, delay)));
+            let at = event_sample(s, clip, base.saturating_add(shape.tick(c.tick)));
             if at < until
                 && let Some(l) = last.get_mut(slot)
                 && at >= l.0
@@ -247,7 +290,7 @@ pub(crate) fn chase_controllers(s: &Session, t: &Track, pos: Samples, inst: &mut
             n => CtrlKind::Cc(u8::try_from(n).unwrap_or(0)),
         };
         if at != i64::MIN {
-            inst.plugin.midi(0, ctrl_message(kind, value, 0));
+            inst.plugin.midi(0, ctrl_message(kind, value, |key| key));
             if slot < 128 {
                 sent |= 1u128 << slot;
             }
