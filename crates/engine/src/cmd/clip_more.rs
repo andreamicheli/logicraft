@@ -225,6 +225,7 @@ fn unloop(e: &mut Engine, p: &Value) -> Result<Value> {
                 for c in pl.clips.iter_mut().filter(|c| chain.contains(&c.id)) {
                     c.group = None;
                     c.loop_id = None;
+                    crate::live_loop::make_ordinary(c);
                 }
             }
         }

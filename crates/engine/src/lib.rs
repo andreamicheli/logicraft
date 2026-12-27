@@ -24,6 +24,7 @@ pub mod inspect;
 pub mod io;
 #[cfg(test)]
 mod live;
+mod live_loop;
 #[cfg(any(unix, windows))]
 pub use io::managed;
 pub mod no_input;
@@ -1951,6 +1952,7 @@ impl Engine {
         if Arc::ptr_eq(&before, &self.doc) {
             return;
         }
+        live_loop::follow(&before, &mut self.doc);
         // The clips that the edit took out leave no Clip Effects behind. Undo has them in `before`.
         clip_effects::forget_gone(&before, &mut self.doc);
         let (from, to) = (undo_options::Options::of(&before.edit), undo_options::Options::of(&self.doc.edit));
