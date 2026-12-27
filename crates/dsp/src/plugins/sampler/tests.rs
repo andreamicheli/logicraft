@@ -411,3 +411,170 @@ fn hostile_samples_and_params_never_panic() {
         }
     }
 }
+
+/// A sample with its zones and slices.
+struct Programmed(SampleBuffer, SampleProgram);
+
+impl SampleSource for Programmed {
+    fn sample_rate(&self) -> f32 {
+        self.0.sample_rate
+    }
+    fn num_channels(&self) -> usize {
+        self.0.channels.len()
+    }
+    fn channel(&self, ch: usize) -> Option<&[f32]> {
+        self.0.channel(ch)
+    }
+    fn program(&self) -> Option<&SampleProgram> {
+        Some(&self.1)
+    }
+}
+
+fn programmed(sample: SampleBuffer, program: SampleProgram) -> Sampler {
+    let mut s = Sampler::new();
+    s.prepare(SR, 512, 2);
+    s.set_param("velocity", 0.0);
+    s.set_param("release", 1.0);
+    assert!(s.set_sample(Some(Arc::new(Programmed(sample, program)))));
+    s
+}
+
+fn zone(level: f32, keys: (u8, u8), vels: (u8, u8)) -> ProgramZone {
+    ProgramZone {
+        sample: Arc::new(mono(SR, vec![level; 48_000])),
+        root: keys.0,
+        keys,
+        vels,
+        tune: 0.0,
+        gain: 1.0,
+        pan: 0.0,
+        start: 0.0,
+        end: 1.0,
+        loop_mode: LoopMode::Off,
+        loop_start: 0.0,
+        loop_end: 1.0,
+        crossfade_ms: 0.0,
+        one_shot: false,
+        reverse: false,
+        choke: 0,
+    }
+}
+
+#[test]
+fn zones_are_picked_by_key_and_velocity_and_choke_their_group() {
+    let mut low = zone(0.1, (36, 47), (1, 127));
+    let soft = zone(0.2, (48, 60), (1, 63));
+    let hard = zone(0.4, (48, 60), (64, 127));
+    let mut open = zone(0.3, (70, 70), (1, 127));
+    let mut closed = zone(0.05, (71, 71), (1, 127));
+    (low.pan, open.choke, closed.choke, open.one_shot) = (-1.0, 3, 3, true);
+    let zones = vec![low, soft, hard, open, closed];
+    let mut s = programmed(mono(SR, vec![0.9; 100]), SampleProgram { zones, slices: Vec::new() });
+    let level = |s: &mut Sampler, note, vel| {
+        s.reset();
+        s.note_on(0, note, vel);
+        let out = run(s, 2400);
+        (out[0][2000], out[1][2000])
+    };
+    assert_eq!(level(&mut s, 40, 100), (0.1, 0.0), "panned hard left");
+    assert_eq!(level(&mut s, 50, 30).0, 0.2);
+    assert_eq!(level(&mut s, 50, 100).0, 0.4);
+    assert_eq!(level(&mut s, 90, 100).0, 0.0, "no zone there");
+    s.reset();
+    s.note_on(0, 70, 100);
+    s.note_on(1000, 71, 100);
+    let out = run(&mut s, 2400);
+    assert!((out[0][500] - 0.3).abs() < 1e-4);
+    assert!((out[0][2000] - 0.05).abs() < 1e-4, "the closed hat cut the open one: {}", out[0][2000]);
+}
+
+#[test]
+fn slices_sit_on_consecutive_keys_and_gate_or_play_through() {
+    // Four quarters at different levels.
+    let data: Vec<f32> = (0..4).flat_map(|i| vec![0.1 * (i + 1) as f32; 4800]).collect();
+    let mut s = programmed(mono(SR, data), SampleProgram { zones: Vec::new(), slices: vec![0.0, 0.25, 0.5, 0.75] });
+    s.set_param("play_mode", 2.0);
+    s.set_param("slice_root", 60.0);
+    s.note_on(0, 62, 127);
+    let out = run(&mut s, 9600);
+    assert!((out[0][1000] - 0.3).abs() < 1e-4, "the third slice at its own pitch: {}", out[0][1000]);
+    assert_eq!(peak(&out[0][4900..]), 0.0, "and no further");
+    s.reset();
+    s.note_on(0, 59, 127);
+    s.note_on(0, 64, 127);
+    assert_eq!(peak(&run(&mut s, 1000)[0]), 0.0, "no slice on those keys");
+    for (gate, sounding) in [(1.0, false), (0.0, true)] {
+        s.reset();
+        s.set_param("slice_gate", gate);
+        s.note_on(0, 60, 127);
+        s.note_off(480, 60);
+        assert_eq!(peak(&run(&mut s, 4000)[0][2000..]) > 0.05, sounding, "gate {gate}");
+    }
+}
+
+#[test]
+fn the_filter_bend_and_lfo_shape_the_sound() {
+    let play = |edit: &[(&str, f32)], bend: u8| {
+        let mut s = sampler(mono(SR, sine(4000.0, SR, 48_000)));
+        for (id, v) in edit {
+            assert!(s.set_param(id, *v), "{id}");
+        }
+        s.midi(0, [0xE0, if bend == 64 { 0 } else { 127 }, bend]);
+        s.note_on(0, 60, 127);
+        run(&mut s, 12_000)[0][4800..].to_vec()
+    };
+    let flat = play(&[], 64);
+    assert!(peak(&play(&[("filter_type", 2.0), ("cutoff", 200.0)], 64)) < 0.01 * peak(&flat), "low-pass takes a 4 kHz tone away");
+    assert!(peak(&play(&[("filter_type", 2.0), ("cutoff", 200.0), ("filter_env", 100.0), ("filter_sustain", 100.0)], 64)) > 0.8 * peak(&flat));
+    assert!((freq(&play(&[("bend_range", 12.0)], 127), SR) - 8000.0).abs() < 30.0, "bent up an octave");
+    let tremolo = play(&[("lfo1_amp", 100.0), ("lfo1_shape", 4.0), ("lfo1_rate", 10.0)], 64);
+    assert!(peak(&tremolo[100..2000]) < 0.01 && peak(&tremolo[2500..4000]) > 0.3, "the square LFO gates it");
+}
+
+#[test]
+fn mono_returns_to_the_held_key_and_legato_glides_without_restarting() {
+    let mut s = sampler(mono(SR, sine(440.0, SR, 96_000)));
+    s.set_param("voice_mode", 1.0);
+    s.set_param("release", 1.0);
+    s.note_on(0, 60, 127);
+    s.note_on(4800, 72, 127);
+    s.note_off(14_400, 72);
+    let out = run(&mut s, 24_000);
+    assert!((freq(&out[0][6000..14_000], SR) - 880.0).abs() < 3.0, "one voice, the new key");
+    assert!((freq(&out[0][16_000..], SR) - 440.0).abs() < 3.0, "back to the key still held");
+    s.reset();
+    s.set_param("voice_mode", 2.0);
+    s.set_param("glide", 200.0);
+    s.note_on(0, 60, 127);
+    s.note_on(4800, 72, 127);
+    let out = run(&mut s, 28_800);
+    let (early, late) = (freq(&out[0][5000..7000], SR), freq(&out[0][19_200..], SR));
+    assert!(early > 450.0 && early < 700.0, "still on the way up: {early}");
+    assert!((late - 880.0).abs() < 3.0, "arrived: {late}");
+}
+
+/// Playback and bounce use different block sizes; they have to sound the same.
+#[test]
+fn block_size_does_not_change_the_sound() {
+    let render = |block: usize| {
+        let mut s = sampler(mono(SR, sine(330.0, SR, 9600)));
+        for (id, v) in [("filter_type", 1.0), ("cutoff", 900.0), ("filter_env", 40.0), ("loop_mode", 1.0), ("crossfade", 20.0), ("loop_start", 50.0)]
+        {
+            s.set_param(id, v);
+        }
+        for (id, v) in [("lfo1_pitch", 0.5), ("lfo2_cutoff", 50.0), ("lfo2_shape", 5.0), ("glide", 30.0), ("voice_mode", 2.0)] {
+            s.set_param(id, v);
+        }
+        s.note_on(10, 60, 100);
+        s.note_on(3000, 67, 100);
+        let mut out = Vec::new();
+        let mut buf = vec![vec![0.0f32; block]; 2];
+        while out.len() < 24_000 {
+            s.process(&mut buf, block);
+            out.extend_from_slice(&buf[0]);
+        }
+        out.truncate(24_000);
+        out
+    };
+    assert!(render(64) == render(1024));
+}
