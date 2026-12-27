@@ -250,8 +250,8 @@ fn a_browser_sees_one_folder_and_knows_how_long_an_insert_will_be() {
     let mut e = Engine::default();
     library(&mut e, &one);
     library(&mut e, &two);
-    let view = soundcraft_engine::loops::view(&mut e, &json!({"folder": one.str().trim_end_matches('/')})).unwrap();
-    assert_eq!(view.rows.iter().map(|r| r.path.as_str()).collect::<Vec<_>>(), [audio.as_str()]);
+    let view = soundcraft_engine::loops::view(&mut e, &json!({"folder": one.str()})).unwrap();
+    assert_eq!(view.rows.iter().map(|r| std::fs::canonicalize(&r.path).unwrap()).collect::<Vec<_>>(), [PathBuf::from(&audio)]);
     assert_eq!(view.all["total"], 2, "the tags of the whole library stay on offer");
     for path in [audio, notes] {
         let ghost = soundcraft_engine::loops::clip_length(&mut e, &path, 0).expect("the index knows");

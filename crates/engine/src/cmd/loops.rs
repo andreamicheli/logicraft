@@ -52,7 +52,12 @@ pub fn specs() -> Vec<CommandSpec> {
 /// `path` made absolute, as a folder or file of the library is named.
 fn path_param(p: &Value, id: &str) -> Result<PathBuf> {
     let path = str_param(p, "path").filter(|s| !s.is_empty()).ok_or_else(|| bad(id, "`path` required"))?;
-    std::path::absolute(path).map_err(|e| EngineError::Io(format!("{path}: {e}")))
+    std::path::absolute(path).map(|p| library_path(&p)).map_err(|e| EngineError::Io(format!("{path}: {e}")))
+}
+
+/// `path` as the library spells its files and folders: without Windows' `\\?\` prefix or a separator at the end.
+fn library_path(path: &Path) -> PathBuf {
+    crate::file_access::plain(path.to_path_buf()).components().collect()
 }
 
 fn readable(path: &Path) -> Result<()> {
@@ -166,7 +171,7 @@ fn query(p: &Value, id: &str) -> Result<Query> {
         tempo_max: number("tempo_max")?,
         kind,
         favorites: flag_param(p, id, "favorites")?,
-        folder: text("folder")?.map(str::to_string),
+        folder: text("folder")?.map(|f| library_path(Path::new(f)).to_string_lossy().into_owned()),
     })
 }
 
@@ -305,7 +310,8 @@ pub fn view(e: &mut Engine, p: &Value) -> Result<View> {
 /// The length a loop takes when `loops.insert` puts it at `at`, from the index alone, so a host can
 /// draw it while it is dragged. `None` when the index doesn't say.
 pub fn clip_length(e: &mut Engine, path: &str, at: Samples) -> Option<Samples> {
-    let item = e.loop_library().items.get(path)?.clone();
+    let path = library_path(Path::new(path));
+    let item = e.loop_library().items.get(path.to_str()?)?.clone();
     let s = e.session();
     if item.kind == ItemKind::Midi {
         let tick = s.tempo.samples_to_ticks(at, s.sample_rate);
