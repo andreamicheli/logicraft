@@ -24,6 +24,7 @@ pub mod inspect;
 pub mod io;
 #[cfg(test)]
 mod live;
+pub mod loops;
 #[cfg(any(unix, windows))]
 pub use io::managed;
 pub mod no_input;
@@ -859,6 +860,13 @@ pub struct Engine {
     pub(crate) plugin_scan: plugin_scan::PluginScan,
     /// The app's settings folder ([`Engine::set_settings_dir`]).
     settings_dir: Option<std::path::PathBuf>,
+    /// The loop library ([`loops`]).
+    pub(crate) loops: loops::Library,
+    /// Set to stop a library scan ([`Engine::loop_scan_cancel`]).
+    loop_cancel: Arc<std::sync::atomic::AtomicBool>,
+    /// The rendered file `loops.preview` is playing.
+    #[cfg(any(unix, windows))]
+    loop_preview: Option<tempfile::TempPath>,
     /// The heights Zoom Toggle fits tracks to (see `shown_height`).
     pub(crate) zoom_fit: ZoomFit,
     /// The identity of a source's file as decoded at the file's own rate, kept for the audio it
@@ -1075,6 +1083,10 @@ impl Engine {
             plugin_marks: plugin_catalog::PluginMarks::default(),
             plugin_scan: plugin_scan::PluginScan::default(),
             settings_dir: None,
+            loops: loops::Library::default(),
+            loop_cancel: Arc::default(),
+            #[cfg(any(unix, windows))]
+            loop_preview: None,
             zoom_fit: ZoomFit::default(),
             file_audio: Default::default(),
             streamed_audio: Default::default(),
@@ -1124,6 +1136,7 @@ impl Engine {
         self.plugin_marks = plugin_catalog::PluginMarks::new(dir);
         self.plugin_marks.sync_saved_folders();
         disk_cache::load(dir);
+        self.loops = loops::Library::new(dir);
         self.settings_dir = Some(dir.to_path_buf());
     }
 
@@ -2140,7 +2153,13 @@ impl Engine {
                     || (self.transport_requests.len() != side_effects.2.len()
                         && !matches!(
                             id,
-                            "transport.rewind" | "transport.fast_forward" | "midi.audition" | "file.preview_audio" | "file.preview_stop"
+                            "transport.rewind"
+                                | "transport.fast_forward"
+                                | "midi.audition"
+                                | "file.preview_audio"
+                                | "file.preview_stop"
+                                | "loops.preview"
+                                | "loops.preview_stop"
                         ))
                 {
                     self.stopped_step_revision = None;
