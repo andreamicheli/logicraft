@@ -18,6 +18,7 @@ mod inspector;
 pub mod keys;
 pub(crate) mod lanes;
 mod library;
+pub(crate) mod menus;
 pub(crate) mod regions;
 mod right;
 mod state;

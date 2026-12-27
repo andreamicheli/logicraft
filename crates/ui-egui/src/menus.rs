@@ -220,6 +220,7 @@ pub fn ui_aliases() -> Vec<(&'static str, &'static str)> {
     v.extend(MENU_WINDOWS.iter().copied());
     v.extend(RULER_ITEMS.iter().copied());
     v.extend(crate::studio::MENU_ITEMS.iter().copied());
+    v.extend(crate::studio::menus::aliases().iter().copied());
     v
 }
 
@@ -370,6 +371,11 @@ fn display_menu_label(path: &str, fallback: &str) -> String {
     soundcraft_engine::feature_names::display_label(fallback).to_string()
 }
 
+/// The menus of the layout that is up.
+pub fn tree_of(app: &SoundApp) -> Vec<MenuNode> {
+    if crate::studio::on(app) { crate::studio::menus::tree(tree()) } else { tree() }
+}
+
 pub fn tree() -> Vec<MenuNode> {
     let mut roots: Vec<MenuNode> = Vec::new();
     let mut processors = std::collections::HashSet::new();
@@ -505,7 +511,7 @@ pub fn menu_bar(app: &mut SoundApp, ui: &mut egui::Ui) {
                 });
                 show_focus(ui.painter(), app_menu.response.rect, &app_menu.response);
                 let extra = ui_aliases();
-                for root in tree() {
+                for root in tree_of(app) {
                     let menu = ui.menu_button(crate::localization::text(&root.label), |ui| {
                         scrolling(ui, |ui| {
                             ui.add_enabled_ui(menu_entries_enabled, |ui| {
@@ -553,16 +559,15 @@ pub fn menu_bar(app: &mut SoundApp, ui: &mut egui::Ui) {
                     });
                     show_focus(ui.painter(), menu.response.rect, &menu.response);
                 }
-                let title = format!(
-                    "{}{}  —  {}",
-                    app.engine.session().name,
-                    if app.engine.is_dirty() { " *" } else { "" },
-                    if app.ui.window == MainWindow::Edit || app.ui.mix_separate {
-                        crate::localization::text("Edit")
-                    } else {
-                        crate::localization::text("Mix")
-                    }
-                );
+                let name = format!("{}{}", app.engine.session().name, if app.engine.is_dirty() { " *" } else { "" });
+                let window = if crate::studio::on(app) {
+                    crate::localization::text("Tracks")
+                } else if app.ui.window == MainWindow::Edit || app.ui.mix_separate {
+                    crate::localization::text("Edit")
+                } else {
+                    crate::localization::text("Mix")
+                };
+                let title = format!("{name}  —  {window}");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(egui::RichText::new(title).color(t.text_dim));
                 });
@@ -752,6 +757,8 @@ pub fn item_state(app: &SoundApp, path: &str, id: Option<&str>) -> (bool, bool) 
             Some(i @ "clip.elastic_properties") => !app.engine.blocked_while_recording(i),
             Some(i)
                 if i.starts_with("window.")
+                    || i.starts_with("studio.")
+                    || i == "ui.layout"
                     || i.starts_with("view.mix_section")
                     || matches!(i, "audiosuite.process" | "ui.dock" | "ui.dock.reset") =>
             {
@@ -774,6 +781,7 @@ fn checked_state(app: &SoundApp, path: &str, id: Option<&str>) -> bool {
     let e = &app.engine.session().edit;
     match id {
         Some("ui.layout") => path.ends_with(app.ui.layout.label()),
+        Some(id) if id.starts_with("studio.") => crate::studio::menus::ticked(app, id),
         Some("window.plugins") => app.ui.show_plugins,
         Some("window.plugin_browser") => app.ui.show_plugin_browser,
         Some("options.loop_playback") => e.loop_playback,
