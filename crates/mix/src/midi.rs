@@ -3,7 +3,7 @@ use super::live_midi::LiveNotes;
 use super::parts::Offered;
 use super::region::{Rtp, Shape};
 use super::strip::{HELD_NOTES, PluginSlot, Strip};
-use super::{Clip, ClipContent, CtrlKind, Range, SampleSource, Samples, Session, SourceAudio, Track, TrackId};
+use super::{Clip, ClipContent, CtrlKind, Range, SampleSource, Samples, Session, SourceAudio, Track};
 use std::sync::Arc;
 
 /// The track's MIDI Track Offset (`midi.offset.<id>` in the edit values), in samples. Looked up
@@ -302,10 +302,6 @@ pub(crate) fn chase_controllers(s: &Session, t: &Track, pos: Samples, inst: &mut
 /// Session audio shared with a sample-playing instrument.
 pub(crate) struct PoolSample(pub(crate) Arc<SourceAudio>);
 
-pub(crate) fn sample_source(audio: &Arc<SourceAudio>) -> Arc<dyn SampleSource> {
-    Arc::new(PoolSample(Arc::clone(audio)))
-}
-
 impl SampleSource for PoolSample {
     fn sample_rate(&self) -> f32 {
         self.0.buffer.sample_rate as f32
@@ -347,10 +343,11 @@ pub(crate) fn sync_impulse(slot: &mut PluginSlot, want: &soundcraft_model::Inser
 
 /// Hands a strip's instrument the audio of its insert's sample source when it changed (a new
 /// sample, a cleared one, or a new instance). Missing media plays nothing.
-pub(crate) fn sync_sample(track: TrackId, strip: &mut Strip, want: Option<&soundcraft_model::Insert>, s: &Session, offered: &mut Offered) {
-    let audio = want.and_then(|i| i.sample).and_then(|id| s.pool.get(id));
+pub(crate) fn sync_sample(t: &Track, strip: &mut Strip, want: Option<&soundcraft_model::Insert>, s: &Session, offered: &mut Offered) {
+    let audio = want.and_then(|i| super::sampler::main_audio(t, i, s));
+    let program = want.map_or(0, |i| super::sampler::key(t, i, s));
     let same = match (strip.sample.as_ref(), audio) {
-        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b) && strip.sample_program == program,
         (None, None) => true,
         _ => false,
     };
@@ -358,14 +355,15 @@ pub(crate) fn sync_sample(track: TrackId, strip: &mut Strip, want: Option<&sound
         return;
     }
     if let Some(inst) = strip.instrument.as_mut() {
-        let shared = audio.map(|a| {
-            offered.sample(track, a).unwrap_or_else(|| {
+        let shared = audio.zip(want).map(|(a, i)| {
+            offered.sample(t.id, a, program).unwrap_or_else(|| {
                 offered.made_here();
-                sample_source(a)
+                super::sampler::source(t, i, s, a)
             })
         });
         inst.plugin.set_sample(shared.clone());
         offered.hand_back_sample(std::mem::replace(&mut strip.sample_source, shared));
     }
     strip.sample = audio.cloned();
+    strip.sample_program = program;
 }

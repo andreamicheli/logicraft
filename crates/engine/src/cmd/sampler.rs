@@ -98,6 +98,8 @@ pub(crate) fn attach(e: &mut Engine, t: TrackId, name: &str, bytes: &[u8], path:
         }
         super::instrument::fill_slot(tr, Some(ins));
     }
+    // Another sample starts afresh: the slices and zones were for the old one.
+    tr.extensions.remove(soundcraft_model::SAMPLER_KEY);
     if let Some(ins) = tr.instrument.as_mut() {
         ins.sample = Some(src);
         for (k, v) in values {
@@ -118,6 +120,9 @@ fn clear(e: &mut Engine, p: &Value) -> Result<Value> {
     let ins = e.session_mut().track_mut(t).and_then(|tr| tr.instrument.as_mut()).filter(|i| i.plugin == SAMPLER);
     let ins = ins.ok_or_else(|| bad(id, "the track's instrument is not the sampler"))?;
     let had = ins.sample.take();
+    if let Some(tr) = e.session_mut().track_mut(t) {
+        tr.extensions.remove(soundcraft_model::SAMPLER_KEY);
+    }
     Ok(json!({"track": t, "cleared": had}))
 }
 

@@ -59,7 +59,7 @@ fn clear(e: &mut Engine, p: &Value) -> Result<Value> {
     }
     if !with_clips
         && let Some((track, plugin)) = crate::plugins_playing(s, &sources).next()
-        && let Some(f) = files.iter().find(|f| plugin.sample == Some(f.id))
+        && let Some(f) = files.iter().find(|f| plugin.sample == Some(f.id) || soundcraft_model::sampler_sources(track).any(|x| x == f.id))
     {
         return Err(bad(CLEAR, format!("`{}` is played by a plugin on `{}`; pass `with_clips: true` to take it from there too", f.name, track.name)));
     }
@@ -71,6 +71,9 @@ fn clear(e: &mut Engine, p: &Value) -> Result<Value> {
     // A Sampler or an IR Reverb that plays one of the removed files has nothing left to play.
     for plugin in s.tracks.iter_mut().flat_map(crate::track_plugins_mut) {
         plugin.sample = plugin.sample.filter(|f| !sources.contains(f));
+    }
+    for t in &mut s.tracks {
+        soundcraft_model::remap_sampler_sources(t, |f| (!sources.contains(&f)).then_some(f));
     }
     s.sources.retain(|f| !sources.contains(&f.id));
     // The room tone plays one of the removed files: nothing is left for it to play.
