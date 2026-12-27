@@ -44,6 +44,10 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, r: Rect, track: &Track, clip
     child.set_clip_rect(r);
     child.spacing_mut().item_spacing.y = 0.0;
     egui::ScrollArea::vertical().id_salt("studio_audio_inspector").auto_shrink([false, false]).show(&mut child, |ui| {
+        if app.ui.studio.editor.audio.file {
+            super::file::side(app, ui, clip);
+            return;
+        }
         match app.ui.studio.editor.audio.show {
             Mode::Region => section(ui, "Region", |ui| region(app, ui, clip)),
             Mode::Warp => section(ui, "Region", |ui| {
@@ -60,7 +64,7 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, r: Rect, track: &Track, clip
     });
 }
 
-fn section(ui: &mut Ui, title: &'static str, body: impl FnOnce(&mut Ui)) {
+pub(super) fn section(ui: &mut Ui, title: &'static str, body: impl FnOnce(&mut Ui)) {
     let t = Tokens::current();
     let w = ui.available_width();
     egui::Frame::NONE.fill(t.studio.card).inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
@@ -78,18 +82,18 @@ fn caption(ui: &mut Ui, say: &'static str) {
 }
 
 /// What a number's row is.
-struct Number {
-    label: &'static str,
-    name: &'static str,
-    range: RangeInclusive<f64>,
-    speed: f64,
-    decimals: usize,
-    suffix: &'static str,
+pub(super) struct Number {
+    pub(super) label: &'static str,
+    pub(super) name: &'static str,
+    pub(super) range: RangeInclusive<f64>,
+    pub(super) speed: f64,
+    pub(super) decimals: usize,
+    pub(super) suffix: &'static str,
 }
 
 /// A row with a number. Dragging or typing changes the row alone; the new value comes back once, when it is settled,
 /// because it can take a while to render.
-fn number(ui: &mut Ui, n: &Number, now: f64) -> Option<f64> {
+pub(super) fn number(ui: &mut Ui, n: &Number, now: f64) -> Option<f64> {
     let mut settled = None;
     field(ui, crate::localization::text(n.label), |ui| {
         let key = ui.scope_id().with(("studio_audio_number", n.label));

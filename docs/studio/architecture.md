@@ -16,6 +16,7 @@ Interface Layout) switches between it and the Edit and Mix windows. Code: `crate
 | Track headers | `studio/track_header.rs` |
 | How a region is drawn | `studio/regions.rs` |
 | Warp: switch, lines on the waveforms, inspector rows ([warp.md](warp.md)) | `studio/warp.rs`, `studio/warp/points.rs` |
+| Audio Track and Audio File tabs: waveform, Warp, Tune's notes ([tune.md](tune.md)), file operations | `studio/audio_editor.rs`, `studio/audio_editor/*.rs` |
 | Inspector: region, track, two channel strips | `studio/inspector.rs` |
 | Library | `studio/library.rs` |
 | Quick Controls, Mixer, Editors | `studio/bottom.rs` |

@@ -322,6 +322,7 @@ enum Tab {
     StepSequencer,
     Score,
     AudioTrack,
+    AudioFile,
 }
 
 impl Tab {
@@ -331,6 +332,7 @@ impl Tab {
             Self::StepSequencer => "step_sequencer",
             Self::Score => "score",
             Self::AudioTrack => "audio_track",
+            Self::AudioFile => "audio_file",
         }
     }
 
@@ -340,6 +342,7 @@ impl Tab {
             Self::StepSequencer => "Step Sequencer",
             Self::Score => "Score",
             Self::AudioTrack => "Audio Track",
+            Self::AudioFile => "Audio File",
         }
     }
 }
@@ -358,7 +361,7 @@ pub(super) fn pattern_shown(app: &SoundApp) -> bool {
 
 fn tab_of(app: &SoundApp) -> Tab {
     if audio_region(app).is_some() {
-        return Tab::AudioTrack;
+        return if app.ui.studio.editor.audio.file { Tab::AudioFile } else { Tab::AudioTrack };
     }
     if pattern_shown(app) {
         return Tab::StepSequencer;
@@ -387,7 +390,7 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
         Tab::Score => {
             egui::Frame::NONE.inner_margin(egui::Margin::symmetric(10, 4)).show(&mut child, |ui| crate::score_editor::content(app, ui));
         }
-        Tab::AudioTrack => {
+        Tab::AudioTrack | Tab::AudioFile => {
             if let Some(id) = audio_region(app) {
                 super::audio_editor::show(app, &mut child, id);
             }
@@ -399,7 +402,11 @@ fn tab_strip(app: &mut SoundApp, ui: &mut Ui, r: Rect, shown: Tab) {
     let t = Tokens::current();
     ui.painter().rect_filled(r, 0.0, t.toolbar_bg);
     ui.painter().hline(r.x_range(), r.max.y - 0.5, egui::Stroke::new(1.0, t.border));
-    let tabs: &[Tab] = if shown == Tab::AudioTrack { &[Tab::AudioTrack] } else { &[Tab::PianoRoll, Tab::StepSequencer, Tab::Score] };
+    let tabs: &[Tab] = if matches!(shown, Tab::AudioTrack | Tab::AudioFile) {
+        &[Tab::AudioTrack, Tab::AudioFile]
+    } else {
+        &[Tab::PianoRoll, Tab::StepSequencer, Tab::Score]
+    };
     let mut x = r.min.x + 8.0;
     for &tab in tabs {
         let name = crate::localization::text(tab.label());
@@ -420,8 +427,12 @@ fn tab_strip(app: &mut SoundApp, ui: &mut Ui, r: Rect, shown: Tab) {
         let ink = if on { t.ink_on(t.accent) } else { t.text };
         ui.painter().text(at.center(), Align2::CENTER_CENTER, name, crate::theme::bold(11.5), ink);
         show_focus(ui.painter(), at, &resp);
-        if resp.clicked() && tab != Tab::AudioTrack {
-            let _ = app.run("studio.roll", json!({"tab": tab.id()}));
+        if resp.clicked() {
+            let _ = match tab {
+                Tab::AudioTrack => app.run("studio.audio_editor", json!({"tab": "track"})),
+                Tab::AudioFile => app.run("studio.audio_editor", json!({"tab": "file"})),
+                _ => app.run("studio.roll", json!({"tab": tab.id()})),
+            };
         }
     }
 }

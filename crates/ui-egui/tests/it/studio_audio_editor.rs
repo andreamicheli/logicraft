@@ -125,3 +125,17 @@ fn dragging_an_edge_trims_and_a_knob_fades() {
     let c = clip(&h);
     assert!(c.fade_in.len > 0 && c.fade_out.len == 0 && c.end() == 96_000);
 }
+
+#[test]
+fn a_part_of_the_file_is_selected_and_silenced() {
+    let mut h = app("region");
+    run(&mut h, "studio.audio_editor", json!({"tab": "file"}));
+    let r = h.get_by_label("File voice, nothing selected").rect();
+    let at = |x: f32| egui::pos2(r.min.x + r.width() * x, r.center().y);
+    drag(&mut h, at(0.4), at(0.6));
+    h.get_by_label("Silence").click();
+    h.run_steps(4);
+    let x = soundcraft_mix::render_range(h.state().engine.session(), soundcraft_time::Range::new(0, 96_000), 512).swap_remove(0);
+    let peak = |a: usize, b: usize| x[a..b].iter().fold(0.0f32, |m, v| m.max(v.abs()));
+    assert!(peak(42_000, 54_000) == 0.0 && peak(10_000, 30_000) > 0.05 && peak(66_000, 90_000) > 0.05);
+}

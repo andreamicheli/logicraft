@@ -1,7 +1,8 @@
 //! The Audio Track editor: one audio region with its own zoom. It shows the waveform to trim and fade ([`wave`]), Warp's
 //! transients and markers ([`super::warp::points`]) or Tune's notes over a keyboard ([`notes`]), with an inspector
-//! beside them ([`side`]). Everything it changes is an engine command.
+//! beside them ([`side`]). Its other tab shows the file behind the region ([`file`]). Everything it changes is an engine command.
 
+mod file;
 mod notes;
 mod side;
 mod wave;
@@ -59,8 +60,18 @@ pub struct AudioEditor {
     pub scale: String,
     pub root: u8,
     pub amount: f64,
+    /// The file behind the region is shown.
+    pub file: bool,
+    /// What the file's operations take.
+    pub gain_db: f64,
+    pub peak_db: f64,
+    /// The selected part of the file, in samples of it.
+    #[serde(skip)]
+    selection: Option<(Samples, Samples)>,
     #[serde(skip)]
     run: Run,
+    #[serde(skip)]
+    file_run: Run,
 }
 
 impl Default for AudioEditor {
@@ -72,8 +83,24 @@ impl Default for AudioEditor {
             scale: "chromatic".to_owned(),
             root: 0,
             amount: 100.0,
+            file: false,
+            gain_db: 3.0,
+            peak_db: -0.1,
+            selection: None,
             run: Run::default(),
+            file_run: Run::default(),
         }
+    }
+}
+
+impl AudioEditor {
+    /// The view of the tab shown.
+    fn view(&self) -> &Run {
+        if self.file { &self.file_run } else { &self.run }
+    }
+
+    fn view_mut(&mut self) -> &mut Run {
+        if self.file { &mut self.file_run } else { &mut self.run }
     }
 }
 
@@ -94,7 +121,7 @@ fn state(app: &mut SoundApp) -> &mut AudioEditor {
 }
 
 pub(super) const PARAMS: &str = concat!(
-    "{show?: \"region\"|\"warp\"|\"tune\", inspector?: bool, zero_crossings?: bool, zoom?: samples per point (0: the whole region), ",
+    "{tab?: \"track\"|\"file\", show?: \"region\"|\"warp\"|\"tune\", inspector?: bool, zero_crossings?: bool, zoom?: samples per point (0: the whole region), ",
     "scale?: \"chromatic\"|a scale of tune.quantize, root?: 0-11, amount?: 0..100} — the Audio Track editor, which the selected ",
     "audio region opens in; `{}` reads it. Reply: the settings"
 );
@@ -108,6 +135,12 @@ pub(super) fn command(app: &mut SoundApp, p: &Value) -> Result<Value, String> {
         given(key).map(ok).transpose()
     };
     let show = given("show").map(|v| parse(&Mode::ALL, Mode::id, v.as_str().unwrap_or(""), "show")).transpose()?;
+    let file = match given("tab").map(|v| v.as_str().unwrap_or("")) {
+        None => None,
+        Some("track") => Some(false),
+        Some("file") => Some(true),
+        Some(_) => return Err("`tab` must be track or file".into()),
+    };
     let (inspector, zero) = (flag("inspector")?, flag("zero_crossings")?);
     let (zoom, root, amount) = (number("zoom", 1e9)?, number("root", 11.0)?, number("amount", 100.0)?);
     let scale = given("scale").and_then(Value::as_str);
@@ -116,6 +149,7 @@ pub(super) fn command(app: &mut SoundApp, p: &Value) -> Result<Value, String> {
     }
     let ed = state(app);
     ed.show = show.unwrap_or(ed.show);
+    ed.file = file.unwrap_or(ed.file);
     ed.inspector = inspector.unwrap_or(ed.inspector);
     ed.zero_crossings = zero.unwrap_or(ed.zero_crossings);
     ed.root = root.map_or(ed.root, |r| r as u8);
@@ -124,8 +158,9 @@ pub(super) fn command(app: &mut SoundApp, p: &Value) -> Result<Value, String> {
         ed.scale = s.to_owned();
     }
     if let Some(z) = zoom {
-        ed.run.whole = z == 0.0;
-        ed.run.per_px = z.max(MOST_IN);
+        let run = ed.view_mut();
+        run.whole = z == 0.0;
+        run.per_px = z.max(MOST_IN);
     }
     serde_json::to_value(&*ed).map_err(|e| e.to_string())
 }
@@ -164,7 +199,7 @@ fn view(app: &SoundApp, ui: &Ui) -> Arc<((u64, u64), Session)> {
         slot.take()
     });
     let mut view = known.filter(|v| v.0 == stamp).unwrap_or_else(|| Arc::new((stamp, app.engine.session().clone())));
-    let run = &app.ui.studio.editor.audio.run;
+    let run = app.ui.studio.editor.audio.view();
     if let Some((_, s)) = Arc::get_mut(&mut view) {
         s.edit.zoom.scroll = run.left.round() as Samples;
         s.edit.zoom.samples_per_px = run.per_px.max(MOST_IN);
@@ -186,6 +221,15 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, id: ClipId) {
         side::show(app, ui, left, track, clip);
         ui.painter().vline(left.max.x + 0.5, left.y_range(), Stroke::new(1.0, t.border));
         rest = right.with_min_x(right.min.x + 1.0);
+    }
+    let whole = file::whole(&s, clip);
+    if app.ui.studio.editor.audio.file {
+        let (ruler, body) = rest.split_top_bottom_at_y(rest.min.y + RULER_H);
+        match whole.filter(|_| body.width() >= 60.0 && body.height() >= 24.0) {
+            Some(whole) => file_view(app, ui, track, clip, &whole, (ruler, body)),
+            None => file::missing(ui, body),
+        }
+        return;
     }
     let mode = app.ui.studio.editor.audio.show;
     let (ruler, mut body) = rest.split_top_bottom_at_y(rest.min.y + RULER_H);
@@ -218,14 +262,28 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, id: ClipId) {
     }
 }
 
+/// The tab with the file behind `clip`; `whole` is that file as a region of its own.
+fn file_view(app: &mut SoundApp, ui: &mut Ui, track: &Track, clip: &Clip, whole: &Clip, (ruler, body): (Rect, Rect)) {
+    fit(app, whole, body.width());
+    scroll_and_zoom(app, ui, whole, body);
+    let view = view(app, ui);
+    let shown = Shown { track, clip: whole, view: &view.1, body };
+    ui.painter().rect_filled(body, 0.0, Tokens::current().studio.roll_row_black);
+    file::show(app, ui, &shown, clip);
+    file::ruler(ui, &shown, ruler);
+}
+
 /// Shows the whole region the first time, and as long as nobody zooms or scrolls.
 fn fit(app: &mut SoundApp, clip: &Clip, width: f32) {
     let stamp = (app.doc_epoch, clip.id.0, width.to_bits());
-    let run = &mut state(app).run;
+    let ed = state(app);
+    let run = ed.view_mut();
     if run.fitted.is_none_or(|f| (f.0, f.1) != (stamp.0, stamp.1)) {
         run.whole = true;
         run.notes = notes::NotesView::default();
+        ed.selection = None;
     }
+    let run = ed.view_mut();
     run.fitted = Some(stamp);
     let room = f64::from((width - 2.0 * MARGIN).max(1.0));
     if run.whole {
@@ -241,8 +299,8 @@ fn scroll_and_zoom(app: &mut SoundApp, ui: &Ui, clip: &Clip, body: Rect) {
     }
     let (scroll, zoom, alt) = ui.ctx().input_mut(|i| (std::mem::take(&mut i.smooth_scroll_delta), i.zoom_delta(), i.modifiers.alt));
     let at = ui.input(|i| i.pointer.latest_pos()).map_or(0.0, |p| p.x - body.min.x);
-    let tune = state(app).show == Mode::Tune;
-    let run = &mut state(app).run;
+    let tune = state(app).show == Mode::Tune && !state(app).file;
+    let run = state(app).view_mut();
     if tune {
         run.notes.scroll(scroll.y, if alt { zoom } else { 1.0 });
     }
@@ -395,7 +453,7 @@ fn menu_row(app: &mut SoundApp, ui: &mut Ui, r: Rect, track: &Track, clip: &Clip
     left.set_clip_rect(r);
     left.spacing_mut().item_spacing.x = 3.0;
     let ed = &app.ui.studio.editor.audio;
-    let (mode, inspector, zero) = (ed.show, ed.inspector, ed.zero_crossings);
+    let (mode, inspector, zero, in_file) = (ed.show, ed.inspector, ed.zero_crossings, ed.file);
     let toggle = |ui: &mut Ui, w: f32, label: &str, on: bool, name: &str| {
         let (at, _) = ui.allocate_exact_size(vec2(w, 19.0), Sense::hover());
         letter(ui, at, label, on, false, t.accent, name).on_hover_text(name).clicked()
@@ -404,22 +462,26 @@ fn menu_row(app: &mut SoundApp, ui: &mut Ui, r: Rect, track: &Track, clip: &Clip
         run(app, "studio.audio_editor", &json!({"inspector": !inspector}));
     }
     left.add_space(3.0);
-    menu_button(&mut left, text("Functions"), text("Functions menu of the audio editor"), |ui| functions(app, ui, clip, mode));
+    menu_button(&mut left, text("Functions"), text("Functions menu of the audio editor"), |ui| {
+        if in_file { file::functions(app, ui, clip) } else { functions(app, ui, clip, mode) }
+    });
     left.add_space(6.0);
-    for (own, label, name) in [(Mode::Warp, "Warp", "Show transients and Warp markers"), (Mode::Tune, "Tune", "Show the notes of one voice")] {
+    let modes: &[_] =
+        if in_file { &[] } else { &[(Mode::Warp, "Warp", "Show transients and Warp markers"), (Mode::Tune, "Tune", "Show the notes of one voice")] };
+    for &(own, label, name) in modes {
         if toggle(&mut left, 48.0, text(label), mode == own, text(name)) {
             let next = if mode == own { Mode::Region } else { own };
             run(app, "studio.audio_editor", &json!({"show": next.id()}));
         }
     }
     left.add_space(6.0);
-    if mode != Mode::Region {
+    if mode != Mode::Region && !in_file {
         let shown = soundcraft_engine::warp::algorithm(track).map_or(text("Off"), |a| text(a.label()));
         let name = crate::localized_format!("Warp algorithm of {track}: {algorithm}", track = track.name, algorithm = shown);
         menu_button(&mut left, &crate::localized_format!("Warp: {algorithm}", algorithm = shown), &name, |ui| {
             super::warp::algorithms(app, ui, track)
         });
-    } else if toggle(&mut left, 100.0, text("Zero Crossings"), zero, text("Trims and fades go to the nearest zero crossing")) {
+    } else if toggle(&mut left, 100.0, text("Zero Crossings"), zero, text("Trims, fades and selections go to the nearest zero crossing")) {
         run(app, "studio.audio_editor", &json!({"zero_crossings": !zero}));
     }
     let taken = left.min_rect().max.x + 10.0;
@@ -427,19 +489,20 @@ fn menu_row(app: &mut SoundApp, ui: &mut Ui, r: Rect, track: &Track, clip: &Clip
         egui::UiBuilder::new().id_salt("audio_zoom").max_rect(inner.with_min_x(taken)).layout(egui::Layout::right_to_left(egui::Align::Center)),
     );
     right.set_clip_rect(r.with_min_x(taken));
-    zoom_slider(app, &mut right, clip);
+    let whole = if in_file { file::whole(app.engine.session(), clip) } else { None };
+    zoom_slider(app, &mut right, whole.as_ref().unwrap_or(clip));
     let room = r.with_min_x(taken).with_max_x((right.min_rect().min.x - 10.0).max(taken));
     let p = ui.painter().with_clip_rect(room);
-    p.text(pos2(taken, r.center().y), Align2::LEFT_CENTER, &clip.name, crate::theme::regular(11.5), t.text_dim);
+    p.text(pos2(taken, r.center().y), Align2::LEFT_CENTER, whole.as_ref().map_or(&clip.name, |w| &w.name), crate::theme::regular(11.5), t.text_dim);
 }
 
 /// The zoom, from the whole region to 64 samples a point.
 fn zoom_slider(app: &mut SoundApp, ui: &mut Ui, clip: &Clip) {
-    let Some((.., width)) = app.ui.studio.editor.audio.run.fitted else { return };
+    let Some((.., width)) = app.ui.studio.editor.audio.view().fitted else { return };
     let width = f32::from_bits(width);
     let least = (clip.length as f64 / f64::from((width - 2.0 * MARGIN).max(1.0))).max(1.0);
     let most = 4.0f64.min(least * 0.5);
-    let run = &mut state(app).run;
+    let run = state(app).view_mut();
     let mut v = (least / run.per_px.max(MOST_IN)).max(1.0);
     ui.spacing_mut().slider_width = 90.0;
     let name = crate::localization::text("Audio editor zoom");
