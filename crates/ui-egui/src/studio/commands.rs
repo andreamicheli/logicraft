@@ -36,6 +36,7 @@ pub(crate) fn params_doc(id: &str) -> Option<&'static str> {
             "snap?: \"smart\"|\"bar\"|\"beat\"|\"division\"|\"ticks\"|\"off\", zoom_x?, zoom_y?, inspector?, lane?, lane_open?, quantize_grid?, strength?, swing?, ",
             "root?, scale?} — the editors under the tracks; `{}` reads them. Reply: the settings"
         ),
+        "studio.audio_editor" => super::audio_editor::PARAMS,
         "studio.cycle_selection" | "studio.tool_menu" | "studio.split" | "studio.loop_regions" => "{}",
         _ => return super::loop_browser::params_doc(id),
     })
@@ -50,6 +51,7 @@ pub(crate) fn run(app: &mut SoundApp, id: &str, p: &Value) -> Option<Result<Valu
         "studio.locate" => whole(p, "at").map(|at| locate(app, at)),
         "studio.step" => step(app, p),
         "studio.cycle" => cycle::command(app, p),
+        "studio.audio_editor" => super::audio_editor::command(app, p),
         "studio.cycle_selection" => cycle::from_selection(app),
         "studio.tool" => tool(app, p),
         "studio.tool_menu" => {

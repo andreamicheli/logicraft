@@ -79,7 +79,7 @@ pub(super) fn header(app: &mut SoundApp, ui: &mut Ui, track: &Track, r: Rect) {
     super::track_header::menu_box(ui, menu.with_min_x(menu.min.x + 4.0), id, shown, &name, |ui| algorithms(app, ui, track));
 }
 
-fn algorithms(app: &mut SoundApp, ui: &mut Ui, track: &Track) {
+pub(super) fn algorithms(app: &mut SoundApp, ui: &mut Ui, track: &Track) {
     let now = warp::algorithm(track);
     let id = track.id.0;
     if ui.selectable_label(now.is_none(), crate::localization::text("Off")).clicked() {

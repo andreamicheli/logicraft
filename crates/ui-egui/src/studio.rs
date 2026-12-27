@@ -5,6 +5,7 @@
 //! what and how to add a pane, a command or a key.
 
 mod arrange;
+mod audio_editor;
 mod bottom;
 pub(crate) mod commands;
 mod control_bar;

@@ -33,13 +33,13 @@ mod universe;
 #[cfg(test)]
 use automation::{automation_id, draw_automation};
 pub(crate) use automation::{shown_automation, value_at};
-pub(crate) use clips::draw_clip_labels;
 pub use clips::strip_silence_stroke;
 #[cfg(test)]
 use clips::{
-    ClipCut, PILL_BG, PILL_HEIGHT, PILL_INSET, PILL_MIN_WIDTH, PILL_PAD, clip_cut, clip_cut_in, clip_cuts, clip_marks, fade_curve_points,
-    marks_pill_left, name_pill_width,
+    ClipCut, PILL_BG, PILL_HEIGHT, PILL_INSET, PILL_MIN_WIDTH, PILL_PAD, clip_cut, clip_cut_in, clip_cuts, clip_marks, marks_pill_left,
+    name_pill_width,
 };
+pub(crate) use clips::{draw_clip_labels, fade_curve_points};
 pub use drag::ClipDrag;
 pub(crate) use drag::drive_drag;
 #[cfg(test)]
