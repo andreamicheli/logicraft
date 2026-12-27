@@ -5026,9 +5026,12 @@ fn an_instruments_turn_is_one_undo_step() {
         assert_eq!(app.engine.undo_history().len(), before + 2, "{mode} {keyboard}: an insert's turn and this one");
         app.advance_test_clock(std::time::Duration::from_secs(1));
         turn(&mut app, 0.5);
-        assert_eq!(app.engine.undo_history().len(), before + 3, "{mode} {keyboard}");
+        // On the Touch track the insert's turn wrote automation, and a pass that has written stays one step, with
+        // whatever is turned during it, until Stop. Otherwise the second turn is a step of its own.
+        let (steps, back) = if mode == "touch" { (before + 2, param.min) } else { (before + 3, first) };
+        assert_eq!(app.engine.undo_history().len(), steps, "{mode} {keyboard}");
         app.run("edit.undo", json!({})).unwrap();
-        assert_eq!(held(&app), first);
+        assert_eq!(held(&app), back, "{mode} {keyboard}");
     }
 }
 
