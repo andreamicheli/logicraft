@@ -15,6 +15,7 @@ mod inspector;
 pub mod keys;
 mod library;
 mod midifx_ui;
+mod mixer;
 mod region_inspector;
 pub(crate) mod regions;
 mod right;

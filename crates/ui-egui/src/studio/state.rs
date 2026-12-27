@@ -197,6 +197,10 @@ pub struct StudioState {
     pub list_tab: usize,
     /// Which tab the File Browser shows.
     pub browser_tab: usize,
+    /// The mixer pane shows every channel, not only the tracks.
+    pub mixer_all: bool,
+    /// The channel types the mixer pane leaves out.
+    pub mixer_hidden: Vec<String>,
     /// The MIDI effect editor windows that are open, by track and effect.
     #[serde(skip)]
     pub fx_open: Vec<(soundcraft_model::TrackId, u64)>,
@@ -233,6 +237,8 @@ impl Default for StudioState {
             command_tool: Tool::Selector,
             list_tab: 0,
             browser_tab: 0,
+            mixer_all: true,
+            mixer_hidden: Vec::new(),
             fx_open: Vec::new(),
             tool_seen: None,
             tool_menu: false,

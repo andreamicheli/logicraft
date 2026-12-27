@@ -16,7 +16,7 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
             let what = text("The main controls of the selected track's instrument and effects will be shown here.");
             super::not_available(&mut body, area, Icon::QuickControls, text("Not available yet"), what);
         }
-        Bottom::Mixer => crate::mix_window::content(app, &mut body),
+        Bottom::Mixer => super::mixer::show(app, &mut body),
         Bottom::Editors => editors(app, &mut body),
     }
 }
