@@ -138,12 +138,12 @@ fn dropping_audio_without_a_path_reads_its_bytes() {
 }
 
 /// With Loop on, the loop's start "L" is drawn over the sample's start "S" as long as both are at the beginning, and
-/// over a part of it when "S" is a little further on: a press right behind the line of "S" is one on the flag "L". The
+/// over a part of it when "S" is a little further on (half a percent, a few points of the wide waveform): a press right behind the line of "S" is one on the flag "L". The
 /// drag is a quick one: it counts as a drag only when the pointer is well past the flag. A second button pressed
 /// below the flags, right of the line of "S", before the drag counts does not move where it was pressed.
 #[test]
 fn a_drag_moves_the_flag_that_shows_where_it_was_pressed() {
-    for (sample_start, chord) in [(0.0, false), (1.0, false), (1.0, true)] {
+    for (sample_start, chord) in [(0.0, false), (0.5, false), (0.5, true)] {
         let (mut h, keys) = harness();
         drop_on_window(&mut h, keys, Dropped { path: PathBuf::from("web drop.wav"), bytes: wav(0.25) });
         for r in h.state_mut().take_sample_reads() {

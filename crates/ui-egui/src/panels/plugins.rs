@@ -91,6 +91,9 @@ pub(super) fn plugin_windows(app: &mut SoundApp, ctx: &egui::Context) {
         if eq {
             let room = ctx.content_rect().size() - egui::vec2(24.0, 60.0);
             window = window.min_width(super::eq_panel::WINDOW.x.min(room.x)).default_height(super::eq_panel::WINDOW.y.min(room.y));
+        } else if instrument && ins.plugin == crate::sampler_window::SAMPLER {
+            // The whole editor, as far as the screen has room; the editor scrolls the rest.
+            window = window.default_height(ctx.content_rect().height() - 60.0);
         }
         // A window that just opened keeps clear of the Insert Plugin panel for its first passes, in which it grows to its
         // contents. Later it stays where the user puts it. The reusable window now showing another plugin starts out

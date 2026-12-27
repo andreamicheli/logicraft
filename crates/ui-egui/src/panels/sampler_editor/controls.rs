@@ -40,14 +40,23 @@ fn knob_sized(app: &mut SoundApp, ui: &mut Ui, cx: &Cx, id: &str, short: &str, c
     let t = Tokens::current();
     let (r, _) = ui.allocate_exact_size(vec2(width, radius * 2.0 + 38.0), Sense::hover());
     ui.painter().text(pos2(r.center().x, r.min.y), Align2::CENTER_TOP, text(short), regular(11.0), t.text);
-    let mut value = cx.get(id);
+    // A whole-number parameter keeps the fraction of a turn between frames, so that a fine drag adds up.
+    let whole = crate::sampler_window::whole_number("sampler", id);
+    let held = egui::Id::unique(("sampler_whole", cx.track.0, id));
+    let stored = cx.get(id);
+    let mut value = ui.data(|d| d.get_temp::<f32>(held)).filter(|v| whole && v.round() == stored).unwrap_or(stored);
     let center = pos2(r.center().x, r.min.y + 19.0 + radius);
     let changed = Knob::new(p, text(p.name), colour, radius).show(ui, center, &mut value).changed();
-    let shown = crate::sampler_window::format_param("sampler", p, value);
-    ui.painter().text(pos2(r.center().x, r.max.y), Align2::CENTER_BOTTOM, shown, mono(10.0), t.text_dim);
+    let set = if whole { value.round() } else { value };
+    // The value as a label, so that it is read out as written ("C3 (60)").
+    let shown = crate::sampler_window::format_param("sampler", p, set);
+    let line = Rect::from_min_max(pos2(r.min.x, r.max.y - 13.0), r.max);
+    ui.put(line, egui::Label::new(egui::RichText::new(shown).font(mono(10.0)).color(t.text_dim)).extend());
     if changed {
-        let value = if crate::sampler_window::whole_number("sampler", id) { value.round() } else { value };
-        cx.set(app, id, value);
+        ui.data_mut(|d| d.insert_temp(held, value));
+        if set != stored {
+            cx.set(app, id, set);
+        }
     }
 }
 

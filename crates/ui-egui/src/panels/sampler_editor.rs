@@ -108,13 +108,13 @@ fn header(app: &mut SoundApp, ui: &mut Ui, cx: &Cx) {
             if resp.clicked() {
                 ui.data_mut(|d| d.insert_temp(map_id(cx.track), tab == Tab::Map));
                 let mode = match tab {
-                    Tab::Classic => Some(0.0),
-                    Tab::OneShot => Some(1.0),
-                    Tab::Slice => Some(2.0),
+                    Tab::Classic => Some("classic"),
+                    Tab::OneShot => Some("one_shot"),
+                    Tab::Slice => Some("slice"),
                     Tab::Map => None,
                 };
                 if let Some(mode) = mode {
-                    cx.set(app, "play_mode", mode);
+                    let _ = app.run("sampler.set", json!({"track": cx.track.0, "mode": mode}));
                 }
             }
         }
@@ -125,7 +125,7 @@ fn header(app: &mut SoundApp, ui: &mut Ui, cx: &Cx) {
         if load.clicked()
             && let Some(path) = pick(app, "mix.sampler_load")
         {
-            let _ = app.run("mix.sampler_load", json!({"track": cx.track.0, "path": path}));
+            let _ = app.run("sampler.load", json!({"track": cx.track.0, "path": path}));
         }
         if cx.ins.sample.is_some() && ui.button(text("Clear")).clicked() {
             let _ = app.run("mix.sampler_clear", json!({"track": cx.track.0}));

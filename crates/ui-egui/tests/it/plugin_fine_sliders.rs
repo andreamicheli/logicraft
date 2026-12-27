@@ -180,16 +180,16 @@ fn pressing_and_releasing_ctrl_during_a_drag_keeps_a_whole_number_slider_whole()
     app.run("mix.instrument", json!({"track": keys.0, "plugin": "sampler"})).unwrap();
     app.ui.plugin_windows = vec![(keys, soundcraft_mix::INSTRUMENT_SLOT)];
     let mut h = harness(app);
-    let rails = window_sliders(&h, Id::unique(("plugin", keys.0, soundcraft_mix::INSTRUMENT_SLOT)));
     let root = slider_params("sampler")[0];
     assert_eq!(root.id, "root_note");
+    let rail = h.get_by_role_and_label(Role::Slider, root.name).rect();
     let read = move |h: &Harness<'_, SoundApp>| {
         let v = insert_param(h, keys, soundcraft_mix::INSTRUMENT_SLOT, root);
         assert_eq!(v.fract(), 0.0, "Root Note is {v} during a drag");
         v
     };
-    let plain = drag(&mut h, rails[0], 30.0, Modifiers::NONE, &read);
-    toggle_ctrl_during_a_drag(&mut h, root.name, rails[0], plain, &read);
+    let plain = drag(&mut h, rail, 30.0, Modifiers::NONE, &read);
+    toggle_ctrl_during_a_drag(&mut h, root.name, rail, plain, &read);
 }
 
 #[test]
@@ -248,16 +248,16 @@ fn whole_number_instrument_sliders_move_a_tenth_as_far_and_stay_whole() {
     app.run("mix.instrument", json!({"track": keys.0, "plugin": "sampler"})).unwrap();
     app.ui.plugin_windows = vec![(keys, soundcraft_mix::INSTRUMENT_SLOT)];
     let mut h = harness(app);
-    let rails = window_sliders(&h, Id::unique(("plugin", keys.0, soundcraft_mix::INSTRUMENT_SLOT)));
     let root = slider_params("sampler")[0];
     assert_eq!(root.id, "root_note");
+    let rail = h.get_by_role_and_label(Role::Slider, root.name).rect();
     // Each read during the drags checks that the instrument was sent a whole number.
     let read = move |h: &Harness<'_, SoundApp>| {
         let v = insert_param(h, keys, soundcraft_mix::INSTRUMENT_SLOT, root);
         assert_eq!(v.fract(), 0.0, "Root Note is {v} during a drag");
         v
     };
-    assert_tenth(root.name, plain_and_fine(&mut h, rails[0], &read), 0.06..=0.14);
+    assert_tenth(root.name, plain_and_fine(&mut h, rail, &read), 0.06..=0.14);
 }
 
 #[test]

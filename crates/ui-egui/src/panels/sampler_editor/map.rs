@@ -200,17 +200,17 @@ struct Field {
 fn number(app: &mut SoundApp, ui: &mut Ui, cx: &Cx, z: &SamplerZone, field: Field) {
     let Field { key, label, value, range, note } = field;
     let mut x = value;
+    let whole = note || matches!(key, "vel_low" | "vel_high" | "choke");
     let shown = ui.label(text(label));
     let mut drag = egui::DragValue::new(&mut x).range(range).speed(if note { 0.2 } else { 0.25 });
     if note {
         drag = drag.custom_formatter(|v, _| soundcraft_midi::note_name(v.round() as u8)).fixed_decimals(0);
     } else {
-        drag = drag.max_decimals(2);
+        drag = drag.max_decimals(if whole { 0 } else { 2 });
     }
     if ui.add(drag).labelled_by(shown.id).changed() {
         let mut fields = json!({});
         if let Some(o) = fields.as_object_mut() {
-            let whole = note || matches!(key, "vel_low" | "vel_high" | "choke");
             o.insert(key.into(), if whole { json!(x.round() as i64) } else { json!(x) });
         }
         edit(app, cx, z.id, fields, key);

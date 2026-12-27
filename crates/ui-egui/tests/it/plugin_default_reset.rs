@@ -245,7 +245,7 @@ fn alt_click_returns_a_whole_number_slider_to_its_default() {
     let mut h = harness(app);
     let root = param("sampler", "root_note");
     assert_ne!(root.default, 72.0);
-    let rail = window_sliders(&h, Id::unique(("plugin", keys.0, soundcraft_mix::INSTRUMENT_SLOT)))[0];
+    let rail = h.get_by_role_and_label(Role::Slider, root.name).rect();
     let steps = undo_steps(&h);
     alt_press(&mut h, near_left(rail), 0.0);
     let v = insert_param(&h, keys, soundcraft_mix::INSTRUMENT_SLOT, root);
