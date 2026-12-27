@@ -105,7 +105,7 @@ pub(super) fn sample(app: &mut SoundApp, ui: &mut Ui, cx: &Cx) {
         Ask::RemoveSlice(i) => {
             let _ = app.run("sampler.slice", json!({"track": cx.track.0, "remove": i}));
         }
-        Ask::Hear(key) => crate::panels::midi_editor::audition_tap(app, cx.track, key, 100),
+        Ask::Hear(key) => crate::panels::midi_editor::preview_tap(app, cx.track, key, 100),
     }
 }
 

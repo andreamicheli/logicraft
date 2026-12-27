@@ -2039,7 +2039,9 @@ impl SoundApp {
 
     /// The Workspace window's level and Loop, for the preview under way and the next.
     fn set_preview_sound(&self, p: &soundcraft_playback::Player) {
-        p.set_preview(crate::panels::workspace::gain(self.ui.workspace_volume), self.ui.workspace_loop);
+        let workspace = (crate::panels::workspace::gain(self.ui.workspace_volume), self.ui.workspace_loop);
+        let (gain, looped) = crate::studio::loop_browser::preview_sound(self).unwrap_or(workspace);
+        p.set_preview(gain, looped);
     }
 
     /// Notices that the preview ended by itself: it played to its end, failed, or playback began.

@@ -53,7 +53,7 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, cx: &Cx) {
         let by = ui.input(|i| i.num_presses(egui::Key::ArrowRight) as i32 - i.num_presses(egui::Key::ArrowLeft) as i32);
         cursor = (i32::from(cursor) + by).clamp(i32::from(LOW), 107) as u8;
         if ui.input(|i| i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Space)) {
-            crate::panels::midi_editor::audition_tap(app, cx.track, cursor, 100);
+            crate::panels::midi_editor::preview_tap(app, cx.track, cursor, 100);
         }
         ui.data_mut(|d| d.insert_temp(cursor_id, cursor));
     }

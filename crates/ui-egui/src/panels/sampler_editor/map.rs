@@ -148,7 +148,7 @@ fn grid(app: &mut SoundApp, ui: &mut Ui, cx: &Cx, chosen: &mut u64) {
         *chosen = id;
         if let Some(z) = cx.program.zones.iter().find(|z| z.id == id) {
             let velocity = ((r.max.y - at.y) / vh).clamp(1.0, 127.0) as u8;
-            crate::panels::midi_editor::audition_tap(app, cx.track, z.root.clamp(z.key_low, z.key_high), velocity);
+            crate::panels::midi_editor::preview_tap(app, cx.track, z.root.clamp(z.key_low, z.key_high), velocity);
         }
     }
     if resp.dragged()

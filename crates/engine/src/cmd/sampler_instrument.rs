@@ -603,13 +603,12 @@ fn files_of(cmd: &str, p: &Value) -> Result<Vec<PathBuf>> {
             .ok_or_else(|| bad(cmd, "`paths` must be a list of files"))?,
         None => {
             let folder = str_param(p, "folder").ok_or_else(|| bad(cmd, "`paths` or `folder` required"))?;
-            crate::file_access::check_read(folder).map_err(EngineError::Io)?;
-            let entries = std::fs::read_dir(folder).map_err(|e| EngineError::Io(format!("{folder}: {e}")))?;
-            entries
-                .filter_map(|x| x.ok().map(|x| x.path()))
+            // Listed through the checked helper, which keeps agents inside their folders.
+            crate::io::folder_files(std::path::Path::new(folder))?
+                .into_iter()
                 .filter(|x| {
                     let ext = x.extension().and_then(std::ffi::OsStr::to_str).map(str::to_ascii_lowercase);
-                    x.is_file() && ext.is_some_and(|ext| craft_audio::DECODE_EXTENSIONS.contains(&ext.as_str()))
+                    ext.is_some_and(|ext| craft_audio::DECODE_EXTENSIONS.contains(&ext.as_str()))
                 })
                 .collect()
         }
@@ -696,5 +695,4 @@ fn spread(zones: &mut [SamplerZone]) {
 }
 
 #[cfg(test)]
-#[path = "sampler_instrument_tests.rs"]
 mod tests;

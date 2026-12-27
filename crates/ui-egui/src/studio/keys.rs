@@ -63,6 +63,10 @@ fn params_of(k: &StudioKey) -> Value {
 
 /// Run the command `pressed` has in the Studio layout, unless the person gave that command keys of their own. A failure shows in the status line.
 pub(crate) fn run(app: &mut SoundApp, pressed: Key, mods: Modifiers, mac: bool) -> bool {
+    // The piano roll's own keys, while it is the pane in hand.
+    if super::piano_roll::take_key(app, pressed, mods, mac) {
+        return true;
+    }
     let Some(k) = KEYS.iter().filter(|k| crate::keymap::keeps_default(k.command)).find(|k| {
         crate::shortcuts::parse(k.chord).is_some_and(|(want, key)| {
             // Off a Mac, egui sets both `ctrl` and `command` for Ctrl.

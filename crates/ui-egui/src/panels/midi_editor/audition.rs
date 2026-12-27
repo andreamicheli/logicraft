@@ -84,7 +84,7 @@ pub(super) fn clicked(app: &mut SoundApp, track: TrackId, pitch: u8) {
 }
 
 /// Sound `pitch` on `track` for [`TAP_SECS`].
-pub(crate) fn tap(app: &mut SoundApp, track: TrackId, pitch: u8, velocity: u8) {
+pub(super) fn tap(app: &mut SoundApp, track: TrackId, pitch: u8, velocity: u8) {
     let until = app.uptime + TAP_SECS;
     sound(app, track, pitch, velocity, Some(until));
 }

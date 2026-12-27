@@ -463,13 +463,13 @@ fn midi_op(e: &mut Engine, p: &Value, f: impl Fn(&mut [soundcraft_midi::Note])) 
 
 /// Where a clip is on the timeline, and the real-time delay its track plays it with, in ticks.
 #[derive(Clone, Copy)]
-struct ClipPlace {
+pub(super) struct ClipPlace {
     range: Range,
     delay: i64,
 }
 
 impl ClipPlace {
-    fn of(s: &Session, id: ClipId) -> Option<Self> {
+    pub(super) fn of(s: &Session, id: ClipId) -> Option<Self> {
         s.find_clip(id).map(|(track, clip)| Self { range: clip.range(), delay: soundcraft_mix::rtp_delay(s, track) })
     }
 }
@@ -522,7 +522,7 @@ fn transpose(e: &mut Engine, p: &Value) -> Result<Value> {
     Ok(reply)
 }
 
-fn grid_ticks(p: &Value) -> i64 {
+pub(super) fn grid_ticks(p: &Value) -> i64 {
     match p.get("grid") {
         Some(Value::Number(n)) => n.as_i64().unwrap_or(240).clamp(1, TICKS_PER_QUARTER * 16),
         Some(Value::String(s)) => match s.trim() {
@@ -565,7 +565,13 @@ fn quantize(e: &mut Engine, p: &Value) -> Result<Value> {
 /// a clip can begin anywhere in a bar after a split, a trim or a recording. One that begins less than half a grid step
 /// ahead of a bar counts from that bar. A note the grid would take out of the clip, before its start or where it does not
 /// play, stays where it is, and so do the notes the clip hides past its end. Returns how many notes that play stayed.
-fn quantize_in_clip(notes: &mut [soundcraft_midi::Note], clip: ClipPlace, tempo: &TempoMap, sr: SampleRate, opts: &QuantizeOptions) -> usize {
+pub(super) fn quantize_in_clip(
+    notes: &mut [soundcraft_midi::Note],
+    clip: ClipPlace,
+    tempo: &TempoMap,
+    sr: SampleRate,
+    opts: &QuantizeOptions,
+) -> usize {
     let start = tempo.samples_to_ticks(clip.range.start, sr);
     let bar = tempo.bar_beat_at_tick(start).bar;
     let next = tempo.bar_start_tick(bar.saturating_add(1));

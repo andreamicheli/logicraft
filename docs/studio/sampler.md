@@ -1,0 +1,43 @@
+# Sampler
+
+The built-in `sampler` instrument. Its editor is the instrument's plugin window.
+
+## Where the state is
+
+| What | Where |
+|---|---|
+| Knobs and switches | the instrument insert's `params` |
+| The main sample | the insert's `sample`, a source in the session's audio pool |
+| Zones and slices | the track's extension data under `sampler.program` (`crates/model/src/sampler.rs`) |
+
+Zone audio is in the pool too, so a saved session holds everything it plays. The mix engine
+prepares samples, zones and slices off the audio thread and hands them over whole
+(`crates/mix/src/sampler.rs`), the same way for playback and bounce.
+
+## Playing
+
+- **Classic** plays while the key is held, with an optional forward or ping-pong loop.
+- **One Shot** plays to the end.
+- **Slice** maps slices to consecutive keys from the first key, gated or not.
+- **Map** (zones) takes over from the main sample: each zone has its keys, velocities, root,
+  tuning, gain, pan, start, end, loop, reverse, one-shot and choke group.
+
+## Commands
+
+`sampler.create_track`, `load`, `get`, `set`, `add_zone`, `set_zone`, `remove_zone`, `slice`,
+`slices_to_region` and `auto_map`. Each change is one undo step. Their parameters are listed by
+`engine.commands`.
+
+```sh
+soundcraft-cli run --demo --cmd 'sampler.create_track={"path":"break.wav","name":"break","mode":"slice"}' \
+  --cmd 'sampler.slice={"track":"break","by":"transients"}'
+```
+
+## Not supported
+
+- Slices do not follow the tempo by time-stretching. `slices_to_region` with `bars` moves the
+  notes to fit the session tempo; the audio keeps its own speed.
+- Track presets do not hold zones or slices; saving one says so.
+- An audio file dropped on the empty tracks area becomes an audio clip. **Convert to Sampler
+  Track** in the clip's menu makes the sampler track from it.
+- Several files cannot be dropped on the map at once; use **Map a Folder…** or `sampler.auto_map`.
