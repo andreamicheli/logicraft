@@ -35,7 +35,19 @@ const KNOWN_UNREACHED: &[&str] = &[
 ];
 
 /// Plumbing with no control of its own: the features that keep data through it have theirs.
-const AGENT_ONLY: &[&str] = &["extension.set"];
+const AGENT_ONLY: &[&str] = &[
+    "extension.set",
+    // The engine side of the Studio layout's region and MIDI effect panes, which will take these out.
+    "midifx.add",
+    "midifx.bypass",
+    "midifx.move",
+    "midifx.remove",
+    "midifx.set_params",
+    "region.loop",
+    "region.loop_to_copies",
+    "region.normalize_params",
+    "region.set_params",
+];
 
 fn ui_source() -> String {
     fn walk(dir: &Path, out: &mut String) {

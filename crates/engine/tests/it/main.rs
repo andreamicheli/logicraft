@@ -53,6 +53,7 @@ mod random_session;
 mod record_safe;
 mod recording;
 mod recovery;
+mod region_parameters;
 mod selection_repeat;
 mod session_inspect;
 mod session_transport;

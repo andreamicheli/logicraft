@@ -7,7 +7,7 @@ use super::{
 use super::{OLD_SESSIONS, SyncSender, sync_channel};
 use soundcraft_dsp::ParamAdmission;
 use soundcraft_dsp::offline::LiveKernel;
-use soundcraft_mix::{LiveMidi, Parts, PartsMaker, main_first_channel, midi_port_bit, midi_thru};
+use soundcraft_mix::{LiveMidi, MidiPlan, MidiPlans, Parts, PartsMaker, main_first_channel, midi_port_bit, midi_thru};
 use soundcraft_model::{ChannelFormat, TrackKind, TrackPlugins};
 use std::sync::{Mutex, MutexGuard, TryLockError, Weak};
 
@@ -175,6 +175,8 @@ pub(crate) struct Publication {
     pub(crate) left_retired: Vec<Box<dyn Plugin>>,
     /// What the audio thread would otherwise make itself; back here when the engine has no room for it.
     parts: Option<Parts>,
+    /// The tracks' MIDI effects for `session`. Once installed: what they replaced.
+    midi: MidiPlan,
     /// The engine for a session at another sample rate.
     mix: Option<MixEngine>,
     /// The parts it took, with what they replaced.
@@ -193,7 +195,7 @@ impl Publication {
         auditions: Option<Auditions>,
         ahead: Ahead,
     ) -> Self {
-        let Ahead { output, parts, mix, meters, slots } = ahead;
+        let Ahead { output, parts, midi, mix, meters, slots } = ahead;
         Self {
             session: Some(session),
             instances,
@@ -209,6 +211,7 @@ impl Publication {
             left_retired: Vec::with_capacity(slots),
             synced_parts: soundcraft_mix::offers(),
             parts,
+            midi,
             mix,
             meters,
         }
@@ -220,6 +223,7 @@ struct Ahead {
     /// When the main format changes.
     output: Option<(Vec<Vec<f32>>, line::Line)>,
     parts: Option<Parts>,
+    midi: MidiPlan,
     mix: Option<MixEngine>,
     /// Of the new tracks.
     meters: [HashMap<TrackId, StripMeter>; 2],
@@ -434,6 +438,8 @@ impl AudioState {
     ) -> Self {
         let sr = session.sample_rate.as_f64() as f32;
         let nch = main_channels(&session);
+        let mut mix = new_engine(sr);
+        mix.swap_midi(&mut MidiPlans::default().plan(&session));
         AudioState {
             #[cfg(test)]
             garbage: _garbage,
@@ -450,7 +456,7 @@ impl AudioState {
             fold: fold_gains(&session),
             rx,
             shared,
-            mix: new_engine(sr),
+            mix,
             session,
             pos: 0,
             next: 0,
@@ -747,6 +753,7 @@ impl AudioState {
             self.mix.midi_ports = self.midi.as_ref().map(|f| Arc::clone(f.ports()));
             self.drop_waiting();
         }
+        self.mix.swap_midi(&mut publication.midi);
         if let Some(parts) = publication.parts.take() {
             publication.parts = self.mix.offer(parts);
         }
@@ -1968,6 +1975,7 @@ pub(crate) struct Side {
     tracks: HashSet<TrackId>,
     /// What the engine holds after that session, to make ahead what the next one needs.
     maker: PartsMaker,
+    midi: MidiPlans,
     /// How many plugins the engine can retire at its next synchronization: what it held at the last one, and every
     /// instance sent since.
     may_retire: usize,
@@ -2064,6 +2072,7 @@ impl Side {
             hardware: 0,
             tracks: HashSet::new(),
             maker: PartsMaker::default(),
+            midi: MidiPlans::default(),
             may_retire: 0,
             #[cfg(test)]
             failed: Vec::new(),
@@ -2467,6 +2476,7 @@ impl Side {
     pub(crate) fn publish_session(&mut self, tx: &Sender<Cmd>, session: Arc<Session>, gens: &StateGenerations, auditions: Option<Auditions>) -> bool {
         self.collect_garbage();
         let mut plan = self.plan(&session, gens);
+        let mut midi = self.midi.plan(&session);
         let tracks = session.tracks.iter().map(|t| t.id).collect();
         let gone: Vec<_> = self.tracks.difference(&tracks).copied().collect();
         // Keep only the last edit in the most recent pending slot. A rate change, new hosted
@@ -2479,7 +2489,7 @@ impl Side {
             && let Ok(mut pending) = slot.try_lock()
             && pending.session.as_ref().is_some_and(|s| s.main_format() == session.main_format())
         {
-            let old = pending.session.replace(Arc::clone(&session));
+            let old = (pending.session.replace(Arc::clone(&session)), std::mem::replace(&mut pending.midi, midi));
             if auditions.is_some() {
                 pending.auditions = auditions;
             }
@@ -2493,7 +2503,7 @@ impl Side {
             self.tracks = tracks;
             return true;
         }
-        if same_hosted && self.replace_waiting(&session, &tracks, auditions) {
+        if same_hosted && self.replace_waiting(&session, &tracks, auditions, &mut midi) {
             self.tracks = tracks;
             return true;
         }
@@ -2509,6 +2519,7 @@ impl Side {
         let ahead = Ahead {
             output: (self.sent_format != Some(format)).then(|| new_output(main_channels(&session), self.hardware)),
             parts,
+            midi,
             mix: ((plan.rate - self.rate).abs() > 0.5).then(|| {
                 let mut mix = new_engine(plan.rate);
                 mix.fit_main(&session);
@@ -2548,7 +2559,7 @@ impl Side {
 
     /// Puts `session`, which brings no hosted plugin, in the place of the waiting publication. False when there is none
     /// it can replace. The parts are made before the slot is taken, so the callback never waits for them.
-    fn replace_waiting(&mut self, session: &Arc<Session>, tracks: &HashSet<TrackId>, auditions: Option<Auditions>) -> bool {
+    fn replace_waiting(&mut self, session: &Arc<Session>, tracks: &HashSet<TrackId>, auditions: Option<Auditions>, midi: &mut MidiPlan) -> bool {
         let Some(slot) = self.coalescible.as_ref().and_then(Weak::upgrade) else { return false };
         let Some((maker, had)) = &self.before else { return false };
         let same = |p: &Publication| p.session.as_ref().is_some_and(|s| s.main_format() == session.main_format());
@@ -2560,12 +2571,13 @@ impl Side {
         let made = made.unwrap_or_else(|| maker.clone());
         let gone = had.difference(tracks).copied().collect();
         let may_retire = self.may_retire.max(self.maker.plugins());
-        let ahead = Ahead { output: None, parts, mix: None, meters: new_meters(session, had, &made), slots: may_retire };
+        let ahead = Ahead { output: None, parts, midi: MidiPlan::default(), mix: None, meters: new_meters(session, had, &made), slots: may_retire };
         let mut next = Publication::new(Arc::clone(session), Vec::new(), Vec::new(), gone, auditions, ahead);
         // What it replaces is dropped here, once the slot is free again.
         let Some(mut pending) = lock_if_free(&slot).filter(|p| same(p)) else { return false };
         next.auditions = next.auditions.or_else(|| pending.auditions.take());
         next.output = pending.output.take();
+        std::mem::swap(&mut next.midi, midi);
         std::mem::swap(&mut *pending, &mut next);
         drop(pending);
         self.may_retire = may_retire;

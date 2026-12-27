@@ -32,6 +32,15 @@ impl ClipEffects {
     }
 }
 
+impl ClipEffects {
+    /// Gives them to `clip` in place of its own.
+    pub(crate) fn put(&self, s: &mut Session, clip: ClipId) {
+        s.edit.values.retain(|key, _| owner(key) != Some(clip));
+        s.edit.flags.retain(|key| owner(key) != Some(clip));
+        self.give(s, clip);
+    }
+}
+
 fn prefix(clip: ClipId) -> String {
     format!("clip_fx.{}.", clip.0)
 }

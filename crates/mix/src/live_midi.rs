@@ -688,8 +688,13 @@ impl LiveNotes {
     /// events. A live release of such a pitch is not sent on: the clip's note goes on sounding
     /// and ends with its own note-off.
     pub(crate) fn set_clip_notes(&mut self, held: &[u8]) {
+        self.set_sounding(held.iter().copied());
+    }
+
+    /// [`Self::set_clip_notes`], for all that sounds beside the auditions of a track with MIDI effects.
+    pub(crate) fn set_sounding(&mut self, held: impl Iterator<Item = u8>) {
         self.clip = NoteSet::default();
-        for &note in held {
+        for note in held {
             self.clip.set(note & 0x7F, true);
         }
     }

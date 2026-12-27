@@ -163,6 +163,9 @@ fn loop_chain(s: &Session, t: TrackId, id: ClipId) -> Vec<ClipId> {
     let Some(tr) = s.track(t) else { return Vec::new() };
     let clips = tr.clips();
     let Some(mut cur) = clips.iter().find(|c| c.id == id) else { return Vec::new() };
+    if let Some(chain) = crate::live_loop::chain(clips, cur) {
+        return chain;
+    }
     let mut guard = 0;
     while let Some(prev) = clips.iter().find(|x| x.id != cur.id && x.end() == cur.start && (same_material(clips, x, cur) || cut_short(clips, x, cur)))
     {
@@ -225,6 +228,7 @@ fn unloop(e: &mut Engine, p: &Value) -> Result<Value> {
                 for c in pl.clips.iter_mut().filter(|c| chain.contains(&c.id)) {
                     c.group = None;
                     c.loop_id = None;
+                    crate::live_loop::make_ordinary(c);
                 }
             }
         }

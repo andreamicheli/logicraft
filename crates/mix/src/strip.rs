@@ -2,7 +2,8 @@ use super::automation::{FaderEnd, Level, SendEnd, apply_gain, fader_ramp, transp
 use super::clips::{ClipFx, clip_fx_params, render_clip, within_lookahead};
 use super::instances::{INSTRUMENT_SLOT, PluginFailures, PreparedInstance, create_instance_for, is_third_party, made_outside};
 use super::live_midi::{AUDITION_QUIET_SECS, AUDITION_RING_CAP_SECS, AUDITION_TAIL_SECS, Audition, LiveMidi, LiveNotes, MidiPorts, midi_thru};
-use super::midi::{chase_controllers, schedule_notes};
+use super::midi::{chase_controllers, release_edited_notes, schedule_notes};
+use super::midifx::{PlayBlock, StripFx};
 use super::pan::{PanSpec, apply_matrix, build_matrix, identity_matrix};
 use super::param_steps::{run_plugin, step_at};
 use super::parts::Offered;
@@ -284,6 +285,12 @@ pub(crate) struct Strip {
     pub(crate) held: Vec<u8>,
     /// Notes held by live MIDI input.
     pub(crate) live: LiveNotes,
+    /// The track's MIDI effects, when any is on. Live input then goes to them and not to `live`.
+    pub(crate) fx: Option<Box<StripFx>>,
+    /// The clips' notes sounding are struck in the next block: what played them before is gone.
+    pub(crate) strike: bool,
+    /// Where the session of the last block is, to tell that it was edited.
+    session: usize,
     /// The instrument's next block starts somewhere new: send it the controllers in effect there.
     pub(crate) chase: bool,
     /// Live controllers moved the instrument and were let go: the next block sends it the clips'
@@ -605,6 +612,9 @@ impl Strip {
             sample_source: None,
             held: Vec::with_capacity(HELD_NOTES),
             live: LiveNotes::default(),
+            fx: None,
+            strike: false,
+            session: 0,
             chase: true,
             restore_controllers: false,
             clips_played: false,
@@ -642,6 +652,25 @@ impl Strip {
 #[cfg(test)]
 pub(crate) fn place<T>(v: &Vec<T>) -> (usize, usize) {
     (v.as_ptr() as usize, v.capacity())
+}
+
+impl Strip {
+    /// Puts the track's MIDI effects in place, or takes them away with `None`, and leaves the ones before in `fx`.
+    /// Notes go on or end as they should.
+    pub(crate) fn place_fx(&mut self, fx: &mut Option<Box<StripFx>>) {
+        std::mem::swap(&mut self.fx, fx);
+        match (&mut self.fx, fx) {
+            (Some(now), Some(old)) => now.take_over(old),
+            (None, Some(old)) => {
+                if let Some(inst) = self.instrument.as_mut().filter(|i| !i.failed) {
+                    old.sounding().filter(|p| !self.live.holds(*p)).for_each(|p| inst.plugin.note_off(0, p));
+                }
+                self.restore_controllers |= old.input().touched();
+                self.strike = true;
+            }
+            _ => {}
+        }
+    }
 }
 
 #[cfg(test)]
@@ -921,10 +950,7 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
         let chase = std::mem::take(&mut strip.chase);
         let mut chased = chase | std::mem::take(&mut strip.restore_controllers);
         if chased {
-            let from_clips = chase_controllers(s, t, pos, inst);
-            strip.live.restore_defaults(from_clips, inst.plugin.as_mut());
-            // What a device still holds (a bend, the mod wheel) goes on top; it won't send it again.
-            strip.live.resend_controllers(inst.plugin.as_mut());
+            chase_with_live(s, t, pos, inst, &mut strip.live, &mut strip.fx);
         }
         // Live sources that went away (a port that lost input, an input the track no longer
         // listens to) let go first, before anything of this block reaches the instrument. The
@@ -935,10 +961,12 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
         // events of this block come after that, so a controller a clip changes right at the
         // start of the block keeps its new value.
         strip.live.begin_block();
-        if midi_thru(t) && strip.live.reconcile(t, live.midi_lost, live.ports, inst.plugin.as_mut()) {
-            let from_clips = chase_controllers(s, t, pos, inst);
-            strip.live.restore_defaults(from_clips, inst.plugin.as_mut());
-            strip.live.resend_controllers(inst.plugin.as_mut());
+        let gone = match &mut strip.fx {
+            Some(fx) => fx.begin_block(t, live, inst.plugin.as_mut()),
+            None => midi_thru(t) && strip.live.reconcile(t, live.midi_lost, live.ports, inst.plugin.as_mut()),
+        };
+        if gone {
+            chase_with_live(s, t, pos, inst, &mut strip.live, &mut strip.fx);
             chased = true;
         }
         // The editor's auditions reach this track whatever it listens to. They sound at the start
@@ -947,8 +975,25 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
         let tail = (s.sample_rate.as_f64() * AUDITION_TAIL_SECS) as usize;
         let mine = live.audition.iter().filter(|a| a.track == t.id).map(|a| a.event);
         strip.live.audition(inst.plugin.as_mut(), mine, live.audition_lost, frames, tail);
+        let edited = std::mem::replace(&mut strip.session, std::ptr::from_ref(s) as usize) != std::ptr::from_ref(s) as usize;
+        let mut strike = chase | std::mem::take(&mut strip.strike);
+        if let Some(fx) = &mut strip.fx {
+            // What played before the track had MIDI effects ends here.
+            strike |= !strip.held.is_empty();
+            for note in strip.held.drain(..).filter(|n| !strip.live.holds(*n)) {
+                inst.plugin.note_off(0, note);
+            }
+            if strip.live.touched() && strip.live.release(inst.plugin.as_mut()) {
+                strip.restore_controllers = true;
+            }
+            strip.restore_controllers |= fx.play(&PlayBlock { s, t, pos, frames, live, jumped: chase, strike }, inst, &strip.live);
+        } else if !live.monitor_only {
+            if edited && !strike {
+                release_edited_notes(s, t, pos, inst, &mut strip.held, &strip.live);
+            }
+            schedule_notes(s, t, pos, frames, inst, &mut strip.held, &mut strip.live, strike);
+        }
         if !live.monitor_only {
-            schedule_notes(s, t, pos, frames, inst, &mut strip.held, &mut strip.live, chase);
             strip.clips_played = true;
         } else {
             // Stopped: the clips are silent, only live MIDI input plays. Playback that ran to its
@@ -968,8 +1013,13 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
                 inst.plugin.midi(0, [0xB0, 64, 0]);
             }
         }
-        strip.live.set_clip_notes(&strip.held);
-        if midi_thru(t) {
+        match &strip.fx {
+            Some(fx) => strip.live.set_sounding(fx.sounding()),
+            None => strip.live.set_clip_notes(&strip.held),
+        }
+        if strip.fx.is_some() {
+            // The effects played the live input.
+        } else if midi_thru(t) {
             strip.live.play(t, inst.plugin.as_mut(), live.midi, live.ports, frames);
         } else if strip.live.touched() && strip.live.release(inst.plugin.as_mut()) {
             // Live controllers moved the instrument: the next block sets them from the clips.
@@ -1006,7 +1056,8 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
             let peak = loudest(&strip.buf, frames);
             let sr = s.sample_rate.as_f64();
             let limits = ((sr * AUDITION_QUIET_SECS) as usize, (sr * AUDITION_RING_CAP_SECS) as usize);
-            if strip.live.audition_rendered(!live.monitor_only, peak, frames, limits) {
+            let plays = !live.monitor_only || strip.fx.as_ref().is_some_and(|fx| fx.live_sounds());
+            if strip.live.audition_rendered(plays, peak, frames, limits) {
                 let step = 1.0 / frames.max(1) as f32;
                 for c in strip.buf.iter_mut() {
                     for (i, x) in c.iter_mut().take(frames).enumerate() {
@@ -1019,12 +1070,20 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
                 // source goes away (the clips' values here, then live input's, a held bend or the
                 // mod wheel), and not by a chase in a later block, whose controller reset would
                 // undo live input's. Stopped, the clips' pedal is not held (as above).
-                let from_clips = chase_controllers(s, t, pos, inst);
+                chase_with_live(s, t, pos, inst, &mut strip.live, &mut strip.fx);
                 inst.plugin.midi(0, [0xB0, 64, 0]);
-                strip.live.restore_defaults(from_clips, inst.plugin.as_mut());
-                strip.live.resend_controllers(inst.plugin.as_mut());
             }
         }
+    }
+}
+
+/// Sets the instrument's controllers to the clips' values at `pos`, then to what live input still holds: a device
+/// doesn't send a bend or the mod wheel again.
+fn chase_with_live(s: &Session, t: &Track, pos: Samples, inst: &mut PluginSlot, live: &mut LiveNotes, fx: &mut Option<Box<StripFx>>) {
+    let from_clips = chase_controllers(s, t, pos, inst);
+    for live in std::iter::once(live).chain(fx.as_mut().map(|fx| fx.input())) {
+        live.restore_defaults(from_clips, inst.plugin.as_mut());
+        live.resend_controllers(inst.plugin.as_mut());
     }
 }
 
@@ -1313,6 +1372,7 @@ pub(crate) fn process_strip(s: &Session, t: &Track, strip: &mut Strip, busses: &
             if live.monitor_only
                 && !midi_thru(t)
                 && !strip.live.touched()
+                && !strip.fx.as_ref().is_some_and(|fx| fx.touched())
                 && !strip.live.auditioning()
                 && !live.audition.iter().any(|a| a.track == t.id) =>
         {
