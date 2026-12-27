@@ -294,6 +294,13 @@ pub struct MixEngine {
     pub audition_lost: bool,
     /// Transport stopped: only monitored inputs sound (no clips).
     pub monitor_only: bool,
+    /// The block is part of a count-in, set by the audio host along with [`Self::monitor_only`]:
+    /// the count-in and how far it has got, on its own positions ([`CountIn::start`] to
+    /// [`CountIn::at`]). Its click sounds whether or not the metronome is on, and the timeline
+    /// stands at `at`, where `render` is told the block is.
+    pub count_in: Option<(CountIn, Samples)>,
+    /// The last block was part of a count-in.
+    counted_in: bool,
     /// Recording: plug-ins see a recording transport. Input-monitored tracks hear their input;
     /// record-armed tracks do too with Options > Monitor Input on Record-Enabled Tracks, and are
     /// silent where they record with it off (see `punch`).
@@ -414,6 +421,8 @@ impl MixEngine {
             audition: Vec::new(),
             audition_lost: false,
             monitor_only: false,
+            count_in: None,
+            counted_in: false,
             recording: false,
             punch: None,
             metronome: false,
@@ -1158,7 +1167,10 @@ impl MixEngine {
         self.lfe_lowpass_hz = lfe_lowpass_hz(s);
         // While stopped (monitoring only) the position stands still: that is not a seek, and
         // notes played live keep sounding.
-        if !self.monitor_only {
+        // A count-in stands still too, but playback goes on from there: it is the seek, so that what
+        // is played live towards the end of the count-in is not cut off by the start.
+        let counting = self.count_in.is_some();
+        if !self.monitor_only || counting {
             if pos != self.last_end {
                 // Seek: silence held notes and ringing plugins. A fader moved before the jump
                 // starts at its new level rather than ramping from the old position.
@@ -1172,8 +1184,12 @@ impl MixEngine {
                     st.forget_faders();
                 }
                 self.moved_to = pos;
+            } else if self.counted_in && !counting {
+                // The clips start here: their notes and controllers from before are taken up now.
+                self.strips.values_mut().for_each(|st| st.chase = true);
             }
-            self.last_end = pos.saturating_add(frames as i64);
+            self.counted_in = counting;
+            self.last_end = if counting { pos } else { pos.saturating_add(frames as i64) };
         }
         self.ensure_synced(s);
         // Clip effects that were all removed must not come back with their old state when one is set again,
@@ -1402,6 +1418,9 @@ impl MixEngine {
         // start of the same beat would repeat every block as a buzz.
         if self.metronome && !self.monitor_only && s.edit.click && (!s.edit.flag("click.only_during_record") || self.recording) {
             click::render(s, pos, frames, &mut self.main);
+        }
+        if let Some((count, at)) = &self.count_in {
+            click::render_count_in(s, count, *at, frames, &mut self.main);
         }
         // Output: min(out.len(), main channels) channels; any further output channels are silent.
         for (c, o) in out.iter_mut().enumerate() {
@@ -1891,6 +1910,7 @@ fn is_aux(t: &Track) -> bool {
 /// Metronome: a short synthesized blip on every beat of the tempo map, accented on beat 1 of
 /// each bar. Settings come from `setup.click_countoff` (`click.*` values).
 mod click;
+pub use click::CountIn;
 
 /// Supported explicit metronome note denominators, shared by playback and the control API.
 pub const CLICK_NOTE_DENOMINATORS: [f64; 7] = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0];

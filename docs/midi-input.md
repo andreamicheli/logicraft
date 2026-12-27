@@ -82,6 +82,13 @@ stopped before its end (Stop, or Record pressed again) replaces only up to the s
 it stay, and a key held at the stop ends there. A key
 pressed before a punch range (during the pre-roll) and still held when it starts is recorded
 from the start of the range.
+With **Count Off** on, Record first plays that many bars of click at the tempo and meter of the
+place it starts from, with the click option on or off, while the playhead waits; with a pre-roll,
+the pre-roll follows. What is played during the count-off isn't recorded, except in its last
+sixteenth note: a note or controller played a little early is kept at the start of the take, unless
+a pre-roll comes between. Stop, or any move of the playhead, during the count-off ends it and
+records nothing. Punching in while already playing doesn't count off.
+
 One **Undo** removes the take. To throw a take away while it records, press **Cmd+.** (**Ctrl+.**
 on Windows and Linux): the transport stops and nothing is kept, in loop record every pass of it.
 With **Options › Destructive Record** on, the key is refused: recording goes on, the status bar
@@ -135,6 +142,25 @@ anywhere. Scripts and agents use
 `event.input_quantize {"enabled": true, "grid": "1/16", "strength": 100, "swing": 0}`. The settings
 are saved with the session, and a change during recording applies to the next pass.
 
+## 5. Keep what you played without recording
+
+SoundCraft remembers what was last played on the MIDI inputs while nothing recorded. **Event ›
+Retrospective Record** turns it into a clip on each record-enabled MIDI and instrument track, or on
+the selected ones when none is record-enabled. Each track takes what its input receives, and the MIDI
+Input Filter and Input Quantize apply as for a recording.
+
+- Played while the transport ran, the notes go where they were heard. What was played since the
+  transport last started or jumped is taken. When it went round a loop, the clip covers the loop and
+  holds the notes of every round, as a loop recording does.
+- Played with the transport stopped, the first note goes to the playhead. A silence of ten seconds
+  starts a new performance.
+- The clip runs from the first note to the last event and replaces what was there, as a recording
+  does. One **Undo** removes it.
+
+It is forgotten once it is captured. The newest 16,384 messages are kept, whatever track they were
+meant for; they aren't saved with the session. A recording isn't part of it, and it can't be captured
+while one runs.
+
 ## If something is lost
 
 The path from a device to the engine has a fixed size. From all MIDI inputs together it plays about
@@ -167,6 +193,16 @@ and `midi_events_dropped`. See [control-protocol.md](control-protocol.md).
 
 `setup.midi_input_devices {"enable": [names], "disable": [names]}` switches devices as the
 checkboxes do; the reply lists each device's `name`, `enabled` and `open`.
+
+With a count-off, `transport.status` has `count_in` (`{bars, remaining}`, in samples until the count-off
+ends) from Record on, and null otherwise; `recording` is already true and
+`position` is where the count-off holds the playhead. `transport.stop` ends it with no take.
+
+`event.retrospective_record {"track": 3}` captures what was last played (section 5) in the open
+window; without `track` it goes on the record-enabled or selected tracks. The reply has `recorded`
+(how many notes; 0 when there was nothing to capture), `clips`, `start` in samples, and `incomplete`
+when input was dropped while it was played. Headless there is no MIDI input: only notes passed as
+`notes` become a clip.
 
 ## MIDI input verification
 
