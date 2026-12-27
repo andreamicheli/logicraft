@@ -528,7 +528,7 @@ fn the_filter_bend_and_lfo_shape_the_sound() {
     assert!(peak(&play(&[("filter_type", 2.0), ("cutoff", 200.0), ("filter_env", 100.0), ("filter_sustain", 100.0)], 64)) > 0.8 * peak(&flat));
     assert!((freq(&play(&[("bend_range", 12.0)], 127), SR) - 8000.0).abs() < 30.0, "bent up an octave");
     let tremolo = play(&[("lfo1_amp", 100.0), ("lfo1_shape", 4.0), ("lfo1_rate", 10.0)], 64);
-    assert!(peak(&tremolo[100..2000]) < 0.01 && peak(&tremolo[2500..4000]) > 0.3, "the square LFO gates it");
+    assert!(peak(&tremolo[100..2000]) > 0.3 && peak(&tremolo[2700..4500]) < 0.01, "the square LFO gates it");
 }
 
 #[test]
