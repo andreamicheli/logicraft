@@ -412,3 +412,19 @@ fn z_fits_the_selection_and_goes_back_and_t_twice_is_the_pointer() {
     u.key(egui::Key::T, Modifiers::NONE);
     assert_eq!(u.h.state().ui.studio.tool, ArrangeTool::Pointer);
 }
+
+#[test]
+fn a_header_click_takes_the_tracks_regions_and_a_drag_over_the_mute_buttons_mutes_each() {
+    let mut u = Hand::new();
+    let name = u.h.get_by_label("Kick track name").rect().center();
+    u.click(name, Modifiers::NONE);
+    let regions: Vec<ClipId> = u.track("Kick").clips().iter().map(|c| c.id).collect();
+    assert_eq!(u.selected(), regions);
+    u.click(u.h.get_by_label("Snare track name").rect().center(), OPTION);
+    assert_eq!(u.selected(), regions, "Option leaves the regions alone");
+    let (from, to) = (u.h.get_by_label("Mute Kick").rect().center(), u.h.get_by_label("Mute Snare").rect().center());
+    let steps = u.undo_steps();
+    u.drag(from, to, Modifiers::NONE);
+    assert!(u.track("Kick").mixer.mute && u.track("Snare").mixer.mute);
+    assert_eq!(u.undo_steps(), steps + 1);
+}

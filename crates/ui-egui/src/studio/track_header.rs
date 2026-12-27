@@ -8,7 +8,7 @@ use crate::edit_window::{click_track, folder_depth, in_edit_window, shown_automa
 use crate::theme::Tokens;
 use egui::{Align2, Color32, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use serde_json::json;
-use soundcraft_model::{AutoParam, AutomationMode, Track, TrackKind};
+use soundcraft_model::{AutoParam, AutomationMode, Track, TrackId, TrackKind};
 
 const NUMBER_W: f32 = 24.0;
 const BUTTON: egui::Vec2 = vec2(22.0, 19.0);
@@ -21,10 +21,11 @@ const THREE_ROWS: f32 = 74.0;
 pub(crate) fn show(app: &mut SoundApp, ui: &mut Ui, track: &Track, head: Rect, selected: bool, head_bg: Color32) {
     let t = Tokens::current();
     let id = track.id;
-    let bg = ui.interact(head, ui.scope_id().with(("hdr", id.0)), Sense::CLICK);
+    let bg = ui.interact(head, ui.scope_id().with(("hdr", id.0)), Sense::CLICK | Sense::DRAG);
     if bg.clicked() {
-        click_track(app, id, ui.input(|i| i.modifiers), in_edit_window);
+        select(app, ui, id);
     }
+    crate::track_reorder::begin(app, &bg, id, crate::track_reorder::View::Edit);
     // What its menu opens gives the focus back to the name, because the background can't take it.
     let name_id = ui.scope_id().with(("name", id.0));
     bg.context_menu(|ui| track_context_menu(app, ui, id, name_id));
@@ -86,6 +87,19 @@ pub(crate) fn show(app: &mut SoundApp, ui: &mut Ui, track: &Track, head: Rect, s
     crate::plugin_browser::drop_target(app, ui, &bg, crate::plugin_browser::DropTarget::Track(id));
 }
 
+/// A click on a header selects its track, as `click_track` reads the keys held, and with it its regions; Option leaves
+/// the regions alone.
+fn select(app: &mut SoundApp, ui: &Ui, track: TrackId) {
+    let mods = ui.input(|i| i.modifiers);
+    click_track(app, track, mods, in_edit_window);
+    if !mods.alt {
+        let tracks = app.engine.session().edit.selected_tracks.clone();
+        if let Err(e) = super::actions::select_tracks(app, &tracks) {
+            app.ui.say(e);
+        }
+    }
+}
+
 /// The name: a click selects the track, a double-click renames it, a drag moves it.
 fn name(app: &mut SoundApp, ui: &mut Ui, track: &Track, r: Rect, id: egui::Id, selected: bool) {
     let t = Tokens::current();
@@ -106,10 +120,53 @@ fn name(app: &mut SoundApp, ui: &mut Ui, track: &Track, r: Rect, id: egui::Id, s
     if resp.double_clicked() {
         app.dialogs.open_rename_track(track.id, &track.name);
     } else if resp.clicked() {
-        click_track(app, track.id, ui.input(|i| i.modifiers), in_edit_window);
+        select(app, ui, track.id);
     }
     resp.context_menu(|ui| track_context_menu(app, ui, track.id, resp.id));
     crate::track_reorder::begin(app, &resp, track.id, crate::track_reorder::View::Edit);
+}
+
+/// A press on a header button dragged on over the others: each one of its kind it reaches is switched as the first was.
+#[derive(Clone, Copy)]
+struct Swipe {
+    what: What,
+    track: TrackId,
+    value: bool,
+    /// It has reached a second button.
+    going: bool,
+}
+
+/// Take the swipe on to the button `r` of `track`. Whether the button's own click is still to be run.
+fn swipe(app: &mut SoundApp, ui: &Ui, resp: &egui::Response, what: What, track: TrackId, on: bool) -> bool {
+    let key = egui::Id::unique("studio_header_swipe");
+    let (pressed, down, at) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down(), i.pointer.latest_pos()));
+    if pressed && resp.is_pointer_button_down_on() {
+        ui.data_mut(|d| d.insert_temp(key, Swipe { what, track, value: !on, going: false }));
+        return true;
+    }
+    let Some(mut held) = ui.data(|d| d.get_temp::<Swipe>(key)) else { return true };
+    if !down {
+        return !held.going;
+    }
+    if held.what != what || held.track == track || !at.is_some_and(|p| resp.rect.contains(p)) {
+        return true;
+    }
+    let command = match what {
+        What::Mute => "mix.mute",
+        What::Solo => "mix.solo",
+        What::Record => "mix.record_arm",
+        What::Input => "mix.input_monitor",
+    };
+    let first = (!held.going).then_some(held.track);
+    for t in first.into_iter().chain((on != held.value).then_some(track)) {
+        let set = json!({"tracks": [t.0], "value": held.value});
+        if let Err(e) = app.engine.execute_merged(command, &set, "studio:header_swipe") {
+            app.ui.say(e.to_string());
+        }
+    }
+    held.going = true;
+    ui.data_mut(|d| d.insert_temp(key, held));
+    true
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -168,7 +225,7 @@ fn buttons(app: &mut SoundApp, ui: &mut Ui, track: &Track, mut x: f32, y: f32) -
             What::Input => resp.on_hover_text(crate::solo_mute::record_input_hint(video)),
             What::Mute | What::Solo => resp.on_hover_text(name),
         };
-        if resp.clicked() {
+        if swipe(app, ui, &resp, what, id, on) && resp.clicked() {
             let mods = ui.input(|i| i.modifiers);
             match what {
                 What::Mute => crate::solo_mute::mute_click(app, id, mods),
