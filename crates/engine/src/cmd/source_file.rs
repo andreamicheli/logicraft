@@ -1,23 +1,40 @@
-//! The audio file behind a region: where it crosses zero.
+//! The audio file behind a region: changing it for all regions that play it, and where it crosses zero. A change makes
+//! a new file and leaves the old one as it was.
 
-use super::{CommandSpec, always, bad, clip_id, position_param};
+use super::{CommandSpec, always, bad, clip_id, position_param, str_param};
+use crate::warp::{self, Layout, WarpClip};
 use crate::{Engine, Result, cmd};
+use craft_audio::AudioBuffer;
 use serde_json::{Value, json};
-use soundcraft_model::{Clip, ClipContent, Session};
+use soundcraft_dsp::offline;
+use soundcraft_model::{Clip, ClipContent, FadeShape, Session, SourceId};
 use soundcraft_time::Samples;
+use std::ops::Range;
 
+const PROCESS: &str = "file.process";
 const ZERO: &str = "file.zero_crossing";
 
 pub fn specs() -> Vec<CommandSpec> {
-    vec![cmd!(
-        query "file.zero_crossing",
-        "Find Zero Crossing",
-        [],
-        None,
-        "{clip, at: position} — the place nearest to `at` where the region's audio crosses zero, within 20 ms; an edge there doesn't click — {at, found}. Without one, `at` stays",
-        always,
-        zero
-    )]
+    vec![
+        cmd!(
+            "file.process",
+            "Process Audio File",
+            [],
+            None,
+            "{clip, op: normalize|gain|fade_in|fade_out|reverse|silence|trim|remove_dc, start?, end?: samples of the file (all of it), db?: the peak of normalize (-0.1) or the amount of gain} — changes the file an audio region plays, for every region that plays it; the changed audio is a new file and the original stays in the session. trim keeps only start..end, and shortens the region given to it. Files whose regions have Warp markers or tuned notes can't be reversed — {source, regions: count, start, end}",
+            always,
+            process
+        ),
+        cmd!(
+            query "file.zero_crossing",
+            "Find Zero Crossing",
+            [],
+            None,
+            "{clip, at: position} — the place nearest to `at` where the region's audio crosses zero, within 20 ms; an edge there doesn't click — {at, found}. Without one, `at` stays",
+            always,
+            zero
+        ),
+    ]
 }
 
 fn zero(e: &mut Engine, p: &Value) -> Result<Value> {
@@ -44,4 +61,186 @@ pub fn zero_crossing(s: &Session, c: &Clip, at: Samples) -> Option<Samples> {
     });
     let nearest = crossings.min_by(|a, b| (*a as f64 - here).abs().total_cmp(&(*b as f64 - here).abs()))?;
     Some(c.start + ((nearest as f64 - *offset as f64) * stretch).round() as Samples)
+}
+
+/// The file `c` plays or, when Warp or Tune rendered another from it, the one it was made from.
+pub fn original(s: &Session, c: &Clip) -> Option<SourceId> {
+    WarpClip::of(s, c).map(|w| SourceId(w.source)).or_else(|| c.source())
+}
+
+/// The part of the file that `c` plays, in samples of it.
+pub fn played(s: &Session, c: &Clip) -> Option<(f64, f64)> {
+    if let Some(w) = WarpClip::of(s, c) {
+        let l = Layout::new(s, c, &w);
+        return Some((l.from, l.to));
+    }
+    let ClipContent::Audio { offset, .. } = c.content else { return None };
+    let stretch = if c.stretch > 0.0 { c.stretch } else { 1.0 };
+    Some((offset as f64, offset as f64 + c.length as f64 / stretch))
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Op {
+    Normalize(f32),
+    Gain(f32),
+    FadeIn,
+    FadeOut,
+    Reverse,
+    Silence,
+    Trim,
+    RemoveDc,
+}
+
+impl Op {
+    fn of(p: &Value) -> Result<Op> {
+        let db = |usual: Option<f32>, range: std::ops::RangeInclusive<f64>| match p.get("db").filter(|v| !v.is_null()) {
+            None => usual.ok_or_else(|| bad(PROCESS, "`db` is required")),
+            Some(v) => {
+                let out = || bad(PROCESS, format!("`db` must be a number from {} to {}", range.start(), range.end()));
+                v.as_f64().filter(|v| range.contains(v)).map(|v| v as f32).ok_or_else(out)
+            }
+        };
+        Ok(match str_param(p, "op").unwrap_or("") {
+            "normalize" => Op::Normalize(db(Some(-0.1), -60.0..=0.0)?),
+            "gain" => Op::Gain(db(None, -96.0..=36.0)?),
+            "fade_in" => Op::FadeIn,
+            "fade_out" => Op::FadeOut,
+            "reverse" => Op::Reverse,
+            "silence" => Op::Silence,
+            "trim" => Op::Trim,
+            "remove_dc" => Op::RemoveDc,
+            _ => return Err(bad(PROCESS, "`op` must be normalize, gain, fade_in, fade_out, reverse, silence, trim or remove_dc")),
+        })
+    }
+
+    /// Does it to the part `at` of `ch`. At its ends the changed audio gives way to the rest over 3 ms.
+    fn apply(self, ch: &mut Vec<Vec<f32>>, at: &Range<usize>, sr: f64) {
+        let frames = ch.first().map_or(0, Vec::len);
+        let mut part: Vec<Vec<f32>> = ch.iter().map(|c| c.get(at.clone()).unwrap_or(&[]).to_vec()).collect();
+        let len = at.len().max(1) as f32;
+        let fade = |part: &mut Vec<Vec<f32>>, up: bool| {
+            for c in part {
+                for (i, v) in c.iter_mut().enumerate() {
+                    let k = (i as f32 + 0.5) / len;
+                    *v *= FadeShape::SCurve.gain(if up { k } else { 1.0 - k });
+                }
+            }
+        };
+        match self {
+            Op::Trim => {
+                *ch = part;
+                return;
+            }
+            Op::Normalize(db) => offline::normalize(&mut part, db, false),
+            Op::Gain(db) => offline::gain(&mut part, db),
+            Op::FadeIn => fade(&mut part, true),
+            Op::FadeOut => fade(&mut part, false),
+            Op::Reverse => offline::reverse(&mut part),
+            Op::Silence => part.iter_mut().flatten().for_each(|v| *v = 0.0),
+            Op::RemoveDc => offline::remove_dc(&mut part),
+        }
+        let edge = ((sr * 0.003) as usize).min(at.len() / 2);
+        // A fade joins the rest at the end that keeps its level.
+        let soft = |inner: bool, other: Op| inner && edge > 0 && self != other;
+        let (soft_start, soft_end) = (soft(at.start > 0, Op::FadeOut), soft(at.end < frames, Op::FadeIn));
+        for (c, new) in ch.iter_mut().zip(&part) {
+            for (i, (v, new)) in c.get_mut(at.clone()).unwrap_or(&mut []).iter_mut().zip(new).enumerate() {
+                let from_end = at.len() - 1 - i;
+                let mut w = 1.0;
+                if soft_start && i < edge {
+                    w *= (i + 1) as f32 / (edge + 1) as f32;
+                }
+                if soft_end && from_end < edge {
+                    w *= (from_end + 1) as f32 / (edge + 1) as f32;
+                }
+                *v += (new - *v) * w;
+            }
+        }
+    }
+}
+
+fn process(e: &mut Engine, p: &Value) -> Result<Value> {
+    let id = clip_id(p, PROCESS)?;
+    let op = Op::of(p)?;
+    let s = e.session();
+    let (track, clip) = s.find_clip(id).ok_or_else(|| bad(PROCESS, "no such clip on a playlist shown"))?;
+    let old = original(s, clip).ok_or_else(|| bad(PROCESS, format!("“{}” is not an audio region", clip.name)))?;
+    crate::io::refuse_missing_clip(s, PROCESS, clip)?;
+    let audio = s.pool.get(old).ok_or_else(|| bad(PROCESS, "its audio file is missing"))?;
+    let name = s.source(old).map_or_else(|| clip.name.clone(), |x| x.name.clone());
+    let frames = soundcraft_mix::source_frames(audio);
+    let place = |key: &str, usual: usize| match p.get(key).filter(|v| !v.is_null()) {
+        None => Ok(usual),
+        Some(v) => v
+            .as_f64()
+            .filter(|v| *v >= 0.0)
+            .map(|v| (v.round() as usize).min(frames))
+            .ok_or_else(|| bad(PROCESS, format!("`{key}` must be a sample of the file"))),
+    };
+    let at = place("start", 0)?..place("end", frames)?;
+    if at.start >= at.end {
+        return Err(bad(PROCESS, "`start` must be before `end`"));
+    }
+    let channels = s.track(track).map_or(1, soundcraft_model::Track::channels);
+    crate::io::refuse_longer(s, PROCESS, &clip.name, "process", frames as i64, crate::io::render_limit(channels.max(1)))?;
+    let shortened = check(s, clip, old, op, &at)?;
+
+    let mut ch = soundcraft_mix::source_span(audio, 0, frames).map_err(|why| bad(PROCESS, why))?;
+    let sr = s.sample_rate;
+    op.apply(&mut ch, &at, sr.as_f64());
+    let new_frames = ch.first().map_or(0, Vec::len) as u64;
+    let folder = crate::io::RenderFolder::for_session(e);
+    let name = if name.ends_with("-Edited") { name } else { format!("{name}-Edited") };
+    let s = e.session_mut();
+    if let Some((start, end)) = shortened {
+        crate::edit::trim_clip(s, id, Some(start), Some(end), false);
+    }
+    let new = crate::io::add_rendered(s, folder.as_ref(), &name, AudioBuffer { sample_rate: sr.hz(), channels: ch });
+    let cut = if op == Op::Trim { at.start } else { 0 };
+    if op != Op::Reverse {
+        keep_transients(s, old, new, cut, new_frames as usize);
+    }
+    let mut regions = 0;
+    for c in s.tracks.iter_mut().flat_map(|t| &mut t.playlists).flat_map(|p| &mut p.clips) {
+        if warp::sources(c).any(|x| x == old) {
+            warp::exchange(c, old, new, new_frames, cut as i64);
+            regions += 1;
+        }
+    }
+    let end = if op == Op::Trim { new_frames as usize } else { at.end };
+    Ok(json!({"source": new.0, "regions": regions, "start": at.start - cut, "end": end}))
+}
+
+/// Refuses what would take audio away from under a region, or its markers and notes. For a trim it gives the times
+/// `clip` has to be cut to.
+fn check(s: &Session, clip: &Clip, old: SourceId, op: Op, at: &Range<usize>) -> Result<Option<(Samples, Samples)>> {
+    let mut shortened = None;
+    for c in s.tracks.iter().flat_map(|t| &t.playlists).flat_map(|p| &p.clips).filter(|c| warp::sources(c).any(|x| x == old)) {
+        let w = WarpClip::of(s, c);
+        if op == Op::Reverse && w.as_ref().is_some_and(|w| !w.markers.is_empty() || !w.notes.is_empty()) {
+            return Err(bad(PROCESS, format!("“{}” has Warp markers or tuned notes in this file; revert them before reversing it", c.name)));
+        }
+        let (Op::Trim, Some((from, to))) = (op, played(s, c)) else { continue };
+        if from >= at.start as f64 - 1.0 && to <= at.end as f64 + 1.0 {
+            continue;
+        }
+        if c.id != clip.id || c.source() != Some(old) {
+            return Err(bad(PROCESS, format!("“{}” plays audio outside that part of the file; shorten it first", c.name)));
+        }
+        let stretch = if c.stretch > 0.0 { c.stretch } else { 1.0 };
+        let time = |src: f64| c.start + ((src - from) * stretch).round() as Samples;
+        let (start, end) = (time(from.max(at.start as f64)), time(to.min(at.end as f64)));
+        if start >= end {
+            return Err(bad(PROCESS, format!("“{}” plays nothing of that part of the file", c.name)));
+        }
+        shortened = Some((start, end));
+    }
+    Ok(shortened)
+}
+
+/// The transients of the old file, moved ones included, are where they were.
+fn keep_transients(s: &mut Session, old: SourceId, new: SourceId, cut: usize, frames: usize) {
+    let Some(list) = warp::transients(s, old.0) else { return };
+    let list: Vec<usize> = list.into_iter().filter_map(|t| t.checked_sub(cut)).filter(|t| *t < frames).collect();
+    warp::set_transients(s, new.0, Some(list));
 }

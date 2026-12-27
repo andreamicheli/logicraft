@@ -270,6 +270,33 @@ pub(crate) fn renumber(c: &mut Clip, new: impl Fn(SourceId) -> Option<SourceId>)
     w.write(c);
 }
 
+/// Has `c` play the file `new` in place of `old`: the same audio, changed, from sample `cut` of `old` on.
+pub(crate) fn exchange(c: &mut Clip, old: SourceId, new: SourceId, frames: u64, cut: i64) {
+    if let ClipContent::Audio { source, offset } = &mut c.content
+        && *source == old
+    {
+        *source = new;
+        *offset -= cut;
+    }
+    let Some(mut w) = WarpClip::read(c).filter(|w| w.source == old.0) else { return };
+    (w.source, w.frames) = (new.0, frames);
+    let cut = cut as f64;
+    w.base.iter_mut().chain(&mut w.markers).chain(&mut w.ends).for_each(|m| m.src -= cut);
+    for n in &mut w.notes {
+        (n.from, n.to) = (n.from - cut, n.to - cut);
+    }
+    if let Some(p) = &mut w.place {
+        (p.from, p.to) = (p.from - cut, p.to - cut);
+        p.offset -= if w.render.is_none() { cut as Samples } else { 0 };
+    }
+    if let Some(r) = &mut w.render {
+        r.map.iter_mut().for_each(|m| m.0 -= cut);
+        // No transients stand for this: it is rendered anew.
+        r.attacks = u64::MAX;
+    }
+    w.write(c);
+}
+
 /// The algorithm of a track with Warp on.
 pub fn algorithm(t: &Track) -> Option<Algorithm> {
     let v = t.extensions.get(TRACK_KEY)?;
