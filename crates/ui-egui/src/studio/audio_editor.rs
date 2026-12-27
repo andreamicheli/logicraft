@@ -428,7 +428,7 @@ fn warp(app: &mut SoundApp, ui: &mut Ui, v: &Shown<'_>) {
         return;
     }
     let r = Rect::from_x_y_ranges(v.x(v.clip.start)..=v.x(v.clip.end()), v.body.y_range());
-    points::show(app, ui, v.track, v.clip, points::Place { view: v.view, tl: v.body, body: r }, "studio_audio_warp");
+    points::show(app, ui, v.track, v.clip, points::Place { view: v.view, tl: v.body, body: r, edits: true }, "studio_audio_warp");
 }
 
 /// A line of text over the middle of the editor.

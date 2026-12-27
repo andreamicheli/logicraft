@@ -11,12 +11,7 @@ use egui::{Rect, Sense, Ui, vec2};
 use serde_json::{Value, json};
 use soundcraft_dsp::warp::Algorithm;
 use soundcraft_engine::warp;
-use soundcraft_mix::RegionParams;
 use soundcraft_model::{Clip, Session, Track, TrackKind};
-
-/// The grids Quantize offers: ticks and what they are called.
-const GRIDS: [(i64, &str); 9] =
-    [(3840, "1/1"), (1920, "1/2"), (960, "1/4"), (640, "1/4t"), (480, "1/8"), (320, "1/8t"), (240, "1/16"), (160, "1/16t"), (120, "1/32")];
 
 fn algorithm_name(a: Algorithm) -> &'static str {
     crate::localization::text(a.label())
@@ -101,68 +96,44 @@ pub(super) fn algorithms(app: &mut SoundApp, ui: &mut Ui, track: &Track) {
     }
 }
 
-/// Warp over the regions in a track's lane, after the lane's own drawing and input.
+/// Warp over the regions in a track's lane, after the lane's own drawing and input. Under the names and between the
+/// edges the Pointer is Warp's while the tracks show it; every other tool goes on doing what it does to regions.
 pub(crate) fn lane(app: &mut SoundApp, ui: &mut Ui, s: &Session, track: &Track, lane: Rect, tl: Rect) {
     if !in_header(app, track) || warp::algorithm(track).is_none() || app.gesture.is_some() {
         return;
     }
+    let edits = app.ui.studio.tool == super::ArrangeTool::Pointer;
     for c in track.clips() {
         let r = Rect::from_x_y_ranges(crate::edit_window::x_of(s, tl, c.start)..=crate::edit_window::x_of(s, tl, c.end()), lane.y_range());
         if r.intersects(lane) {
-            points::show(app, ui, track, c, points::Place { view: s, tl, body: super::regions::below_name(r) }, "studio_warp");
+            points::show(app, ui, track, c, points::Place { view: s, tl, body: super::regions::below_name(r), edits }, "studio_warp");
         }
     }
 }
 
-/// The inspector's rows for the selected regions, when they are audio on tracks with Warp on.
-pub(super) fn region_fields(app: &mut SoundApp, ui: &mut Ui, clips: &[&Clip]) {
-    use super::inspector::field;
+/// Whether Warp plays `clip`: it is audio on a track with Warp on, and follows the bars. Such a region takes Quantize.
+pub(super) fn follows(s: &Session, clip: &Clip) -> bool {
+    on_track(s, clip) && warp::WarpClip::of(s, clip).is_some_and(|w| !w.off)
+}
+
+fn on_track(s: &Session, clip: &Clip) -> bool {
+    clip.is_audio() && s.find_clip(clip.id).and_then(|(t, _)| s.track(t)).is_some_and(|t| warp::algorithm(t).is_some())
+}
+
+/// The inspector's Warp row for those of `clips` that are on tracks with Warp on.
+pub(super) fn follow_row(app: &mut SoundApp, ui: &mut Ui, clips: &[&Clip]) {
     let text = crate::localization::text;
     let s = app.engine.session_arc();
-    let warpable = |c: &&Clip| c.is_audio() && s.find_clip(c.id).and_then(|(t, _)| s.track(t)).is_some_and(|t| warp::algorithm(t).is_some());
-    if clips.is_empty() || !clips.iter().all(warpable) {
+    let warpable: Vec<&Clip> = clips.iter().copied().filter(|c| on_track(&s, c)).collect();
+    if warpable.is_empty() {
         return;
     }
-    let ids: Vec<u64> = clips.iter().map(|c| c.id.0).collect();
-    let mut on = clips.iter().all(|c| warp::WarpClip::of(&s, c).is_some_and(|w| !w.off));
-    field(ui, text("Warp"), |ui| {
-        if crate::widgets::checkbox(ui, &mut on, text("Follow the bars")).changed() {
+    let ids: Vec<u64> = warpable.iter().map(|c| c.id.0).collect();
+    super::inspector::field(ui, text("Warp"), |ui| {
+        let on = super::region_inspector::common(warpable.iter().map(|c| follows(&s, c)));
+        let id = ui.scope_id().with("region_follow");
+        if let Some(on) = super::value::tri_check(ui, id, text("Follow bars"), text("Follow bars"), on) {
             run(app, "warp.region", &json!({"clips": ids, "on": on}));
         }
     });
-    if !on {
-        return;
-    }
-    let Some(params) = clips.first().map(|c| RegionParams::of(&c.extensions)) else { return };
-    let grid = match GRIDS.iter().find(|g| g.0 == params.grid) {
-        Some((_, name)) => (*name).to_owned(),
-        None if params.grid == 0 => text("Off").to_owned(),
-        None => crate::localized_format!("{n} ticks", n = params.grid),
-    };
-    field(ui, text("Quantize"), |ui| {
-        let name = crate::localized_format!("Region quantize: {grid}", grid = grid);
-        super::controls::menu_button(ui, &grid, &name, |ui| {
-            for (ticks, name) in std::iter::once((0, text("Off"))).chain(GRIDS) {
-                if ui.selectable_label(ticks == params.grid, name).clicked() {
-                    run(app, "region.set_params", &json!({"clips": ids, "grid": ticks}));
-                }
-            }
-        });
-    });
-    if params.grid == 0 {
-        return;
-    }
-    for (label, name, key, mut value) in
-        [("Swing", "Region quantize swing", "swing", params.swing), ("Strength", "Region quantize strength", "strength", params.strength)]
-    {
-        field(ui, text(label), |ui| {
-            let step = format!("studio_region_{key}");
-            let resp = ui.add(egui::DragValue::new(&mut value).range(0..=100).suffix("%").update_while_editing(false));
-            let resp = resp.accessible_name(text(name));
-            if resp.changed() {
-                let _ = app.engine.execute_merged("region.set_params", &json!({"clips": ids, key: value}), &step);
-            }
-            crate::widgets::end_value_edit(&mut app.engine, &resp, &step);
-        });
-    }
 }

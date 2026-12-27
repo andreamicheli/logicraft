@@ -166,7 +166,13 @@ impl eframe::App for App {
         let app_name = os_window::name_for(os_window::identity());
         let document = (self.0.engine.session().name.as_str(), self.0.engine.is_dirty());
         let title = if self.0.native_menu_bar {
-            let section = if self.0.ui.window == soundcraft_ui_egui::MainWindow::Edit { "Edit" } else { "Mix" };
+            let section = if self.0.ui.layout == soundcraft_ui_egui::studio::LayoutStyle::Studio {
+                "Tracks"
+            } else if self.0.ui.window == soundcraft_ui_egui::MainWindow::Edit {
+                "Edit"
+            } else {
+                "Mix"
+            };
             soundcraft_ui_egui::os_title_with_section(app_name, Some(document), section)
         } else {
             soundcraft_ui_egui::os_title(app_name, Some(document.0))

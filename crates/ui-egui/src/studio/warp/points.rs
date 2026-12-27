@@ -26,6 +26,8 @@ pub(crate) struct Place<'a> {
     pub(crate) view: &'a Session,
     pub(crate) tl: Rect,
     pub(crate) body: Rect,
+    /// The lines can be edited; otherwise they are only drawn.
+    pub(crate) edits: bool,
 }
 
 impl Place<'_> {
@@ -113,6 +115,11 @@ pub(crate) fn show(app: &mut SoundApp, ui: &mut Ui, track: &Track, clip: &Clip, 
     let painter = ui.painter().with_clip_rect(bounds);
     let zone = place.body.shrink2(vec2(EDGE, 0.0)).intersect(bounds);
     let id = ui.scope_id().with((id, clip.id.0));
+    if !place.edits {
+        let color = RegionColours::of(clip.color.unwrap_or(track.color), app.engine.session().edit.selected_clips.contains(&clip.id));
+        shown.points.iter().for_each(|p| line(&painter, place, *p, color, false));
+        return;
+    }
     let resp = ui.interact(zone, id, Sense::click_and_drag());
     let picked: Option<f64> = ui.data(|d| d.get_temp(id.with("picked"))).flatten();
     let picked = picked.and_then(|p| shown.points.iter().copied().find(|q| (q.src - p).abs() < 1.0));

@@ -1,84 +1,157 @@
-//! The Studio layout's keys. They come after the person's own shortcuts and before the defaults, and only there. A key
+//! The Studio layout's keys. They come after the person's own shortcuts and before the defaults, and only there: while
+//! the layout is up they are the defaults, so the Keyboard Shortcuts dialog lists them and can change each one. A key
 //! typed into a text field never gets here: `shortcuts::handle` leaves it to the field.
 //!
-//! To add one, add a row: its chord as `shortcuts::parse` reads it, a command and its parameters as JSON.
+//! To add one, add a row: its chord as `shortcuts::parse` reads it, and a command that needs no parameters. For one
+//! choice of a command that takes some, add an entry to [`super::actions::ACTIONS`]. A command's first row is the key
+//! it is shown with. `docs/studio/key-commands.md` has the table, with what the keys are on an Italian keyboard.
 
-use crate::SoundApp;
 use egui::{Key, Modifiers};
 use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::LazyLock;
 
-/// A key, the command it runs and that command's parameters.
-pub struct StudioKey {
-    pub chord: &'static str,
-    pub command: &'static str,
-    pub params: &'static str,
-}
-
-const fn key(chord: &'static str, command: &'static str, params: &'static str) -> StudioKey {
-    StudioKey { chord, command, params }
-}
-
-pub const KEYS: &[StudioKey] = &[
+pub const KEYS: &[(&str, &str)] = &[
     // Transport.
-    key("Space", "transport.toggle", "{}"),
-    key("R", "transport.record", "{}"),
-    key("C", "studio.cycle", "{}"),
-    key("K", "options.click", "{}"),
-    key("Enter", "transport.rtz", "{}"),
-    key(",", "studio.step", r#"{"bars": -1}"#),
-    key(".", "studio.step", r#"{"bars": 1}"#),
+    ("Space", "transport.toggle"),
+    ("Shift+Space", "transport.play_selection"),
+    ("R", "transport.record"),
+    ("Shift+R", "event.retrospective_record"),
+    ("C", "studio.cycle"),
+    ("Cmd+U", "studio.cycle_selection"),
+    ("Cmd+Shift+,", "studio.cycle_back"),
+    ("Cmd+Shift+.", "studio.cycle_forward"),
+    ("K", "options.click"),
+    ("Shift+K", "options.countoff"),
+    ("Enter", "transport.rtz"),
+    (",", "studio.bar_back"),
+    (".", "studio.bar_forward"),
+    ("Shift+,", "studio.bars_back"),
+    ("Shift+.", "studio.bars_forward"),
     // Panes.
-    key("Y", "studio.toggle_pane", r#"{"pane": "library"}"#),
-    key("I", "studio.toggle_pane", r#"{"pane": "inspector"}"#),
-    key("B", "studio.toggle_pane", r#"{"pane": "quick_controls"}"#),
-    key("X", "studio.toggle_pane", r#"{"pane": "mixer"}"#),
-    key("E", "studio.toggle_pane", r#"{"pane": "editors"}"#),
-    key("P", "studio.editor", r#"{"view": "piano_roll"}"#),
-    key("O", "studio.toggle_pane", r#"{"pane": "loop_browser"}"#),
-    key("F", "studio.toggle_pane", r#"{"pane": "file_browser"}"#),
-    key("D", "studio.toggle_pane", r#"{"pane": "list_editors"}"#),
-    key("G", "studio.toggle_pane", r#"{"pane": "global_tracks"}"#),
-    key("A", "studio.automation_view", "{}"),
-    key("W", "studio.warp_view", "{}"),
-    // Tools, tracks and regions.
-    key("T", "studio.tool_menu", "{}"),
-    key("M", "mix.mute", "{}"),
-    key("S", "mix.solo", "{}"),
-    key("L", "studio.loop_regions", "{}"),
-    key("Cmd+T", "studio.split", "{}"),
-    key("Cmd+J", "edit.heal", "{}"),
-    key("Cmd+R", "edit.repeat", r#"{"count": 1}"#),
-    key("Cmd+U", "studio.cycle_selection", "{}"),
-    key("Cmd+Z", "edit.undo", "{}"),
-    key("Cmd+Shift+Z", "edit.redo", "{}"),
+    ("Y", "studio.library"),
+    ("I", "studio.inspector"),
+    ("B", "studio.quick_controls"),
+    ("X", "studio.mixer"),
+    ("E", "studio.editors"),
+    ("P", "studio.piano_roll"),
+    ("O", "studio.loop_browser"),
+    ("F", "studio.file_browser"),
+    ("D", "studio.list_editors"),
+    ("G", "studio.global_tracks"),
+    ("A", "studio.automation_view"),
+    ("W", "studio.warp_view"),
+    ("Alt+C", "window.color_palette"),
+    ("Alt+K", "window.shortcuts"),
+    ("Cmd+,", "setup.preferences"),
+    // Zoom and tools.
+    ("Cmd+Right", "view.zoom_in"),
+    ("Cmd+Left", "view.zoom_out"),
+    ("Cmd+Down", "studio.tracks_taller"),
+    ("Cmd+Up", "studio.tracks_lower"),
+    ("Z", "studio.zoom_fit"),
+    ("Cmd+G", "studio.snap"),
+    ("T", "studio.tool_menu"),
+    // Selecting.
+    ("Left", "studio.previous_region"),
+    ("Right", "studio.next_region"),
+    ("Shift+Left", "studio.add_previous_region"),
+    ("Shift+Right", "studio.add_next_region"),
+    ("Up", "studio.track_above"),
+    ("Down", "studio.track_below"),
+    ("Cmd+A", "edit.select_all"),
+    ("Alt+Shift+D", "edit.select_none"),
+    ("Shift+I", "studio.select_invert"),
+    ("Shift+F", "studio.select_following"),
+    ("Alt+Shift+F", "studio.select_following_on_track"),
+    ("Shift+L", "studio.select_in_cycle"),
+    ("Shift+M", "studio.select_muted"),
+    ("Shift+O", "studio.select_overlapped"),
+    ("Shift+U", "studio.select_empty"),
+    ("Shift+C", "studio.select_same_colour"),
+    // Regions.
+    ("Cmd+Z", "edit.undo"),
+    ("Cmd+Shift+Z", "edit.redo"),
+    ("Alt+Left", "studio.nudge_left"),
+    ("Alt+Right", "studio.nudge_right"),
+    ("Alt+Shift+Left", "studio.shorten"),
+    ("Alt+Shift+Right", "studio.lengthen"),
+    ("Alt+Up", "studio.transpose_up"),
+    ("Alt+Down", "studio.transpose_down"),
+    ("Alt+Shift+Up", "studio.transpose_octave_up"),
+    ("Alt+Shift+Down", "studio.transpose_octave_down"),
+    ("L", "studio.loop_regions"),
+    ("Cmd+L", "clip.loop"),
+    ("Cmd+R", "studio.repeat"),
+    ("Cmd+T", "studio.split"),
+    ("Cmd+J", "arrange.join"),
+    ("Ctrl+M", "edit.mute_clips"),
+    ("Shift+N", "clip.rename"),
+    // Tracks.
+    ("M", "mix.mute"),
+    ("S", "mix.solo"),
+    ("Ctrl+R", "mix.record_arm"),
+    ("Ctrl+I", "mix.input_monitor"),
+    ("Shift+Enter", "studio.rename_track"),
+    ("Cmd+Alt+N", "track.new"),
+    ("Cmd+Alt+A", "studio.new_audio_track"),
+    ("Cmd+Alt+S", "studio.new_instrument_track"),
+    ("Cmd+Alt+X", "studio.new_midi_track"),
+    ("Cmd+D", "studio.duplicate_track"),
+    ("Cmd+Alt+Shift+D", "studio.duplicate_track_content"),
+    ("Cmd+Alt+T", "track.scroll_to"),
+    ("Cmd+Backspace", "track.delete"),
+    ("Cmd+Shift+Backspace", "studio.delete_unused_tracks"),
 ];
 
-/// The chord's text, when a command has a Studio key, for its tooltip.
-pub(crate) fn chord_of(command: &str, params: &Value) -> Option<&'static str> {
-    KEYS.iter().find(|k| k.command == command && params_of(k) == *params).map(|k| k.chord)
+type Chord = (Modifiers, Key);
+
+static CHORDS: LazyLock<Vec<(Chord, &str)>> =
+    LazyLock::new(|| KEYS.iter().filter_map(|(chord, id)| Some((crate::shortcuts::parse(chord)?, *id))).collect());
+
+/// Each command's first key here.
+static FIRST: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| KEYS.iter().rev().map(|(chord, id)| (*id, *chord)).collect());
+
+/// The defaults of the registry whose keys a command here has.
+static TAKEN: LazyLock<std::collections::HashSet<&str>> = LazyLock::new(|| {
+    let engine = soundcraft_engine::command_specs().iter().filter_map(|c| c.shortcut);
+    let windows = crate::menus::UI_COMMANDS.iter().filter_map(|c| c.3);
+    let taken = |chord: &&str| crate::shortcuts::parse(chord).is_some_and(|c| CHORDS.iter().any(|(k, _)| *k == c));
+    engine.chain(windows).filter(taken).collect()
+});
+
+/// The default keys of command `id` in the Studio layout, where `default` is what it has elsewhere.
+pub(crate) fn default_of(id: &str, default: Option<&'static str>) -> Option<&'static str> {
+    FIRST.get(id).copied().or_else(|| default.filter(|d| !TAKEN.contains(d)))
 }
 
-fn params_of(k: &StudioKey) -> Value {
-    serde_json::from_str(k.params).unwrap_or_default()
+/// The keys that run `command` with `params` now, for a tooltip or a menu item.
+pub(crate) fn chord_of(command: &str, params: &Value) -> Option<String> {
+    let action = super::actions::ACTIONS.iter().find(|a| a.1 == command && super::actions::action(a.0).is_some_and(|(_, p)| p == *params));
+    let id = action.map(|a| a.0).or_else(|| params.as_object().is_none_or(serde_json::Map::is_empty).then_some(command))?;
+    let mac = cfg!(target_os = "macos");
+    Some(crate::keymap::shown(id, mac)).filter(|keys| !keys.is_empty())
 }
 
-/// Run the command `pressed` has in the Studio layout, unless the person gave that command keys of their own. A failure shows in the status line.
-pub(crate) fn run(app: &mut SoundApp, pressed: Key, mods: Modifiers, mac: bool) -> bool {
-    // The piano roll's own keys, while it is the pane in hand.
-    if super::piano_roll::take_key(app, pressed, mods, mac) {
-        return true;
-    }
-    let Some(k) = KEYS.iter().filter(|k| crate::keymap::keeps_default(k.command)).find(|k| {
-        crate::shortcuts::parse(k.chord).is_some_and(|(want, key)| {
-            // Off a Mac, egui sets both `ctrl` and `command` for Ctrl.
-            let ctrl = if mac { mods.ctrl } else { mods.ctrl && !mods.command };
-            key == pressed && want.command == mods.command && want.shift == mods.shift && want.alt == mods.alt && want.ctrl == ctrl
-        })
-    }) else {
-        return false;
-    };
-    if let Err(e) = app.run(k.command, params_of(k)) {
-        app.ui.say(e);
-    }
-    true
+/// The command a key press runs in the Studio layout, unless the person gave that command keys of their own.
+pub(crate) fn command_for(pressed: Key, mods: Modifiers, mac: bool) -> Option<&'static str> {
+    // Off a Mac, egui sets both `ctrl` and `command` for Ctrl.
+    let ctrl = if mac { mods.ctrl } else { mods.ctrl && !mods.command };
+    let same = |want: Modifiers| want.command == mods.command && want.shift == mods.shift && want.alt == mods.alt && want.ctrl == ctrl;
+    CHORDS.iter().filter(|((want, key), _)| *key == pressed && same(*want)).map(|(_, id)| *id).find(|id| crate::keymap::keeps_default(id))
+}
+
+/// The comma or period key that Shift made another character of, as `;` and `:` on an Italian keyboard.
+pub(crate) fn in_place_of(key: Key, physical: Option<Key>, mods: Modifiers) -> Option<Key> {
+    physical.filter(|p| mods.shift && *p != key && matches!((p, key), (Key::Comma, Key::Semicolon) | (Key::Period, Key::Colon)))
+}
+
+/// Whether a key does something to notes in the piano roll.
+pub(crate) fn notes_have(key: Key) -> bool {
+    matches!(key, Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown)
+}
+
+/// Whether a key that is held down goes on running its command.
+pub(crate) fn repeats(key: Key) -> bool {
+    notes_have(key) || matches!(key, Key::Comma | Key::Period)
 }

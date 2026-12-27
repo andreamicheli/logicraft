@@ -54,7 +54,10 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, r: Rect, track: &Track, clip
                 if soundcraft_engine::warp::algorithm(track).is_none() {
                     caption(ui, "Warp is off for this track.");
                 }
-                crate::studio::warp::region_fields(app, ui, &[clip]);
+                crate::studio::warp::follow_row(app, ui, &[clip]);
+                if crate::studio::warp::follows(app.engine.session(), clip) {
+                    crate::studio::region_inspector::quantize_rows(app, ui, &[clip]);
+                }
             }),
             Mode::Tune => {
                 section(ui, "Scale Quantize", |ui| scale(app, ui, clip));

@@ -131,11 +131,12 @@ fn studio_keys_run_only_there_and_leave_text_alone() {
 /// A row with a typo would do nothing, or say so only when its key is pressed.
 #[test]
 fn every_studio_key_reads_and_names_a_command() {
-    for k in soundcraft_ui_egui::studio::keys::KEYS {
-        assert!(soundcraft_ui_egui::shortcuts::parse(k.chord).is_some(), "{}", k.chord);
-        assert!(serde_json::from_str::<Value>(k.params).is_ok_and(|p| p.is_object()), "{}", k.chord);
-        let known = soundcraft_engine::find_command(k.command).is_some() || soundcraft_ui_egui::menus::UI_COMMANDS.iter().any(|c| c.0 == k.command);
-        assert!(known, "{} runs {}", k.chord, k.command);
+    let mut seen = Vec::new();
+    for (chord, id) in soundcraft_ui_egui::studio::keys::KEYS {
+        let keys = soundcraft_ui_egui::shortcuts::parse(chord);
+        assert!(keys.is_some() && !seen.contains(&keys), "{chord}");
+        seen.push(keys);
+        assert!(soundcraft_ui_egui::keymap::takes_keys(id), "{chord} runs {id}, which can be given other keys");
     }
 }
 
@@ -161,4 +162,32 @@ fn the_playhead_stays_while_regions_are_selected_and_a_split_goes_there() {
     assert!(next > at);
     press(&mut h, Key::Comma, Modifiers::NONE);
     assert!(h.state().position() < next);
+}
+
+/// Everything in the classic menus is somewhere in this layout's, and what the layout adds runs something.
+#[test]
+fn the_menus_lose_no_classic_item_and_their_own_items_run() {
+    use soundcraft_ui_egui::menus::{self, MenuNode};
+    fn leaves<'a>(nodes: &'a [MenuNode], out: &mut Vec<&'a str>) {
+        for n in nodes {
+            if n.children.is_empty() { out.push(&n.path) } else { leaves(&n.children, out) }
+        }
+    }
+    let h = harness(LayoutStyle::Studio);
+    let (classic, studio) = (menus::tree(), menus::tree_of(h.state()));
+    let (mut want, mut got) = (Vec::new(), Vec::new());
+    leaves(&classic, &mut want);
+    leaves(&studio, &mut got);
+    let lost: Vec<_> = want.iter().filter(|p| !got.contains(p)).collect();
+    assert!(lost.is_empty(), "{lost:?}");
+    let aliases = menus::ui_aliases();
+    for own in got.iter().filter(|p| !want.contains(p)) {
+        let id = menus::command_for_path(own, &aliases).unwrap_or_else(|| panic!("{own} runs nothing"));
+        let known = soundcraft_engine::find_command(&id).is_some() || menus::UI_COMMANDS.iter().any(|c| c.0 == id);
+        assert!(known, "{own} runs {id}");
+    }
+    let mut once = got.clone();
+    once.sort_unstable();
+    once.dedup();
+    assert_eq!(once.len(), got.len(), "an item is in one place");
 }

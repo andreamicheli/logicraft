@@ -6,6 +6,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 pub mod aaf;
+pub mod arrange;
 mod audition;
 pub mod autosave;
 pub mod catalog;
@@ -2156,7 +2157,7 @@ impl Engine {
                 if !Arc::ptr_eq(&before, &self.doc) {
                     // Only these edit an insert where it stands; anything else that changed the
                     // auditioned slot may have replaced it.
-                    let in_place = matches!(id, "mix.insert_param" | "mix.insert_params" | "mix.insert_bypass");
+                    let in_place = matches!(id, "mix.insert_param" | "mix.insert_params" | "mix.insert_bypass" | "controls.set_value");
                     self.follow_auditions(&before, in_place);
                     if in_place {
                         self.log_insert_edits();

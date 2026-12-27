@@ -91,3 +91,42 @@ fn the_keys_pick_and_move_a_transient() {
     h.run_steps(3);
     assert!(lines(&mut h, "markers").iter().all(|(src, at)| src == at), "Delete takes the marker away");
 }
+
+#[test]
+fn a_drag_is_of_a_marker_only_while_warp_shows() {
+    let mut h = app();
+    let zone = h.get_by_label("Warp of Drums: 0 markers, 4 transients").rect();
+    let start = |h: &Harness<SoundApp>| h.state().engine.session().all_clips().next().unwrap().start;
+    let by = |h: &mut Harness<SoundApp>, y: f32| {
+        let (from, to) = (egui::pos2(zone.min.x + 40.0, y), egui::pos2(zone.min.x + 54.0, y));
+        h.drag_at(from);
+        h.run_steps(2);
+        h.hover_at(egui::pos2(from.x + 7.0, y));
+        h.run_steps(2);
+        h.hover_at(to);
+        h.run_steps(2);
+        h.drop_at(to);
+        h.run_steps(3);
+    };
+    by(&mut h, zone.center().y);
+    assert!(start(&h) == 0 && !lines(&mut h, "markers").is_empty(), "the waveform is Warp's");
+    by(&mut h, zone.min.y - 6.0);
+    let moved = start(&h);
+    assert!(moved > 0, "the name still moves the region");
+    let markers = lines(&mut h, "markers").len();
+    run(&mut h, "studio.warp_view", json!({"value": false}));
+    by(&mut h, zone.center().y);
+    assert!(start(&h) > moved && lines(&mut h, "markers").len() == markers, "without the view all of it does");
+}
+
+#[test]
+fn quantize_in_the_inspector_is_for_audio_with_warp_on() {
+    let mut h = app();
+    let id = h.state().engine.session().all_clips().next().unwrap().id.0;
+    run(&mut h, "edit.select", json!({"clips": [id]}));
+    let shown = |h: &Harness<SoundApp>| h.query_all_by_label("Quantize, Off").count() > 0;
+    assert!(shown(&h));
+    h.get_by_label("Follow bars").click();
+    h.run_steps(3);
+    assert!(!shown(&h));
+}

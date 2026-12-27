@@ -16,6 +16,19 @@ pub(super) fn snap(s: &Session, at: Samples) -> Samples {
     if on { s.snap_to_grid(at) } else { at }
 }
 
+/// `at` on the nearest line of the grid while edits snap to it, or of a finer one: a sixteenth, or a quarter of a finer
+/// grid.
+pub(crate) fn snap_to(s: &Session, at: Samples, fine: bool) -> Samples {
+    if !fine {
+        return snap(s, at);
+    }
+    let note = |value| GridValue::Note { value, dotted: false, triplet: false };
+    let step = |g: GridValue| g.step_samples(at.max(0), s.sample_rate, &s.tempo, s.frame_rate);
+    let sixteenth = note(NoteValue::Sixteenth);
+    let grid = if step(s.edit.grid) > step(sixteenth) { sixteenth } else { note(NoteValue::SixtyFourth) };
+    grid.snap(at, s.sample_rate, &s.tempo, s.frame_rate)
+}
+
 pub(super) fn clip_at(track: &Track, at: Samples) -> Option<&Clip> {
     track.clips().iter().rev().find(|c| c.range().contains(at))
 }
@@ -145,6 +158,13 @@ fn lane_menu_and_drops(app: &mut SoundApp, ui: &mut Ui, track: &Track, lane: Rec
             let s = app.engine.session();
             clip_at(track, sample_at(s, tl, p.x).max(0)).map(|c| c.id)
         });
+        // The Studio layout's menu is for the selection, so a clip outside it becomes the selection.
+        if crate::studio::on(app)
+            && let Some(c) = clip
+            && !clip_in_selection(app.engine.session(), c)
+        {
+            let _ = app.run("edit.select", json!({"clips": [c.0]}));
+        }
         ui.ctx().data_mut(|d| d.insert_temp(menu_clip_id, clip));
     }
     // The clip may have been removed or moved since the right-click; only use it if it still exists.
@@ -540,8 +560,11 @@ pub(super) fn lane_interaction(app: &mut SoundApp, ui: &mut Ui, track: &Track, l
         return;
     }
     let studio = crate::studio::on(app);
+    if studio && crate::studio::gestures::lane(app, ui, &resp, track, lane, tl, &then) {
+        return;
+    }
     let command = ui.input(|i| i.modifiers.command);
-    let tool = if studio && command { app.ui.studio.command_tool } else { s.edit.tool };
+    let tool = if studio && command { app.ui.studio.command_tool.engine() } else { s.edit.tool };
     let auto_view = soundcraft_model::parse_auto_param(&track.view);
     // The Studio layout has the region's gain in the inspector, not on the region.
     let gain_icons_visible = auto_view.is_none() && !studio;
@@ -686,7 +709,7 @@ pub(super) fn place_insertion(app: &mut SoundApp, ui: &Ui, s: &Session, track: T
 }
 
 /// Whole bars from `from` to `to` (at least one), inside the gap between clips where `from` is.
-pub(super) fn midi_clip_span(s: &Session, track: TrackId, from: Samples, to: Samples) -> Option<Range> {
+pub(crate) fn midi_clip_span(s: &Session, track: TrackId, from: Samples, to: Samples) -> Option<Range> {
     let clips = s.track(track)?.clips();
     let bar = GridValue::Note { value: NoteValue::Bar, dotted: false, triplet: false };
     let start = bar.line_at_or_before(from.min(to), s.sample_rate, &s.tempo, s.frame_rate);
@@ -701,7 +724,7 @@ pub(super) fn midi_clip_span(s: &Session, track: TrackId, from: Samples, to: Sam
     (!r.is_empty()).then_some(r)
 }
 
-pub(super) fn new_midi_clip(app: &mut SoundApp, s: &Session, track: TrackId, from: Samples, to: Samples) {
+pub(crate) fn new_midi_clip(app: &mut SoundApp, s: &Session, track: TrackId, from: Samples, to: Samples) {
     if let Some(r) = midi_clip_span(s, track, from, to)
         && let Ok(v) = app.run("midi.new_clip", json!({"track": track.0, "start": r.start, "end": r.end}))
     {
@@ -716,6 +739,15 @@ fn clip_context_menu(app: &mut SoundApp, ui: &mut Ui, clip: Option<ClipId>) {
         }
         return;
     };
+    if crate::studio::on(app) {
+        crate::studio::arrange::region_menu(app, ui);
+        ui.menu_button(crate::localization::text("More"), |ui| clip_items(app, ui, c));
+    } else {
+        clip_items(app, ui, c);
+    }
+}
+
+fn clip_items(app: &mut SoundApp, ui: &mut Ui, c: ClipId) {
     if crate::dialogs::audio_clip(app.engine.session(), c).is_some()
         && ui.button(crate::localization::text(crate::menus::CLIP_GAIN_DIALOG_LABEL)).clicked()
     {

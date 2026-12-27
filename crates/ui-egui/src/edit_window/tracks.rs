@@ -333,7 +333,8 @@ fn describe_folder_preview(
 /// what the row leaves of the header column `tl` starts after, once the columns take theirs.
 pub(crate) fn track_row(app: &mut SoundApp, ui: &mut Ui, id: TrackId, row: Rect, tl: Rect, cols: &[Column], grid: &GridLines) {
     let t = Tokens::current();
-    let s = app.engine.session_arc();
+    // While a Studio drag is held, the tracks as its release leaves them.
+    let s = crate::studio::gestures::shown(app);
     let Some(track) = s.track(id) else { return };
     // The marker and playlist lanes below the main lane are part of the track: not room for a new one.
     app.file_drops.row(row.max.y);
@@ -370,6 +371,7 @@ pub(crate) fn track_row(app: &mut SoundApp, ui: &mut Ui, id: TrackId, row: Rect,
     }
     let omitted_rows = folder.as_ref().map_or(0, |(preview, _)| preview.omitted.len());
     if studio {
+        let head = head.with_max_y(head.max.y - crate::studio::lanes::height(&s, track));
         crate::studio::track_header::show(app, ui, track, head, selected, head_bg);
     } else {
         track_header(app, ui, track, head, selected, head_bg, omitted_rows);
@@ -378,7 +380,7 @@ pub(crate) fn track_row(app: &mut SoundApp, ui: &mut Ui, id: TrackId, row: Rect,
     ui.painter().vline(tl.min.x - 0.5, row.y_range(), Stroke::new(1.0, t.border));
     let painter = ui.painter().with_clip_rect(bounds);
     painter.rect_filled(lane, 0.0, lane_bg);
-    let s = app.engine.session_arc();
+    let s = crate::studio::gestures::shown(app);
     // Shown grid lines go over the clips; otherwise the bar lines stay behind them.
     if !s.edit.grid_lines {
         grid.draw(&painter, lane);
@@ -461,7 +463,8 @@ pub(crate) fn track_row(app: &mut SoundApp, ui: &mut Ui, id: TrackId, row: Rect,
         // The Studio header names the parameter while the tracks show automation.
         let named = studio && crate::studio::commands::shows_automation(app);
         let draw = if named { super::automation::draw_automation_line } else { draw_automation };
-        draw(&painter, &s, track, &p, tl, lane, stroke);
+        let area = if studio { crate::studio::regions::line_area(track, lane) } else { lane };
+        draw(&painter, &s, track, &p, tl, area, stroke);
     }
     // The time selection's edge on this track, over the clips (see `draw_clip` for their colours).
     if let Some(span) = selection_span(app, &s, track, tl, lane) {
@@ -479,6 +482,7 @@ pub(crate) fn track_row(app: &mut SoundApp, ui: &mut Ui, id: TrackId, row: Rect,
     if studio && auto_view.is_none() {
         crate::studio::warp::lane(app, ui, &s, track, lane, tl);
     }
+    crate::studio::lanes::show(app, ui, &s, track, row, tl);
     let marker_h = marker_lane_height(&s, track);
     if marker_h > 0.0 {
         let y = row.min.y + main_h;

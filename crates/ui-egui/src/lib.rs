@@ -636,6 +636,8 @@ pub enum Gesture {
     ZoomBox {
         start: f32,
     },
+    /// A drag in the Studio layout's tracks area.
+    Studio(Box<studio::Drag>),
 }
 
 /// One instrument parameter edited in the plugin's own editor, held until the gesture ends.

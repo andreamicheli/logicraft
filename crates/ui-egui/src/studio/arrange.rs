@@ -5,12 +5,14 @@ use super::controls::{flat_icon, menu_button};
 use super::cycle;
 use super::icons::Icon;
 use super::state::{Edge, Pane};
+use super::tools::{self, ArrangeTool};
 use crate::SoundApp;
 use crate::edit_window::{TimelineArea, playhead_colour, sample_at, x_of};
 use crate::theme::Tokens;
 use egui::{Align2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 use serde_json::{Value, json};
-use soundcraft_model::{EditMode, Session, Tool};
+use soundcraft_engine::arrange::DragMode;
+use soundcraft_model::{EditMode, Session};
 use soundcraft_time::{BarBeat, Range, Samples};
 
 const MENU_ROW_H: f32 = 26.0;
@@ -48,6 +50,8 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
         ui.painter().vline(tl.min.x - 0.5, top.y_range(), Stroke::new(1.0, t.border));
     });
     playhead(app, ui, tl, top);
+    super::gestures::overlay(app, ui, tl);
+    super::automation::entry(app, ui);
     super::splitter(app, ui, Edge::Headers, Rect::from_min_max(body.min, pos2(tl.min.x, tl.max.y)), body);
 }
 
@@ -98,7 +102,8 @@ fn ruler(app: &mut SoundApp, ui: &mut Ui, tl: Rect, r: Rect) {
     // A press or a drag in the bars moves the playhead, and leaves what is selected.
     let resp = ui.interact(bars, ui.scope_id().with("studio_ruler"), Sense::DRAG | Sense::CLICK);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ScrollBar, true, crate::localization::text("Bar ruler: click to move the playhead")));
-    if (resp.is_pointer_button_down_on() || resp.dragged())
+    if ui.input(|i| i.pointer.primary_down())
+        && (resp.is_pointer_button_down_on() || resp.dragged())
         && let Some(p) = resp.interact_pointer_pos()
     {
         let at = snapped(app, ui, sample_at(&s, tl, p.x.clamp(tl.min.x, tl.max.x)));
@@ -109,6 +114,17 @@ fn ruler(app: &mut SoundApp, ui: &mut Ui, tl: Rect, r: Rect) {
     if resp.double_clicked() {
         let _ = app.run("transport.toggle", json!({}));
     }
+    let place = resp.id.with("menu_at");
+    if resp.secondary_clicked()
+        && let Some(p) = resp.interact_pointer_pos()
+    {
+        let at = snapped(app, ui, sample_at(&s, tl, p.x));
+        ui.data_mut(|d| d.insert_temp(place, at));
+    }
+    resp.context_menu(|ui| {
+        let at = ui.data(|d| d.get_temp(place)).unwrap_or_default();
+        ruler_menu(app, ui, at);
+    });
 }
 
 /// Bar numbers with beat ticks between them, further apart the more is in view.
@@ -265,23 +281,118 @@ const EDIT: Items = &[
     ("Paste", "edit.paste", "{}"),
     ("Delete", "edit.clear", "{}"),
     ("", "", ""),
-    ("Select All", "edit.select_all", "{}"),
     ("Split at Playhead", "studio.split", "{}"),
-    ("Join", "edit.heal", "{}"),
-    ("Repeat", "edit.repeat", r#"{"count": 1}"#),
+    ("Join", "arrange.join", "{}"),
+    ("Repeat Once", "studio.repeat", "{}"),
+    ("Repeat...", "edit.repeat", "{}"),
+];
+
+/// Edit › Select.
+const SELECT: Items = &[
+    ("All", "edit.select_all", "{}"),
+    ("None", "arrange.select", r#"{"what": "none"}"#),
+    ("Invert", "studio.select_invert", "{}"),
+    ("", "", ""),
+    ("All Following", "studio.select_following", "{}"),
+    ("Following on the Same Track", "studio.select_following_on_track", "{}"),
+    ("In the Cycle", "studio.select_in_cycle", "{}"),
+    ("", "", ""),
+    ("Muted", "studio.select_muted", "{}"),
+    ("Overlapped", "studio.select_overlapped", "{}"),
+    ("Empty", "studio.select_empty", "{}"),
+    ("Same Color", "studio.select_same_colour", "{}"),
+];
+
+/// Edit › Move.
+const MOVE: Items = &[
+    ("Left by a Grid Step", "studio.nudge_left", "{}"),
+    ("Right by a Grid Step", "studio.nudge_right", "{}"),
+    ("Left by a Beat", "studio.nudge_beat_left", "{}"),
+    ("Right by a Beat", "studio.nudge_beat_right", "{}"),
+    ("Left by a Bar", "studio.nudge_bar_left", "{}"),
+    ("Right by a Bar", "studio.nudge_bar_right", "{}"),
 ];
 
 const FUNCTIONS: Items = &[
     ("Loop", "studio.loop_regions", "{}"),
+    ("Convert Loops to Regions", "region.loop_to_copies", "{}"),
+    ("Mute/Unmute", "edit.mute_clips", "{}"),
+    ("Rename...", "clip.rename", "{}"),
+    ("Color Palette", "window.color_palette", "{}"),
+    ("", "", ""),
+    ("Shorten by a Grid Step", "studio.shorten", "{}"),
+    ("Lengthen by a Grid Step", "studio.lengthen", "{}"),
+    ("Remove Overlaps", "arrange.remove_overlaps", "{}"),
+    ("Close Gaps", "arrange.close_gaps", "{}"),
     ("Consolidate", "edit.consolidate", "{}"),
     ("Quantize to Grid", "clip.quantize_to_grid", "{}"),
-    ("Mute", "edit.mute_clips", "{}"),
+    ("", "", ""),
+    ("Transpose Up a Semitone", "studio.transpose_up", "{}"),
+    ("Transpose Down a Semitone", "studio.transpose_down", "{}"),
+    ("", "", ""),
     ("Group", "clip.group", "{}"),
     ("Ungroup", "clip.ungroup", "{}"),
     ("Slice at Transients", "warp.slice", "{}"),
     ("", "", ""),
     ("Set Cycle to Selection", "studio.cycle_selection", "{}"),
 ];
+
+/// The context menu of a region, for the selected regions.
+const REGION: Items = &[
+    ("Cut", "edit.cut", "{}"),
+    ("Copy", "edit.copy", "{}"),
+    ("Paste", "edit.paste", "{}"),
+    ("Delete", "edit.clear", "{}"),
+    ("", "", ""),
+    ("Rename...", "clip.rename", "{}"),
+    ("Color Palette", "window.color_palette", "{}"),
+    ("Mute/Unmute", "edit.mute_clips", "{}"),
+    ("Loop", "studio.loop_regions", "{}"),
+    ("", "", ""),
+    ("Split at Playhead", "studio.split", "{}"),
+    ("Join", "arrange.join", "{}"),
+    ("Repeat Once", "studio.repeat", "{}"),
+    ("Remove Overlaps", "arrange.remove_overlaps", "{}"),
+    ("Close Gaps", "arrange.close_gaps", "{}"),
+    ("Set Cycle to Selection", "studio.cycle_selection", "{}"),
+];
+
+/// Edit, with the automation switch as an item that is on or off.
+fn edit_items(app: &mut SoundApp, ui: &mut Ui) {
+    items(app, ui, EDIT);
+    ui.menu_button(crate::localization::text("Select"), |ui| items(app, ui, SELECT));
+    ui.menu_button(crate::localization::text("Move"), |ui| items(app, ui, MOVE));
+    ui.separator();
+    let follows = app.engine.session().edit.automation_follows_edit;
+    if ui.selectable_label(follows, crate::localization::text("Move Automation with Regions")).clicked() {
+        let _ = app.run("options.automation_follows_edit", json!({}));
+        ui.close();
+    }
+}
+
+/// The items for the regions selected; the caller has the clicked one among them.
+pub(crate) fn region_menu(app: &mut SoundApp, ui: &mut Ui) {
+    items(app, ui, REGION);
+    ui.menu_button(crate::localization::text("Select"), |ui| items(app, ui, SELECT));
+    ui.separator();
+}
+
+/// The bar ruler's own menu, for the place `at` that was clicked.
+fn ruler_menu(app: &mut SoundApp, ui: &mut Ui, at: Samples) {
+    command_item(app, ui, "Create Marker Here", "markers.add", json!({"at": at}));
+    command_item(app, ui, "Previous Marker", "markers.previous", json!({}));
+    command_item(app, ui, "Next Marker", "markers.next", json!({}));
+    ui.separator();
+    if ui.selectable_label(cycle::active(app.engine.session()).is_some(), crate::localization::text("Cycle")).clicked() {
+        if let Err(e) = app.run("studio.cycle", json!({})) {
+            app.ui.say(e);
+        }
+        ui.close();
+    }
+    command_item(app, ui, "Set Cycle to Selection", "studio.cycle_selection", json!({}));
+    ui.separator();
+    command_item(app, ui, "Zoom to Fit", "studio.zoom_fit", json!({}));
+}
 
 fn items(app: &mut SoundApp, ui: &mut Ui, list: Items) {
     for (label, id, params) in list {
@@ -293,33 +404,25 @@ fn items(app: &mut SoundApp, ui: &mut Ui, list: Items) {
     }
 }
 
-/// The tools the tool menus offer, and what they are called here.
-const TOOLS: [(Tool, &str, &str); 6] = [
-    (Tool::Smart, "Pointer Tool", "arrow"),
-    (Tool::Pencil, "Pencil Tool", "pencil"),
-    (Tool::Selector, "Range Tool", "selector"),
-    (Tool::Trim, "Trim Tool", "trim"),
-    (Tool::Zoom, "Zoom Tool", "zoom"),
-    (Tool::Scrubber, "Scrub Tool", "scrubber"),
-];
-
 /// A tool menu: its button shows the tool in force. The plain-press one also opens at the pointer for `T`.
 fn tool_menu(app: &mut SoundApp, ui: &mut Ui, r: Rect, alternate: bool) {
     let t = Tokens::current();
     let now = if alternate { app.ui.studio.command_tool } else { app.ui.studio.tool };
-    let (_, label, icon) = TOOLS.into_iter().find(|x| x.0 == now).unwrap_or((now, now.label(), "grabber"));
     let what = if alternate { "Command-click tool" } else { "Left-click tool" };
-    let name = crate::localized_format!("{what}: {tool}", what = crate::localization::text(what), tool = crate::localization::text(label));
+    let name = crate::localized_format!("{what}: {tool}", what = crate::localization::text(what), tool = crate::localization::text(now.label()));
     let resp = ui.interact(r, ui.scope_id().with(("studio_tool", alternate)), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
     ui.painter().rect(r, 4.0, if resp.hovered() { t.button_hi } else { t.button }, Stroke::new(1.0, t.button_border), StrokeKind::Outside);
-    crate::icons::draw(ui.painter(), Rect::from_center_size(pos2(r.min.x + 13.0, r.center().y), vec2(16.0, 16.0)), icon, t.text);
+    tools::draw(ui.painter(), Rect::from_center_size(pos2(r.min.x + 13.0, r.center().y), vec2(16.0, 16.0)), now, t.text);
     crate::edit_window::arrow(ui.painter(), pos2(r.max.x - 8.0, r.center().y), true, t.text_dim);
     crate::widgets::show_focus(ui.painter(), r, &resp);
     let mut popup = egui::Popup::menu(&resp);
     // T opens it under the pointer.
-    if !alternate && std::mem::take(&mut app.ui.studio.tool_menu) {
-        ui.data_mut(|d| d.insert_temp(resp.id.with("at"), ui.input(|i| i.pointer.hover_pos())));
+    let opened = !alternate && std::mem::take(&mut app.ui.studio.tool_menu);
+    if opened {
+        // Read first: the same lock guards both.
+        let at = ui.input(|i| i.pointer.hover_pos());
+        ui.data_mut(|d| d.insert_temp(resp.id.with("at"), at));
         egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&resp));
     }
     if resp.clicked() {
@@ -328,39 +431,39 @@ fn tool_menu(app: &mut SoundApp, ui: &mut Ui, r: Rect, alternate: bool) {
     if let Some(at) = ui.data(|d| d.get_temp::<Option<egui::Pos2>>(resp.id.with("at"))).flatten() {
         popup = popup.at_position(at);
     }
-    popup.show(|ui| {
-        for (tool, label, icon) in TOOLS {
+    let open = popup.show(|ui| {
+        // T again goes back to the Pointer; the letter beside a tool chooses it.
+        let pressed = |k: egui::Key| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
+        let typed = ArrangeTool::ALL.into_iter().filter(|t| !opened && t.refusal().is_none()).find(|t| pressed(t.key()));
+        if let Some(tool) = typed {
+            let _ = app.run("studio.tool", json!({"tool": tool.id(), "alternate": alternate}));
+            ui.close();
+        }
+        for tool in ArrangeTool::ALL {
             ui.horizontal(|ui| {
+                let refusal = tool.refusal();
                 let (at, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
-                crate::icons::draw(ui.painter(), at, icon, t.text);
-                if ui.selectable_label(tool == now, crate::localization::text(label)).clicked() {
+                tools::draw(ui.painter(), at, tool, if refusal.is_some() { t.text_dim } else { t.text });
+                let item = egui::Button::selectable(tool == now, crate::localization::text(tool.label())).shortcut_text(tool.key().name());
+                let mut resp = ui.add_enabled(refusal.is_none(), item);
+                if let Some(why) = refusal {
+                    resp = resp.on_disabled_hover_text(crate::localization::text(why));
+                }
+                if resp.clicked() {
                     let _ = app.run("studio.tool", json!({"tool": tool.id(), "alternate": alternate}));
                     ui.close();
                 }
             });
         }
     });
-    resp.on_hover_text(name);
-}
-
-/// Whether moves and edits go to the grid.
-fn snaps(s: &Session) -> bool {
-    matches!(s.edit.edit_mode, EditMode::Grid | EditMode::GridRelative)
-        || (s.edit.edit_mode == EditMode::Shuffle && s.edit.flag(soundcraft_engine::edit::SNAP_TO_GRID))
-}
-
-/// Set the drag mode and snapping, which the engine keeps as one edit mode.
-fn set_drag(app: &mut SoundApp, shuffle: bool, snap: bool, relative: bool) {
-    let mode = match (shuffle, snap, relative) {
-        (true, ..) => "shuffle",
-        (_, true, true) => "relative_grid",
-        (_, true, false) => "grid",
-        _ => "slip",
-    };
-    let params = if shuffle { json!({"mode": mode, "snap_to_grid": snap}) } else { json!({"mode": mode}) };
-    if let Err(e) = app.run("edit.mode", params) {
-        app.ui.say(e);
+    // While it is open, a letter chooses a tool and runs nothing else.
+    let holds = open.is_some() && egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
+    if alternate {
+        app.ui.studio.tool_letters |= holds;
+    } else {
+        app.ui.studio.tool_letters = holds;
     }
+    resp.on_hover_text(name);
 }
 
 fn menu_row(app: &mut SoundApp, ui: &mut Ui, r: Rect) {
@@ -373,7 +476,7 @@ fn menu_row(app: &mut SoundApp, ui: &mut Ui, r: Rect) {
     left.set_clip_rect(r);
     left.spacing_mut().item_spacing.x = 2.0;
     let text = crate::localization::text;
-    menu_button(&mut left, text("Edit"), text("Edit menu of the tracks area"), |ui| items(app, ui, EDIT));
+    menu_button(&mut left, text("Edit"), text("Edit menu of the tracks area"), |ui| edit_items(app, ui));
     menu_button(&mut left, text("Functions"), text("Functions menu"), |ui| items(app, ui, FUNCTIONS));
     menu_button(&mut left, text("View"), text("View menu of the tracks area"), |ui| view_items(app, ui));
     left.add_space(6.0);
@@ -432,16 +535,17 @@ fn view_items(app: &mut SoundApp, ui: &mut Ui) {
 
 fn snap_menus(app: &mut SoundApp, ui: &mut Ui) {
     let text = crate::localization::text;
-    let (shuffle, relative, snap, grid) = {
+    let (mode, relative, snap, grid) = {
         let s = app.engine.session();
-        (s.edit.edit_mode == EditMode::Shuffle, s.edit.edit_mode == EditMode::GridRelative, snaps(s), s.edit.grid.label())
+        (DragMode::of(s), s.edit.edit_mode == EditMode::GridRelative, super::actions::snaps(s), s.edit.grid.label())
     };
-    let mode = if shuffle { "Shuffle" } else { "Overlap" };
-    let name = crate::localized_format!("Drag mode: {mode}", mode = text(mode));
-    menu_button(ui, &crate::localized_format!("Drag: {mode}", mode = text(mode)), &name, |ui| {
-        for (label, to) in [("Overlap", false), ("Shuffle", true)] {
-            if ui.selectable_label(shuffle == to, text(label)).clicked() {
-                set_drag(app, to, snap, relative);
+    let name = crate::localized_format!("Drag mode: {mode}", mode = text(mode.label()));
+    menu_button(ui, &crate::localized_format!("Drag: {mode}", mode = text(mode.label())), &name, |ui| {
+        for m in DragMode::ALL {
+            if ui.selectable_label(m == mode, text(m.label())).clicked() {
+                if let Err(e) = app.run("arrange.drag_mode", json!({"mode": m.id()})) {
+                    app.ui.say(e);
+                }
                 ui.close();
             }
         }
@@ -450,11 +554,12 @@ fn snap_menus(app: &mut SoundApp, ui: &mut Ui) {
     let label = crate::localized_format!("Snap: {value}", value = value);
     menu_button(ui, &label, &label, |ui| {
         if ui.selectable_label(snap, text("Snap to Grid")).clicked() {
-            set_drag(app, shuffle, !snap, false);
+            let _ = app.run("studio.snap", json!({"value": !snap}));
             ui.close();
         }
-        if ui.add_enabled(snap && !shuffle, egui::Button::selectable(relative, text("Keep the Offset from the Grid"))).clicked() {
-            set_drag(app, shuffle, true, !relative);
+        if ui.add_enabled(snap, egui::Button::selectable(relative, text("Keep the Offset from the Grid"))).clicked() {
+            let mode = if relative { "grid" } else { "relative_grid" };
+            let _ = app.run("edit.mode", json!({"mode": mode}));
             ui.close();
         }
         ui.separator();
@@ -464,7 +569,7 @@ fn snap_menus(app: &mut SoundApp, ui: &mut Ui) {
                 if let Err(e) = app.run("view.grid", json!({"value": v})) {
                     app.ui.say(e);
                 } else if !snap {
-                    set_drag(app, shuffle, true, false);
+                    let _ = app.run("studio.snap", json!({"value": true}));
                 }
                 ui.close();
             }

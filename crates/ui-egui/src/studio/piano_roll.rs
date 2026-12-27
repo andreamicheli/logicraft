@@ -254,7 +254,7 @@ fn open_tool_menu(app: &mut SoundApp) {
 }
 
 /// The piano roll's keys. Returns whether this one was its own.
-pub(super) fn take_key(app: &mut SoundApp, key: Key, mods: Modifiers, mac: bool) -> bool {
+pub(crate) fn take_key(app: &mut SoundApp, key: Key, mods: Modifiers, mac: bool) -> bool {
     if !showing(app) || !in_hand(app) {
         return false;
     }
