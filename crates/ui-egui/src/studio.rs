@@ -12,18 +12,24 @@ pub(crate) mod commands;
 mod control_bar;
 mod controls;
 pub(crate) mod cycle;
+mod editors;
 pub(crate) mod gestures;
 mod icons;
 mod inspector;
 pub mod keys;
 pub(crate) mod lanes;
 mod library;
+pub(crate) mod loop_browser;
 pub(crate) mod menus;
+mod piano_roll;
 pub(crate) mod regions;
 mod right;
 mod state;
+mod step_sequencer;
 pub(crate) mod tools;
 pub(crate) mod track_header;
+pub(crate) use piano_roll::take_key as piano_roll_take_key;
+pub(crate) use step_sequencer::has_keyboard as step_sequencer_has_keyboard;
 
 pub use gestures::Drag;
 pub use state::{Bottom, Edge, LayoutStyle, Pane, Right, StudioState};
@@ -132,6 +138,7 @@ pub(crate) fn show(app: &mut SoundApp, ui: &mut Ui) {
         pane(ui, "studio_bottom", r, |ui| bottom::show(app, ui));
         splitter(app, ui, Edge::Bottom, r, full);
     }
+    loop_browser::drop_overlay(app, ui);
 }
 
 /// Where this frame's panes go: library, inspector and the right pane from the control bar down, the lower pane between

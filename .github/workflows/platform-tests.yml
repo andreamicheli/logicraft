@@ -36,7 +36,7 @@ jobs:
     # Tracks @main so suite-wide CI fixes reach every app without a PR in each repository.
     uses: storytold/craft-common-actions/.github/workflows/gate.yml@main
     with:
-      os: '["windows-latest", "macos-15"]'
+      os: '["windows-latest", "macos-15-intel"]'
       # Long runs: keep them apart on main, whatever the shared default is.
       main-ci-interval-minutes: 30
       cache-name: platform

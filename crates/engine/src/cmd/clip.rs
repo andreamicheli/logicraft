@@ -413,6 +413,8 @@ pub(super) fn loop_clips(e: &mut Engine, p: &Value) -> Result<Value> {
     let total = position_param(e, "clip.loop", p, "length")?;
     let fill = p.get("fill").and_then(Value::as_bool).unwrap_or(false);
     let s = e.session_mut();
+    // These copies take the place of a loop that follows the clip.
+    ids.iter().for_each(|id| crate::live_loop::end(s, *id));
     let session_end = s.content_end();
     let mut made = 0;
     for id in ids {

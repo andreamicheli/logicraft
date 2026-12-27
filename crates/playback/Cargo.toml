@@ -42,6 +42,7 @@ cpal = { workspace = true, features = ["realtime"] }
 asio = ["cpal/asio"]
 
 [dev-dependencies]
+soundcraft-midi.workspace = true
 # Tracks set up as a user does, for the test of takes from many inputs.
 soundcraft-engine.workspace = true
 serde_json.workspace = true

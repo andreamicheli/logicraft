@@ -312,7 +312,10 @@ pub fn handle(app: &mut SoundApp, ctx: &egui::Context) {
     // surround panner, where they take back what its arrow keys did.
     // A click on a file in the Workspace window gives its list the keyboard: the same goes for it.
     let note_grid = wants_keys
-        && (crate::panels::step_grid_has_keyboard(ctx) || crate::panels::fret_has_keyboard(ctx) || crate::panels::workspace_list_has_keyboard(ctx));
+        && (crate::panels::step_grid_has_keyboard(ctx)
+            || crate::panels::fret_has_keyboard(ctx)
+            || crate::panels::workspace_list_has_keyboard(ctx)
+            || crate::studio::step_sequencer_has_keyboard(ctx));
     let panner = wants_keys && crate::widgets::surround_panner_has_keyboard(ctx);
     let transport = note_grid || panner || (wants_keys && crate::panels::plugin_window_has_keyboard(app, ctx));
     // Every focused control keeps the keys it could use itself and leaves the chords (Undo, Save, a window's
@@ -583,6 +586,10 @@ fn dispatch(app: &mut SoundApp, press: Press, mac: bool, windows: bool) -> bool 
 /// Runs what the Studio layout has on this key, while it is up. The arrows, Delete and the like are the piano roll's
 /// with the pointer over it.
 fn studio_key(app: &mut SoundApp, key: Key, physical: Option<Key>, mods: Modifiers, mac: bool) -> bool {
+    // The piano roll's own keys, while it is the pane in hand.
+    if crate::studio::on(app) && crate::studio::piano_roll_take_key(app, key, mods, mac) {
+        return true;
+    }
     if !crate::studio::on(app) || crate::studio::keys::notes_have(key) && (!edit_has_keys(app) || piano_roll_has_pointer(app)) {
         return false;
     }

@@ -10,9 +10,7 @@ pub fn render(s: &Session, pos: Samples, frames: usize, main: &mut [Vec<f32>]) {
     let rate = sr.as_f64();
     let len = (LEN_S * rate) as i64;
     let end = pos.saturating_add(frames as i64);
-    let gain = f64::from(db_to_gain(s.edit.value("click.volume_db", -6.0).clamp(-60.0, 12.0) as f32));
-    let accent = (note_hz(s.edit.value("click.accent_note", 84.0)), s.edit.value("click.accent_velocity", 127.0));
-    let normal = (note_hz(s.edit.value("click.normal_note", 72.0)), s.edit.value("click.normal_velocity", 100.0));
+    let voices = Voices::of(s);
     // Start one blip length early so a click that began in an earlier block still rings into this one.
     let t0 = s.tempo.samples_to_ticks(pos.saturating_sub(len), sr).max(0).saturating_sub(1);
     let interval = configured_interval(s);
@@ -38,14 +36,106 @@ pub fn render(s: &Session, pos: Samples, frames: usize, main: &mut [Vec<f32>]) {
             (s.tempo.bar_beat_at_tick(tick).beat == 1, tick.saturating_add(meter.ticks_per_beat()))
         };
         if at.saturating_add(len) > pos {
-            let (hz, vel) = if accented { accent } else { normal };
-            let amp = gain * (vel.clamp(1.0, 127.0) / 127.0);
-            blip(main, at - pos, frames, hz, amp as f32, rate);
+            let (hz, amp) = voices.of_click(accented);
+            blip(main, at - pos, frames, hz, amp, rate);
         }
         if next <= tick {
             break;
         }
         tick = next;
+    }
+}
+
+/// Pitch and level of the accented and the normal click, from the session's settings.
+struct Voices {
+    accent: (f64, f32),
+    normal: (f64, f32),
+}
+
+impl Voices {
+    fn of(s: &Session) -> Voices {
+        let gain = f64::from(db_to_gain(s.edit.value("click.volume_db", -6.0).clamp(-60.0, 12.0) as f32));
+        let amp = |velocity: f64| (gain * (velocity.clamp(1.0, 127.0) / 127.0)) as f32;
+        Voices {
+            accent: (note_hz(s.edit.value("click.accent_note", 84.0)), amp(s.edit.value("click.accent_velocity", 127.0))),
+            normal: (note_hz(s.edit.value("click.normal_note", 72.0)), amp(s.edit.value("click.normal_velocity", 100.0))),
+        }
+    }
+
+    fn of_click(&self, accented: bool) -> (f64, f32) {
+        if accented { self.accent } else { self.normal }
+    }
+}
+
+/// Bars of click ahead of a record pass, in the tempo and meter where the pass starts. The clicks
+/// stand where that tempo's beats would be just before the start, so the beat runs on into the
+/// pass, also when that starts inside a bar. Worked out once, when the pass is started: a tempo
+/// edited meanwhile does not move the start.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CountIn {
+    /// Where the pass starts to play. The timeline stands still there while the click counts.
+    pub at: Samples,
+    pub bars: u32,
+    /// How long the count-in lasts.
+    pub len: Samples,
+    ticks: i64,
+    samples_per_tick: f64,
+    /// Ticks of a bar, of a click, and from the start of the bar to `at`.
+    bar: i64,
+    interval: i64,
+    phase: i64,
+}
+
+impl CountIn {
+    /// `bars` bars (1 to 16) counted in ahead of `at`.
+    pub fn new(s: &Session, at: Samples, bars: u32) -> CountIn {
+        let tick = s.tempo.samples_to_ticks(at, s.sample_rate);
+        let meter = s.tempo.meter_at_tick(tick);
+        let bar = meter.ticks_per_bar().max(1);
+        let bars = bars.clamp(1, 16);
+        let ticks = bar.saturating_mul(i64::from(bars));
+        let samples_per_tick = s.sample_rate.as_f64() * 60.0 / (s.tempo.tempo_at_tick(tick).max(1.0) * soundcraft_time::TICKS_PER_QUARTER as f64);
+        CountIn {
+            at,
+            bars,
+            len: ((ticks as f64 * samples_per_tick).round() as Samples).max(1),
+            ticks,
+            samples_per_tick,
+            bar,
+            interval: configured_interval(s).unwrap_or_else(|| meter.ticks_per_beat()).max(1),
+            phase: tick.saturating_sub(physical_bar(s, tick).0),
+        }
+    }
+
+    /// Where the count-in starts, as if the timeline ran on before [`Self::at`]: before the start
+    /// of the session when the pass starts near it.
+    pub fn start(&self) -> Samples {
+        self.at.saturating_sub(self.len)
+    }
+}
+
+/// The clicks of `count` in the `frames` from `pos` on, which lies between its start and its end.
+/// They sound also with the metronome off for playback.
+pub fn render_count_in(s: &Session, count: &CountIn, pos: Samples, frames: usize, main: &mut [Vec<f32>]) {
+    let rate = s.sample_rate.as_f64();
+    let len = (LEN_S * rate) as i64;
+    let end = pos.saturating_add(frames as i64);
+    let voices = Voices::of(s);
+    // Ticks before the end of the count-in, from one blip length early as in `render`.
+    let first = ((pos.saturating_sub(len).saturating_sub(count.at)) as f64 / count.samples_per_tick).floor() as i64;
+    let mut tick = first.saturating_sub(1).max(-count.ticks);
+    for _ in 0..4096 {
+        let in_bar = count.phase.saturating_add(tick).rem_euclid(count.bar);
+        let past = in_bar % count.interval;
+        let at = count.at.saturating_add((tick as f64 * count.samples_per_tick).round() as i64);
+        if tick >= 0 || at >= end {
+            break;
+        }
+        if past == 0 && at.saturating_add(len) > pos {
+            let (hz, amp) = voices.of_click(in_bar == 0);
+            blip(main, at - pos, frames, hz, amp, rate);
+        }
+        tick = tick.saturating_add((count.interval - past).min(count.bar - in_bar));
     }
 }
 

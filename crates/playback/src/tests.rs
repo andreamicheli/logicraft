@@ -1487,6 +1487,47 @@ fn tone(hz: f64, rate: u32) -> Vec<f32> {
     (0..rate / 2).map(|n| 0.5 * (std::f64::consts::TAU * hz * f64::from(n) / f64::from(rate)).sin() as f32).collect()
 }
 
+/// A bar counted in ahead of the third beat of a bar: its beats click with the metronome off, the
+/// accent where the bar line falls, over silence; then the clip plays, from its own place and to
+/// the sample. A key pressed on the last beat is stamped a beat before the start.
+#[test]
+fn a_count_in_clicks_with_the_timeline_held_and_starts_the_pass_on_the_sample() {
+    const AT: usize = 48_000;
+    const BEAT: usize = 24_000;
+    // Silent up to the start, so that nothing but the click is heard if the timeline moved.
+    let mut audio = vec![0.0; 2 * AT];
+    audio[AT..].fill(0.5);
+    let (mut st, tx) = clip_on_a_device(48_000, 48_000, audio);
+    let feed = Arc::new(midi::MidiFeed::default());
+    feed.set_clock(1_000);
+    tx.send(Cmd::Midi(Arc::clone(&feed))).unwrap();
+    st.fill(&mut [0.0; 64], 1);
+    assert!(!st.session.edit.click, "the metronome is off");
+    let count = CountIn::new(&st.session, AT as Samples, 1);
+    assert_eq!(count.len, 4 * BEAT as Samples);
+    tx.send(Cmd::Recording(true, 0)).unwrap();
+    tx.send(Cmd::CountIn(count)).unwrap();
+    tx.send(Cmd::Play { from: count.start(), end: None, looped: None }).unwrap();
+    let mut out = vec![0.0f32; 4 * BEAT + 1_200];
+    // Callbacks whose edges fall on neither the beats nor the start.
+    let (counted, rest) = out.split_at_mut(3 * BEAT + 100);
+    counted.chunks_mut(700).for_each(|callback| st.fill(callback, 1));
+    feed.receive(0, &[0x90, 60, 100]);
+    rest.chunks_mut(700).for_each(|callback| st.fill(callback, 1));
+
+    let peak = |r: std::ops::Range<usize>| out[r].iter().fold(0.0f32, |m, x| m.max(x.abs()));
+    let beats: Vec<f32> = (0..4).map(|b| peak(b * BEAT..b * BEAT + 2_000)).collect();
+    assert!(beats.iter().all(|p| *p > 0.05), "every beat clicks: {beats:?}");
+    assert!([0, 1, 3].iter().all(|b| beats[2] > 1.1 * beats[*b]), "the bar line has the accent: {beats:?}");
+    assert!((0..4).all(|b| peak(b * BEAT + 2_000..(b + 1) * BEAT) == 0.0), "nothing plays between the clicks");
+    assert!(out[4 * BEAT..].iter().all(|x| x.abs() > 0.1), "the clip plays from the first sample after the count-in");
+    assert_eq!(st.shared.position.load(Ordering::Relaxed), (AT + 1_200) as Samples);
+    let mut rec = Vec::new();
+    feed.take_recorded(&mut rec);
+    let pressed = (AT - BEAT + 100) as Samples;
+    assert!(rec.iter().any(|e| e.status == 0x90 && (pressed - 1..=pressed).contains(&e.at)), "{rec:?} not at {pressed}");
+}
+
 /// A session that runs at another rate than the device is converted without adding to it (#1790).
 #[test]
 fn a_tone_stays_pure_on_a_device_at_another_rate() {
@@ -3642,6 +3683,43 @@ fn a_midi_keyboard_plays_and_records_through_a_record_enabled_instrument() {
     // had heard the frame before it.
     assert_eq!((rec[0].at, rec[1].at), (48_000 + 1023, 48_000 + 2047));
     assert_eq!(feed.take_recorded_lost(), 0);
+}
+
+#[test]
+fn what_is_played_outside_a_pass_is_kept_where_it_was_heard_and_recordings_are_not() {
+    let (mut st, tx, feed, _, _) = keyboard_session();
+    feed.set_clock(1);
+    let mut out = vec![0.0f32; 2048];
+    st.fill(&mut out, 2);
+    // Stopped: kept with its time.
+    feed.receive(0, &[0x90, 60, 100]);
+    st.fill(&mut out, 2);
+    let p = feed.last_performance().unwrap();
+    assert_eq!((p.playing, p.events[0].at, p.events[0].data1), (false, 1, 60));
+    // Playing round a loop of 4 callbacks: kept with the position heard, in the round it was heard in.
+    let l = Range::new(48_000, 48_000 + 4 * 1024);
+    tx.send(Cmd::Play { from: l.start, end: None, looped: Some(l) }).unwrap();
+    st.fill(&mut out, 2);
+    feed.receive(0, &[0x90, 62, 100]);
+    (0..4).for_each(|_| st.fill(&mut out, 2));
+    feed.receive(0, &[0x80, 62, 0]);
+    st.fill(&mut out, 2);
+    let p = feed.last_performance().unwrap();
+    assert_eq!((p.playing, p.looped, p.end), (true, Some(l), None));
+    let at: Vec<_> = p.events.iter().map(|e| (e.data1, e.at)).collect();
+    assert_eq!(at, [(62, l.start + 1023), (62, l.start + 1023)]);
+    // A pass has its own take: what it records is not kept here, and it ends what came before.
+    tx.send(Cmd::Stop).unwrap();
+    tx.send(Cmd::Recording(true, 0)).unwrap();
+    tx.send(Cmd::Play { from: 0, end: None, looped: None }).unwrap();
+    st.fill(&mut out, 2);
+    feed.receive(0, &[0x90, 64, 100]);
+    st.fill(&mut out, 2);
+    let after = feed.last_performance().unwrap();
+    assert_eq!(after.events, p.events);
+    assert!(after.end.is_some());
+    feed.forget_performance(&after);
+    assert_eq!(feed.last_performance(), None);
 }
 
 /// Port 0 sends controllers for some callbacks, each time as many as the queue from the devices
@@ -7076,4 +7154,45 @@ fn a_new_input_is_made_and_let_go_off_the_audio_thread() {
     tx.send(Cmd::Play { from: 0, end: None, looped: None }).unwrap();
     next.fill(&mut [0.0; 2048], 2);
     assert_eq!(next.mix.input[0].as_ptr(), made);
+}
+
+/// What the clips play through a track's MIDI effects is made with each session sent to playback, and is what a bounce
+/// has, after an edit and when played again.
+#[test]
+fn midi_effects_play_as_they_bounce() {
+    use soundcraft_model::{ChannelFormat, Clip, Insert, TrackKind};
+    let mut s = Session::default();
+    let t = s.add_track(TrackKind::Instrument, ChannelFormat::Stereo, None);
+    s.track_mut(t).unwrap().instrument = Some(Insert::new("subtractive_synth"));
+    let note = |pitch| soundcraft_midi::Note { pitch, velocity: 100, release_velocity: 64, channel: 0, start: 0, length: 3840 };
+    let sequence = soundcraft_midi::Sequence { notes: vec![note(60), note(64), note(67)], ..Default::default() };
+    let id = s.new_clip_id();
+    s.track_mut(t).unwrap().playlist_mut().unwrap().clips.push(Clip::midi(id, "Chord", 0, 96_000, sequence));
+    let with = |rate: &str| {
+        let mut s = s.clone();
+        let chain = serde_json::json!([{"id": 1, "type": "arpeggiator", "params": {"rate": rate, "order": "random"}}]);
+        s.track_mut(t).unwrap().extensions.insert(soundcraft_mix::MIDI_FX_KEY.into(), chain);
+        Arc::new(s)
+    };
+    let (tx, rx) = channel();
+    let (gtx, grx) = channel();
+    let mut side = Side::new(48_000.0, grx);
+    let first = with("1/8");
+    let mut st = AudioState::new(rx, test_shared(), Arc::clone(&first), 48_000.0, gtx);
+    let mut plays = |session: &Arc<Session>, tx: &super::queue::Sender<Cmd>| {
+        let bounce = soundcraft_mix::render_range(session, Range::new(0, 48_000), 512);
+        tx.send(Cmd::Play { from: 0, end: None, looped: None }).unwrap();
+        let mut out = vec![0.0; 2 * 48_000];
+        out.chunks_mut(2 * 480).for_each(|block| st.fill(block, 2));
+        let off = out.chunks(2).zip(&bounce[0]).skip(1000).map(|(a, b)| (a[0] - b).abs()).fold(0.0, f32::max);
+        assert!(bounce[0].iter().any(|x| x.abs() > 0.01));
+        assert!(off < 1e-4, "playback is off by {off}");
+        tx.send(Cmd::Stop).unwrap();
+        st.fill(&mut [0.0; 9600], 2);
+    };
+    plays(&first, &tx);
+    let second = with("1/16t");
+    assert!(side.publish_session(&tx, Arc::clone(&second), &StateGenerations::new(), None));
+    plays(&second, &tx);
+    plays(&second, &tx);
 }

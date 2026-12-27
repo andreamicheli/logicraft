@@ -1287,6 +1287,12 @@ fn place_import(
     Ok(json!({"track": track, "clip": cid, "source": src, "frames": frames, "channels": channels}))
 }
 
+/// Places audio already at the session rate, which no file holds yet, as a new source and clip.
+pub(crate) fn place_buffer(e: &mut Engine, name: &str, buf: AudioBuffer, target: Option<TrackId>, at: Samples) -> Result<Value> {
+    let format = new_track_format(buf.channels.len());
+    place_import(e, name, (FileFormat::Wav, 0, format), Arc::new(SourceAudio::new(buf)), None, target, at)
+}
+
 /// Loads an audio file's bytes into an instrument or MIDI track's Sampler as one undo step ("Load
 /// Sampler Sample"): for files that have no path, such as one dropped into the browser. The same
 /// checks as `mix.sampler_load`; not journaled, since the bytes can be large.

@@ -5,6 +5,7 @@ use super::{Range, Samples, SoundApp, json};
 use soundcraft_engine::io::{MidiPass, MidiTakeBuilder, MidiTakeEvent};
 use soundcraft_midi::Note;
 use soundcraft_model::TrackId;
+use soundcraft_playback::Performance;
 use soundcraft_playback::midi::{MidiFeed, MidiInputs, RecordedMidi};
 
 /// The MIDI of the record pass under way as its take will hold it, for the Edit window to draw
@@ -337,6 +338,67 @@ impl SoundApp {
         self.ui.say(said.join(" "));
     }
 
+    /// `event.retrospective_record` in the app, without `notes`: what was last played on the MIDI
+    /// inputs while nothing recorded becomes a clip where it was played, or at the playhead when the
+    /// transport was stopped, on `track`, the record-enabled MIDI and instrument tracks, or the
+    /// selected ones. Then it is forgotten.
+    pub(crate) fn capture_performance(&mut self, p: &serde_json::Value) -> Result<serde_json::Value, String> {
+        let track = match p.get("track") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(t) => Some(TrackId(t.as_u64().ok_or("`track` must be a track id")?)),
+        };
+        if self.engine.transport.recording {
+            let message = crate::localization::text("Stop recording before you capture what was played before it");
+            self.ui.say(message.to_string());
+            return Err(message.into());
+        }
+        let feed = self.midi_inputs.as_ref().map(|m| std::sync::Arc::clone(m.feed()));
+        let Some((feed, played)) = feed.and_then(|f| f.last_performance().map(|p| (f, p))) else {
+            self.ui.say(crate::localization::text("Nothing was played on the MIDI inputs since the last capture").to_string());
+            return Ok(json!({"recorded": 0}));
+        };
+        let out = self.place_performance(track, &played, &feed_devices(&feed))?;
+        if !out["clip"].is_null() {
+            feed.forget_performance(&played);
+        }
+        Ok(out)
+    }
+
+    /// Make clips of `played` ([`Self::capture_performance`]). `devices` names its ports.
+    fn place_performance(&mut self, track: Option<TrackId>, played: &Performance, devices: &[String]) -> Result<serde_json::Value, String> {
+        let playhead = if played.playing { self.position() } else { self.engine.transport.position };
+        let (range, pass, events) = performance_span(played, playhead, self.engine.session().sample_rate.as_f64());
+        let take = match soundcraft_engine::io::capture_midi_performance(&mut self.engine, track, range, pass, &events, devices) {
+            Ok(take) => take,
+            Err(why) => {
+                self.ui.say(crate::localization::text("Record-enable or select a MIDI or instrument track to capture on").to_string());
+                return Err(why);
+            }
+        };
+        if take.clips.is_empty() {
+            self.ui.say(
+                crate::localization::text("What was played did not reach this track: check its MIDI input and the MIDI Input Filter").to_string(),
+            );
+            return Ok(json!({"recorded": 0}));
+        }
+        let recorded: usize = take
+            .clips
+            .iter()
+            .filter_map(|id| self.engine.session().all_clips().find(|c| c.id == *id))
+            .map(|c| match &c.content {
+                soundcraft_model::ClipContent::Midi { sequence } => sequence.notes.len(),
+                _ => 0,
+            })
+            .sum();
+        let said = if take.gaps > 0 {
+            crate::localization::text("MIDI input was dropped while this was played: the captured clip is incomplete").to_string()
+        } else {
+            crate::localized_format!("Captured {count} notes", count = recorded)
+        };
+        self.ui.say(said);
+        Ok(json!({"recorded": recorded, "clip": take.clips.first(), "clips": take.clips, "start": range.start, "incomplete": take.gaps > 0}))
+    }
+
     /// Use or ignore a MIDI input port. Remembered in the UI prefs.
     pub fn set_midi_input_enabled(&mut self, name: &str, on: bool) {
         if let Some(m) = &mut self.midi_inputs {
@@ -374,6 +436,43 @@ impl SoundApp {
         );
         Ok(out)
     }
+}
+
+/// Where the clip of a captured performance goes, how the transport went over it, and its events at
+/// their timeline positions. The clip starts with the first note; a controller moved before it
+/// is set there. What was played with the transport stopped starts at `playhead`. A performance
+/// that went round a loop covers the loop, as a take recorded round it does.
+fn performance_span(p: &Performance, playhead: Samples, rate: f64) -> (Range, MidiPass, Vec<MidiTakeEvent>) {
+    let first = p.events.iter().find(|e| e.status & 0xF0 == 0x90 && e.data2 > 0).map_or(0, |e| e.at);
+    let place = |at: i64| {
+        if p.playing { at } else { playhead.saturating_add((at.saturating_sub(first).max(0) as f64 * rate / 1e6) as Samples) }
+    };
+    let mut events = take_events(&p.events);
+    events.iter_mut().for_each(|e| e.at = place(e.at));
+    let end = p.end.map_or(playhead, place);
+    let went_round = events.iter().zip(events.iter().skip(1)).any(|(a, b)| b.at < a.at);
+    if let Some(l) = p.looped.filter(|_| went_round) {
+        return (l, MidiPass::Loop { stopped: Some(end), marked: false }, events);
+    }
+    let start = place(first).clamp(0, soundcraft_time::MAX_POSITION);
+    events.iter_mut().for_each(|e| e.at = e.at.max(start));
+    let mut down = std::collections::HashSet::new();
+    for e in &events {
+        let key = (e.device, e.status & 0x0F, e.data1);
+        match e.status & 0xF0 {
+            0x90 if e.data2 > 0 => {
+                down.insert(key);
+            }
+            0x80 | 0x90 => {
+                down.remove(&key);
+            }
+            _ => {}
+        }
+    }
+    // A key still down is held to where the performance ended; else the clip ends with the last event.
+    let last = events.last().map_or(start, |e| e.at.saturating_add(1));
+    let end = if down.is_empty() { last } else { last.max(end) };
+    (Range::new(start, end.clamp(start.saturating_add(1), soundcraft_time::MAX_POSITION.saturating_add(1))), MidiPass::Linear, events)
 }
 
 /// The recorded entries as the take builder reads them.
@@ -517,8 +616,8 @@ fn midi_take_problem(gaps: usize, uncollected: u64, confirmed: bool) -> Option<S
 #[cfg(test)]
 mod tests {
     use super::{
-        MidiInputs, MidiPass, MidiTakeEvent, PassStop, Range, RecordedMidi, Samples, SoundApp, midi_pass_waits, midi_take_problem, midi_take_span,
-        pass_stop, pass_with_known_stop, span_keeping_captured,
+        MidiInputs, MidiPass, MidiTakeEvent, PassStop, Performance, Range, RecordedMidi, Samples, SoundApp, midi_pass_waits, midi_take_problem,
+        midi_take_span, pass_stop, pass_with_known_stop, span_keeping_captured,
     };
     use crate::TransportRequest;
     use serde_json::json;
@@ -542,6 +641,69 @@ mod tests {
 
     fn key(at: i64, port: u8, status: u8, pitch: u8) -> RecordedMidi {
         RecordedMidi { at, port, status, data1: pitch, data2: if status == 0x90 { 100 } else { 0 } }
+    }
+
+    /// The notes of the only clip of `track`, as (pitch, start sample, end sample).
+    fn clip_notes(app: &SoundApp, track: TrackId) -> Vec<(u8, i64, i64)> {
+        let s = app.engine.session();
+        let [clip] = s.track(track).unwrap().clips() else { panic!("one clip") };
+        let ClipContent::Midi { sequence } = &clip.content else { panic!("a MIDI clip") };
+        let base = s.tempo.samples_to_ticks(clip.start, s.sample_rate);
+        let at = |tick| s.tempo.tick_to_samples(base + tick, s.sample_rate);
+        sequence.notes.iter().map(|n| (n.pitch, at(n.start), at(n.start + n.length))).collect()
+    }
+
+    #[test]
+    fn a_captured_performance_becomes_a_clip_where_it_was_played_or_at_the_playhead() {
+        let (mut app, all, pad) = midi_recording_app();
+        let names = ["Keys".to_string(), "Pad".to_string()];
+        let mut played = Performance {
+            playing: true,
+            looped: None,
+            // A pedal before the first note, and a key still down at the end.
+            events: vec![
+                RecordedMidi { at: 24_000, port: 0, status: 0xB0, data1: 64, data2: 127 },
+                key(48_000, 0, 0x90, 60),
+                key(72_000, 0, 0x80, 60),
+                key(96_000, 0, 0x90, 64),
+            ],
+            end: Some(120_000),
+            read: 0,
+        };
+        app.place_performance(None, &played, &names).unwrap();
+        assert_eq!(clip_notes(&app, all), [(60, 48_000, 72_000), (64, 96_000, 120_000)]);
+        assert!(app.engine.session().track(pad).unwrap().clips().is_empty(), "nothing was played on its device");
+        app.run("edit.undo", json!({})).unwrap();
+        assert!(app.engine.session().track(all).unwrap().clips().is_empty(), "one undo takes it back");
+
+        // With the transport stopped the events have times (a second in, half a second apart); no
+        // track is record-enabled, so it goes on the selected one.
+        for t in [all, pad] {
+            app.run("mix.record_arm", json!({"tracks": [t.0], "value": false})).unwrap();
+        }
+        app.run("edit.select", json!({"tracks": [all.0]})).unwrap();
+        app.engine.transport.position = 96_000;
+        played.playing = false;
+        played.events = vec![key(1_000_000, 0, 0x90, 60), key(1_500_000, 0, 0x80, 60)];
+        played.end = Some(9_000_000);
+        app.place_performance(None, &played, &names).unwrap();
+        assert_eq!(clip_notes(&app, all), [(60, 96_000, 120_000)]);
+    }
+
+    #[test]
+    fn a_performance_that_went_round_the_loop_covers_the_loop() {
+        let (mut app, all, _) = midi_recording_app();
+        let played = Performance {
+            playing: true,
+            looped: Some(Range::new(48_000, 144_000)),
+            events: vec![key(120_000, 0, 0x90, 60), key(72_000, 0, 0x80, 60), key(96_000, 0, 0x90, 64), key(108_000, 0, 0x80, 64)],
+            end: Some(110_000),
+            read: 0,
+        };
+        app.place_performance(Some(all), &played, &["Keys".to_string()]).unwrap();
+        let clip = &app.engine.session().track(all).unwrap().clips()[0];
+        assert_eq!((clip.start, clip.end()), (48_000, 144_000));
+        assert_eq!(clip_notes(&app, all), [(60, 48_000, 72_000), (64, 96_000, 108_000), (60, 120_000, 144_000)]);
     }
 
     /// What the preview shows of `track`: the notes that ended, the keys still down and the

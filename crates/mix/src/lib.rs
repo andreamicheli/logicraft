@@ -78,6 +78,7 @@ mod lfe;
 mod live_midi;
 mod meter;
 mod midi;
+mod midifx;
 mod offline;
 #[cfg(not(target_arch = "wasm32"))]
 mod overview;
@@ -86,6 +87,7 @@ mod param_steps;
 mod parts;
 #[cfg(target_os = "linux")]
 mod priority;
+mod region;
 mod routing;
 mod send_automation;
 #[cfg(not(target_arch = "wasm32"))]
@@ -112,6 +114,9 @@ pub use live_midi::{
 pub use meter::{Late, Loudness, StripMeter};
 pub use midi::{delayed_tick, midi_offset, rtp_delay};
 use midi::{sync_impulse, sync_sample};
+pub use midifx::{
+    FxParam, FxType, FxValue, MAX_MIDI_FX, MIDI_FX_KEY, MIDI_FX_TYPES, MidiFx, MidiPlan, MidiPlans, RATES, SCALES, midi_fx_type, read_midi_fx,
+};
 pub use offline::{
     Alignment, MAX_RENDER_SAMPLES, PreFader, RangeRender, fold_down_stereo, render_bus, render_clips, render_one_clip, render_range,
     render_track_pre_fader, source_channels,
@@ -125,6 +130,7 @@ pub use parts::{MAX_OFFERS, Parts, PartsMaker, offers, swap_larger_map};
 use parts::{Offered, bus_channels, new_bus, structure_key};
 #[cfg(target_os = "linux")]
 pub use priority::{PriorityRefused, lower_audio_priority, raise_audio_priority};
+pub use region::{REGION_PARAMS_KEY, RegionParams, Shape, into_bar};
 use routing::{active_vca, processing_order, solo_muted_tracks};
 pub use routing::{hears_audio_input, plays_live_input, reads_bus, returns_behind, solo_mutes};
 pub use stream::playback_reading;
@@ -288,6 +294,13 @@ pub struct MixEngine {
     pub audition_lost: bool,
     /// Transport stopped: only monitored inputs sound (no clips).
     pub monitor_only: bool,
+    /// The block is part of a count-in, set by the audio host along with [`Self::monitor_only`]:
+    /// the count-in and how far it has got, on its own positions ([`CountIn::start`] to
+    /// [`CountIn::at`]). Its click sounds whether or not the metronome is on, and the timeline
+    /// stands at `at`, where `render` is told the block is.
+    pub count_in: Option<(CountIn, Samples)>,
+    /// The last block was part of a count-in.
+    counted_in: bool,
     /// Recording: plug-ins see a recording transport. Input-monitored tracks hear their input;
     /// record-armed tracks do too with Options > Monitor Input on Record-Enabled Tracks, and are
     /// silent where they record with it off (see `punch`).
@@ -309,6 +322,10 @@ pub struct MixEngine {
     offline: bool,
     /// Instances handed over by the host, waiting for `sync` to place them.
     adopt: HashMap<(TrackId, usize), PreparedInstance>,
+    /// The tracks' MIDI effects, made ahead ([`MixEngine::swap_midi`]). `None`: the engine makes them itself.
+    midi_plan: Option<MidiPlan>,
+    /// `midi_plan` is still to be put in place.
+    midi_due: bool,
     /// Parts made ahead for the next `sync` ([`MixEngine::offer`]).
     offered: Offered,
     /// Slots whose instance the host could not make again: `sync` takes the one they hold out of
@@ -404,12 +421,16 @@ impl MixEngine {
             audition: Vec::new(),
             audition_lost: false,
             monitor_only: false,
+            count_in: None,
+            counted_in: false,
             recording: false,
             punch: None,
             metronome: false,
             external: false,
             offline: false,
             adopt: HashMap::new(),
+            midi_plan: None,
+            midi_due: false,
             offered: Offered::default(),
             unload: Vec::new(),
             retired: Vec::new(),
@@ -579,6 +600,9 @@ impl MixEngine {
                 }
             }
             s.held.clear();
+            if let Some(fx) = &mut s.fx {
+                fx.clear();
+            }
             s.chase = true;
             s.forget_faders();
             s.live.clear();
@@ -954,6 +978,7 @@ impl MixEngine {
             }
             self.synced = key;
         }
+        self.place_midi(s);
         self.offered.place_lfe(&mut self.strips);
         self.offered.place_clip_fx(s, &mut self.strips);
         if resynced {
@@ -961,6 +986,44 @@ impl MixEngine {
             for strip in self.strips.values_mut() {
                 let ch = strip.buf.len();
                 strip.clip_fx.retain(|_, fx| fx.channels() == ch);
+            }
+        }
+    }
+
+    /// Takes the MIDI effects of the session the next render plays, and gives back what the last ones replaced, to be
+    /// dropped off the audio thread. From then on the engine makes none itself: a host sends them with every session.
+    pub fn swap_midi(&mut self, plan: &mut MidiPlan) {
+        std::mem::swap(self.midi_plan.get_or_insert_default(), plan);
+        self.midi_due = true;
+    }
+
+    fn place_midi(&mut self, s: &Session) {
+        if let Some(plan) = &mut self.midi_plan {
+            if !std::mem::take(&mut self.midi_due) {
+                return;
+            }
+            for (id, fx) in &mut plan.tracks {
+                if let Some(strip) = self.strips.get_mut(id) {
+                    strip.place_fx(fx);
+                }
+            }
+            // Those the session has no more go back beside the ones that were replaced.
+            for (id, strip) in self.strips.iter_mut().filter(|(_, strip)| strip.fx.is_some()) {
+                if plan.tracks.iter().all(|(t, _)| t != id) {
+                    let mut old = None;
+                    strip.place_fx(&mut old);
+                    if plan.tracks.len() < plan.tracks.capacity() {
+                        plan.tracks.push((*id, old));
+                    }
+                }
+            }
+            return;
+        }
+        for t in &s.tracks {
+            let Some(strip) = self.strips.get_mut(&t.id) else { continue };
+            let wanted = midifx::fingerprint(s, t);
+            if strip.fx.as_ref().map(|fx| fx.key) != wanted.map(|(_, key)| key) {
+                strip.place_fx(&mut wanted.map(|w| midifx::make(s, t, w)));
             }
         }
     }
@@ -1104,7 +1167,10 @@ impl MixEngine {
         self.lfe_lowpass_hz = lfe_lowpass_hz(s);
         // While stopped (monitoring only) the position stands still: that is not a seek, and
         // notes played live keep sounding.
-        if !self.monitor_only {
+        // A count-in stands still too, but playback goes on from there: it is the seek, so that what
+        // is played live towards the end of the count-in is not cut off by the start.
+        let counting = self.count_in.is_some();
+        if !self.monitor_only || counting {
             if pos != self.last_end {
                 // Seek: silence held notes and ringing plugins. A fader moved before the jump
                 // starts at its new level rather than ramping from the old position.
@@ -1118,8 +1184,12 @@ impl MixEngine {
                     st.forget_faders();
                 }
                 self.moved_to = pos;
+            } else if self.counted_in && !counting {
+                // The clips start here: their notes and controllers from before are taken up now.
+                self.strips.values_mut().for_each(|st| st.chase = true);
             }
-            self.last_end = pos.saturating_add(frames as i64);
+            self.counted_in = counting;
+            self.last_end = if counting { pos } else { pos.saturating_add(frames as i64) };
         }
         self.ensure_synced(s);
         // Clip effects that were all removed must not come back with their old state when one is set again,
@@ -1348,6 +1418,9 @@ impl MixEngine {
         // start of the same beat would repeat every block as a buzz.
         if self.metronome && !self.monitor_only && s.edit.click && (!s.edit.flag("click.only_during_record") || self.recording) {
             click::render(s, pos, frames, &mut self.main);
+        }
+        if let Some((count, at)) = &self.count_in {
+            click::render_count_in(s, count, *at, frames, &mut self.main);
         }
         // Output: min(out.len(), main channels) channels; any further output channels are silent.
         for (c, o) in out.iter_mut().enumerate() {
@@ -1837,6 +1910,7 @@ fn is_aux(t: &Track) -> bool {
 /// Metronome: a short synthesized blip on every beat of the tempo map, accented on beat 1 of
 /// each bar. Settings come from `setup.click_countoff` (`click.*` values).
 mod click;
+pub use click::CountIn;
 
 /// Supported explicit metronome note denominators, shared by playback and the control API.
 pub const CLICK_NOTE_DENOMINATORS: [f64; 7] = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0];

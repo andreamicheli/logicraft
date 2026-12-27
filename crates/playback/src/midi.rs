@@ -32,6 +32,7 @@
 //!
 //! On other systems (FreeBSD, the web) there is no MIDI input: the port list stays empty.
 
+use crate::rolling::{Performance, Rolling};
 use soundcraft_mix::{LiveMidi, MidiPorts, midi_port_bit};
 use soundcraft_time::Samples;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicUsize, Ordering};
@@ -90,11 +91,11 @@ impl Ring {
     }
 }
 
-fn pack(e: &LiveMidi) -> u32 {
+pub(crate) fn pack(e: &LiveMidi) -> u32 {
     u32::from_be_bytes([e.port, e.status, e.data1, e.data2])
 }
 
-fn unpack(v: u32) -> LiveMidi {
+pub(crate) fn unpack(v: u32) -> LiveMidi {
     let [port, status, data1, data2] = v.to_be_bytes();
     LiveMidi { offset: 0, port, status, data1, data2 }
 }
@@ -153,6 +154,8 @@ pub struct MidiFeed {
     /// a full queue is not written into the queue yet.
     writers: Mutex<u64>,
     recorded: Ring,
+    /// What is played while nothing records.
+    pub(crate) rolling: Rolling,
     /// When the feed was made. Not on the web: there is no MIDI input there, and no clock in std.
     #[cfg(not(target_arch = "wasm32"))]
     epoch: Instant,
@@ -203,6 +206,7 @@ impl Default for MidiFeed {
             incoming: Ring::new(INCOMING),
             writers: Mutex::new(0),
             recorded: Ring::new(RECORDED),
+            rolling: Rolling::default(),
             #[cfg(not(target_arch = "wasm32"))]
             epoch: Instant::now(),
             connected: AtomicUsize::new(0),
@@ -564,6 +568,18 @@ impl MidiFeed {
     /// collect them in time). The take is incomplete when this is not zero.
     pub fn take_recorded_lost(&self) -> u32 {
         self.recorded_lost.swap(0, Ordering::Relaxed)
+    }
+
+    /// UI thread: the last thing played outside a record pass, from the events kept for that
+    /// (the newest 16,384). With the transport stopped it starts after a silence of ten seconds;
+    /// with the transport playing, where it last started or jumped.
+    pub fn last_performance(&self) -> Option<Performance> {
+        self.rolling.last_performance(self.now())
+    }
+
+    /// UI thread: `p` was captured. It and what was played before it are forgotten.
+    pub fn forget_performance(&self, p: &Performance) {
+        self.rolling.clear(p);
     }
 
     /// UI thread: move the recorded events so far to the end of `out`.

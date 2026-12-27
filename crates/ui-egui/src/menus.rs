@@ -115,6 +115,10 @@ pub const UI_COMMANDS: &[(&str, &str, &str, Option<&str>)] = &[
     ("studio.new_midi_track", "New MIDI Track", "", None),
     ("studio.duplicate_track", "New Track with the Same Setup", "", None),
     ("studio.duplicate_track_content", "New Track with the Same Setup and Content", "", None),
+    ("studio.loops", "Loop Browser Filters", "", None),
+    ("studio.loops_add_folder", "Add a Loop Folder and Scan It", "", None),
+    ("studio.loops_scan", "Scan Loop Folders in the Background", "", None),
+    ("studio.loops_audition", "Audition a Loop", "", None),
     ("window.toggle_mix_edit", "Toggle Mix/Edit", "", Some("Cmd+=")),
     ("window.mix_separate", "Mix in Separate Window", "", None),
     ("window.transport", "Transport", "Window > Transport", Some("Cmd+1")),
@@ -1223,6 +1227,17 @@ fn validate_ui(ns: &crate::UiState) -> Result<(), String> {
     Ok(())
 }
 
+/// The commands on the MIDI inputs, which only the app has open.
+fn midi_input_command(app: &mut SoundApp, id: &str, p: &Value) -> Option<Result<Value, String>> {
+    match id {
+        // The devices themselves, not only the session's list (#1753).
+        "setup.midi_input_devices" => Some(app.midi_input_devices_command(p)),
+        // Without notes of its own it takes what was played on the MIDI inputs.
+        "event.retrospective_record" if p.get("notes").is_none() => Some(app.capture_performance(p)),
+        _ => None,
+    }
+}
+
 pub fn run_ui_command(app: &mut SoundApp, id: &str, p: &Value) -> Option<Result<Value, String>> {
     if id == "ui.agent_settings" {
         return Some(agent_settings(app, p));
@@ -1262,9 +1277,8 @@ pub fn run_ui_command(app: &mut SoundApp, id: &str, p: &Value) -> Option<Result<
     if matches!(id, "setup.playback_engine" | "setup.hardware") {
         return Some(crate::windows::setup_audio_command(app, id, p));
     }
-    // The devices themselves, not only the session's list (#1753).
-    if id == "setup.midi_input_devices" {
-        return Some(app.midi_input_devices_command(p));
+    if let Some(r) = midi_input_command(app, id, p) {
+        return Some(r);
     }
     let toggle = |v: &mut bool| {
         *v = p.get("value").and_then(Value::as_bool).unwrap_or(!*v);

@@ -200,6 +200,11 @@ pub struct StudioState {
     pub list_tab: usize,
     /// Which tab the File Browser shows.
     pub browser_tab: usize,
+    /// The Loop Browser's audition level in dB, and whether it plays loops in their own key.
+    pub loop_volume: f32,
+    pub loop_original_key: bool,
+    /// The editors under the tracks.
+    pub editor: super::editors::EditorsState,
     /// The document and its Edit tool when the shell last looked, so a tool chosen elsewhere is told from the one a
     /// document was saved with.
     #[serde(skip)]
@@ -248,6 +253,9 @@ impl Default for StudioState {
             command_tool: ArrangeTool::Marquee,
             list_tab: 0,
             browser_tab: 0,
+            loop_volume: 0.0,
+            loop_original_key: false,
+            editor: Default::default(),
             tool_seen: None,
             tool_menu: false,
             tool_letters: false,
