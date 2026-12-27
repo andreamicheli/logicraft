@@ -287,11 +287,19 @@ fn set_loop(e: &mut Engine, p: &Value) -> Result<Value> {
         looped::make_ordinary(&mut new);
         if on {
             looped::turn_on(&mut new, limit);
+        } else if looped::loops(c) && !e.session().all_clips().any(|x| x.id != *id && x.loop_id == new.loop_id && looped::repeats(x) != Some(*id)) {
+            new.loop_id = None;
         }
-        if new != *c
-            && let Some(c) = e.session_mut().find_clip_mut(*id)
-        {
-            *c = new;
+        // The mark that `clip.unloop` knows a loop by.
+        let marked = !on || new.loop_id.is_some();
+        if !marked || new != *c {
+            let s = e.session_mut();
+            if !marked {
+                new.loop_id = Some(s.alloc());
+            }
+            if let Some(c) = s.find_clip_mut(*id) {
+                *c = new;
+            }
         }
     }
     // Done after every command, but the reply says how the loops turned out.
@@ -317,7 +325,6 @@ fn to_copies(e: &mut Engine, p: &Value) -> Result<Value> {
     let mut copies = 0;
     let s = e.session_mut();
     for source in sources {
-        // The mark that `clip.unloop` knows a loop by.
         let loop_id = s.find_clip(source).and_then(|(_, c)| c.loop_id).unwrap_or_else(|| s.alloc());
         for c in s.tracks.iter_mut().flat_map(|t| &mut t.playlists).flat_map(|pl| &mut pl.clips) {
             let repeats = looped::repeats(c) == Some(source);

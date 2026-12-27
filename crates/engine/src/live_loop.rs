@@ -32,6 +32,12 @@ pub(crate) fn loops(c: &Clip) -> bool {
     c.length > 0 && c.extensions.contains_key(LOOP_KEY) && repeats(c).is_none()
 }
 
+/// The loop that `c`, one of `clips`, belongs to: the clip that loops, then its repeats.
+pub(crate) fn chain(clips: &[Clip], c: &Clip) -> Option<Vec<ClipId>> {
+    let source = clips.iter().find(|x| x.id == repeats(c).unwrap_or(c.id) && loops(x))?.id;
+    Some(std::iter::once(source).chain(clips.iter().filter(|x| repeats(x) == Some(source)).map(|x| x.id)).collect())
+}
+
 fn limit(c: &Clip) -> Option<Samples> {
     c.extensions.get(LOOP_KEY)?.get("length")?.as_i64()
 }
