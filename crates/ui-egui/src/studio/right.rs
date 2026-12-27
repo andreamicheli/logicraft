@@ -36,6 +36,9 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
         return show_guest(app, ui, guest);
     }
     let Some(right) = app.ui.studio.right else { return };
+    if right == Right::LoopBrowser {
+        return super::loop_browser::show(app, ui);
+    }
     let pane = Pane::Right(right);
     let area = super::pane_title(app, ui, pane);
     let text = crate::localization::text;
@@ -54,15 +57,7 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
             }
         }
         Right::Notes => notes(app, ui, area),
-        Right::LoopBrowser => {
-            super::not_available(
-                ui,
-                area,
-                Icon::Loops,
-                text("Not available yet"),
-                text("Loops to audition and drag onto a track will be listed here."),
-            );
-        }
+        Right::LoopBrowser => {}
         Right::FileBrowser => {
             let rest = tabs(ui, area, &["Project", "All Files"], &mut app.ui.studio.browser_tab);
             let mut body = child(ui, rest);

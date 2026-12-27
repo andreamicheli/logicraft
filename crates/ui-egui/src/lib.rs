@@ -706,6 +706,8 @@ pub struct SoundApp {
     pub plugin_manager: plugin_manager::PluginManager,
     /// The Plugin Browser's filters, cards and keyboard place.
     pub plugin_browser: plugin_browser::PluginBrowser,
+    /// The Studio layout's Loop Browser.
+    pub(crate) loop_browser: studio::loop_browser::Browser,
     pub plugin_slot: plugin_slot::SlotPanel,
     /// The Workspace window's chosen file and the one being listened to.
     pub workspace: panels::workspace::WorkspacePanel,

@@ -85,7 +85,7 @@ agree with its length, the clip ends on the session's beat, through any tempo ch
 ratio of the two tempos is used. It does not follow later tempo edits. One-shots and files of
 unknown tempo keep their speed. MIDI is stored in beats, so it always follows the session.
 
-`transpose` uses the session's key signature. A minor file in a major key moves to the relative
+`transpose` uses the session's key signature (C major while it has none). A minor file in a major key moves to the relative
 minor, and a major file in a minor key to the relative major. MIDI drum channel notes don't move.
 
 ## Storage and limits

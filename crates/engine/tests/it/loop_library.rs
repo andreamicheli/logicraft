@@ -241,3 +241,21 @@ fn automation_roots_confine_the_library() {
     });
     assert_eq!(run(&mut e, "loops.search", json!({}))["total"], 2, "the person still sees both");
 }
+
+#[test]
+fn a_browser_sees_one_folder_and_knows_how_long_an_insert_will_be() {
+    let (one, two) = (Folder::new(), Folder::new());
+    let audio = one.write("Loop_100bpm.wav", &wav(2.4));
+    let notes = two.write("Line.mid", &midi(60, 0));
+    let mut e = Engine::default();
+    library(&mut e, &one);
+    library(&mut e, &two);
+    let view = soundcraft_engine::loops::view(&mut e, &json!({"folder": one.str().trim_end_matches('/')})).unwrap();
+    assert_eq!(view.rows.iter().map(|r| r.path.as_str()).collect::<Vec<_>>(), [audio.as_str()]);
+    assert_eq!(view.all["total"], 2, "the tags of the whole library stay on offer");
+    for path in [audio, notes] {
+        let ghost = soundcraft_engine::loops::clip_length(&mut e, &path, 0).expect("the index knows");
+        let inserted = run(&mut e, "loops.insert", json!({"path": path}));
+        assert!((inserted["frames"].as_i64().unwrap() - ghost).abs() <= 1, "{path}: {inserted} against {ghost}");
+    }
+}

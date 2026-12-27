@@ -318,10 +318,14 @@ pub fn clip_length(e: &mut Engine, path: &str, at: Samples) -> Option<Samples> {
     Some(conformed_frames(s, &item, frames, at, &mut Vec::new()).unwrap_or(frames) as Samples)
 }
 
-/// The session's key at `at`, when it has one.
+/// The session's key at `at`. A session without a key signature is in C major, as its key ruler
+/// and displays say; `None` is a signature that can't be read.
 pub fn session_key(s: &Session, at: Samples) -> Option<Key> {
     let at_or_before = s.key_signatures.iter().rev().find(|(t, _)| *t <= at);
-    at_or_before.or_else(|| s.key_signatures.first()).and_then(|(_, k)| Key::parse(k))
+    match at_or_before.or_else(|| s.key_signatures.first()) {
+        Some((_, k)) => Key::parse(k),
+        None => Some(Key::new(0, Some(Mode::Major))),
+    }
 }
 
 /// The semitones that move `item` to the session's key, or why it can't be moved.
@@ -333,7 +337,7 @@ fn transposition(s: &Session, item: &Item, at: Samples, warnings: &mut Vec<Strin
             0
         }
         (_, None) => {
-            warnings.push("the session has no key signature: the file is not transposed".into());
+            warnings.push("the session's key signature can't be read: the file is not transposed".into());
             0
         }
     }

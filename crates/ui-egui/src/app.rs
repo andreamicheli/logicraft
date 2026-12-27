@@ -106,6 +106,7 @@ impl SoundApp {
             plugin_manager: crate::plugin_manager::PluginManager::default(),
             plugin_browser: crate::plugin_browser::PluginBrowser::default(),
             workspace: Default::default(),
+            loop_browser: Default::default(),
             plugin_slot: crate::plugin_slot::SlotPanel::default(),
             aaf_import: aaf_import::ImportState::default(),
             updates_rt: updates_ui::Runtime::default(),
@@ -420,6 +421,7 @@ impl SoundApp {
             #[cfg(any(unix, windows))]
             crate::media_catalog::step(self, ctx);
             updates_ui::tick(self, ctx);
+            crate::studio::loop_browser::tick(self, ctx);
         }
         let keep_merge = std::mem::take(&mut self.keep_merge);
         if !self.pointer_down {
