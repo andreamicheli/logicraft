@@ -14,7 +14,7 @@ use std::path::Path;
 const SAMPLER: &str = "sampler";
 
 /// Largest sample accepted (frames × channels): ten minutes of 192 kHz stereo.
-const MAX_SAMPLE_VALUES: usize = 192_000 * 600 * 2;
+pub(super) const MAX_SAMPLE_VALUES: usize = 192_000 * 600 * 2;
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![

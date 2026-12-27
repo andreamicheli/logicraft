@@ -393,7 +393,7 @@ pub fn specs() -> Vec<CommandSpec> {
 }
 
 /// Creates either one legacy row or several validated rows as one command.
-fn new_track(e: &mut Engine, p: &Value) -> Result<Value> {
+pub(super) fn new_track(e: &mut Engine, p: &Value) -> Result<Value> {
     let mut inputs = NewTrackInputs::default();
     let ids = if let Some(rows) = p.get("rows") {
         let rows = rows.as_array().ok_or_else(|| bad("track.new", "`rows` must be an array"))?;
