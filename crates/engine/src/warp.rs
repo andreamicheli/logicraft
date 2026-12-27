@@ -50,7 +50,7 @@ pub struct WarpClip {
     /// Placed by hand.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub markers: Vec<Marker>,
-    /// Where the region began and ended when its first marker was placed. They hold what is outside of the markers.
+    /// Where the region began and ended when a marker was last placed: they hold.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ends: Vec<Marker>,
     /// The part of the source the region shows, for as long as it is where this says.
@@ -123,17 +123,67 @@ impl WarpClip {
 
     /// The local tick of each place in the source.
     pub fn ticks(&self) -> Ticks {
-        let base = WarpMap::new(self.base.iter().map(|m| Pin { src: m.src, out: m.tick }));
+        let base = WarpMap::between(self.base.iter().map(|m| Pin { src: m.src, out: m.tick }));
         let mut pins: Vec<Pin> = self.markers.iter().map(|m| Pin { src: base.out_at(m.src), out: m.tick }).collect();
-        for m in &self.ends {
-            // A marker outside of the ends, or on them, holds instead.
-            let (at, tick) = (base.out_at(m.src), m.tick);
-            let first = self.ends.first() == Some(m);
-            if self.markers.iter().all(|k| if first { k.src > m.src && k.tick > tick } else { k.src < m.src && k.tick < tick }) {
-                pins.push(Pin { src: at, out: tick });
+        pins.extend(self.ends.iter().map(|m| Pin { src: base.out_at(m.src), out: m.tick }));
+        Ticks { base, warp: WarpMap::new(pins) }
+    }
+
+    /// Has what is at `src` play at the time `to`, or as near to it as the audio on both sides allows; gives that time.
+    /// `l` is how the region lies now. With `neighbours`, the transients of the source, those next to it get markers
+    /// where they are.
+    pub fn place_marker(&mut self, l: &Layout, src: f64, to: f64, neighbours: Option<&[usize]>) -> Result<f64, String> {
+        self.hold_ends(l);
+        let near = |a: f64, b: f64| (a - b).abs() < 1.0;
+        self.markers.retain(|m| !near(m.src, src));
+        if let Some(transients) = neighbours {
+            let inside = transients.iter().map(|t| *t as f64).filter(|t| *t > l.from + 1.0 && *t < l.to - 1.0 && !near(*t, src));
+            let (before, after): (Vec<f64>, Vec<f64>) = inside.partition(|t| *t < src);
+            for t in before.last().into_iter().chain(after.first()) {
+                if !self.markers.iter().any(|m| near(m.src, *t)) {
+                    self.markers.push(Marker { src: *t, tick: l.quantized_tick(*t) });
+                }
             }
         }
-        Ticks { base, warp: WarpMap::new(pins) }
+        let held = || self.markers.iter().chain(&self.ends);
+        let before = held().filter(|m| m.src < src).max_by(|a, b| a.src.total_cmp(&b.src)).copied();
+        let after = held().filter(|m| m.src > src).min_by(|a, b| a.src.total_cmp(&b.src)).copied();
+        let base = &l.ticks.base;
+        let length = |a: f64, b: f64| base.out_at(b) - base.out_at(a);
+        let (mut lo, mut hi) = (f64::NEG_INFINITY, f64::INFINITY);
+        if let Some(b) = before {
+            let len = length(b.src, src);
+            (lo, hi) = (b.tick + len * STRETCH.0, b.tick + len * STRETCH.1);
+        }
+        if let Some(a) = after {
+            let len = length(src, a.src);
+            (lo, hi) = (lo.max(a.tick - len * STRETCH.1), hi.min(a.tick - len * STRETCH.0));
+        }
+        if lo > hi {
+            return Err("there is no room for a marker there".into());
+        }
+        let tick = l.local(to).clamp(lo, hi);
+        self.markers.push(Marker { src, tick });
+        self.markers.sort_by(|a, b| a.src.total_cmp(&b.src));
+        Ok(l.clock.sample_at(tick + l.zero))
+    }
+
+    pub fn remove_marker(&mut self, l: &Layout, src: f64) {
+        self.markers.retain(|m| m.src != src);
+        if self.markers.is_empty() {
+            self.ends.clear();
+        } else {
+            self.hold_ends(l);
+        }
+    }
+
+    /// The region begins and ends with what it does now, whatever happens to the markers.
+    fn hold_ends(&mut self, l: &Layout) {
+        self.ends = [l.from, l.to].map(|src| Marker { src, tick: l.ticks.of(src) }).to_vec();
+    }
+
+    fn plays_render(&self, c: &Clip) -> bool {
+        self.render.as_ref().is_some_and(|r| c.source() == Some(SourceId(r.source)))
     }
 
     /// The part of the source that clip `c` shows.
@@ -211,7 +261,6 @@ pub fn set_transients(s: &mut Session, source: u64, list: Option<Vec<usize>>) {
 /// How a warped region lies on the timeline: what its data asks for, whether or not it was rendered yet.
 pub struct Layout {
     clock: Clock,
-    start: Samples,
     /// The song's tick at local tick 0.
     zero: f64,
     ticks: Ticks,
@@ -225,16 +274,19 @@ pub struct Layout {
 impl Layout {
     pub fn new(s: &Session, c: &Clip, w: &WarpClip) -> Layout {
         let (from, to) = w.shown(c);
-        Self::with(s, c, w, Clock::new(s), (from, to))
+        let clock = Clock::new(s);
+        let end = w.plays_render(c).then(|| clock.tick_at(c.end() as f64));
+        Self::with(s, c, w, clock, (from, to), end)
     }
 
-    fn with(s: &Session, c: &Clip, w: &WarpClip, clock: Clock, (from, to): (f64, f64)) -> Layout {
+    /// `end`: the song's tick a quantized region ends at, where that is settled already.
+    fn with(s: &Session, c: &Clip, w: &WarpClip, clock: Clock, (from, to): (f64, f64), end: Option<f64>) -> Layout {
         let ticks = w.ticks();
         let zero = clock.tick_at(c.start as f64) - ticks.of(from);
-        let mut l = Layout { clock, start: c.start, zero, ticks, grid: WarpMap::default(), from, to };
+        let mut l = Layout { clock, zero, ticks, grid: WarpMap::default(), from, to };
         let params = RegionParams::of(&c.extensions);
         if params.grid > 0 {
-            l.grid = l.quantized(s, w, &params);
+            l.grid = l.quantized(s, w, &params, end);
         }
         l
     }
@@ -254,6 +306,11 @@ impl Layout {
         self.clock.tick_at(at) - self.zero
     }
 
+    /// The local tick a place in the source plays at.
+    fn quantized_tick(&self, src: f64) -> f64 {
+        self.grid.out_at(self.tick(src)) - self.zero
+    }
+
     /// The song's tick of a place in the source, before quantizing.
     fn tick(&self, src: f64) -> f64 {
         self.zero + self.ticks.of(src)
@@ -262,11 +319,14 @@ impl Layout {
     /// Moves the transients to the grid that the region's parameters ask for. Markers and the region's ends hold; of
     /// several transients that go to one line the closest does, and one that would be squeezed or stretched beyond a
     /// quarter or four times stays.
-    fn quantized(&self, s: &Session, w: &WarpClip, params: &RegionParams) -> WarpMap {
+    fn quantized(&self, s: &Session, w: &WarpClip, params: &RegionParams, end: Option<f64>) -> WarpMap {
         let Some(transients) = transients(s, w.source) else { return WarpMap::default() };
         let held = |src: f64| Pin { src: self.tick(src), out: self.tick(src) };
+        let to = held(self.to);
+        // A part of a quantized region ends where it did as that part, on the grid or off it.
+        let to = Pin { out: end.filter(|e| *e > self.tick(self.from)).unwrap_or(to.out), ..to };
         let markers = w.markers.iter().map(|m| m.src).filter(|m| *m > self.from && *m < self.to);
-        let mut pins: Vec<Pin> = std::iter::once(self.from).chain(markers).chain(std::iter::once(self.to)).map(held).collect();
+        let mut pins: Vec<Pin> = std::iter::once(self.from).chain(markers).map(held).chain(std::iter::once(to)).collect();
         pins.sort_by(|a, b| a.src.total_cmp(&b.src));
         let base = self.tick(self.from).round() as i64;
         let into_bar = soundcraft_mix::into_bar(s, base, params.grid);
@@ -336,5 +396,8 @@ impl Layout {
     }
 }
 
-/// Maps closer to each other than this many samples sound the same.
-const SAME: f64 = 0.1;
+/// How much shorter and longer than in the source audio next to a marker may play.
+const STRETCH: (f64, f64) = (0.1, 8.0);
+
+/// Maps closer to each other than this many samples sound the same: regions start and end on whole samples.
+const SAME: f64 = 0.75;

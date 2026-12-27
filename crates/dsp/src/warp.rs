@@ -229,7 +229,25 @@ fn make(ch: &[Vec<f32>], piece: &Piece, algorithm: Algorithm, track: Option<&Pit
     match (algorithm, track) {
         (Algorithm::Monophonic, Some(track)) => psola::stretch(ch, piece.src.clone(), &piece.map, track, sample_rate, total, lead),
         (Algorithm::Rhythmic, _) => similarity::stretch(ch, piece.src.clone(), &piece.map, sample_rate, total, lead),
-        _ => vocoder::stretch(ch, piece.src.clone(), &piece.map, sample_rate, total, lead),
+        _ => {
+            let mut out = vocoder::stretch(ch, piece.src.clone(), &piece.map, sample_rate, total, lead);
+            keep_attack(ch, piece, sample_rate, lead, &mut out);
+            out
+        }
+    }
+}
+
+/// Puts the attack back as the source has it. Frames of the vocoder reach further than the attack lasts, and those that
+/// are turned smear it to both sides. Where the attack ends the two run in step.
+fn keep_attack(ch: &[Vec<f32>], piece: &Piece, sample_rate: f32, lead: i64, out: &mut [Vec<f32>]) {
+    let kept = piece.map.pins().get(1).filter(|p| (p.src - p.out).abs() < 1e-6).map_or(0.0, |p| p.out) as i64 + lead;
+    let fade = ((sane_sr(sample_rate) * 0.006) as i64).min(kept).max(1);
+    for (x, o) in ch.iter().zip(out) {
+        for (i, o) in o.iter_mut().enumerate().take(usize::try_from(kept).unwrap_or(0)) {
+            let i = i as i64;
+            let w = ramp(((kept - i) as f32 / fade as f32).min(1.0));
+            *o += (at(x, piece.src.start - lead + i) - *o) * w;
+        }
     }
 }
 

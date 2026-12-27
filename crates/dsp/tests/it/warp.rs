@@ -1,6 +1,5 @@
 //! Warp and pitch shaping, measured on signals whose pitch and timing are known.
 
-use soundcraft_dsp::offline::detect_transients;
 use soundcraft_dsp::pitch_track::{midi, track};
 use soundcraft_dsp::warp::{Algorithm, Pin, Shaping, WarpMap, render, shape};
 use std::f64::consts::TAU;
@@ -132,11 +131,11 @@ fn attacks_land_where_the_pins_say() {
     let map = WarpMap::new([pin(0.0, 0.0)].into_iter().chain(at.iter().zip(to).map(|(s, o)| pin(*s as f64, o))).chain([pin(96_000.0, 96_000.0)]));
     for algorithm in Algorithm::ALL {
         let y = render(&[x.clone()], &map, &at, algorithm, SR, 96_000);
-        let found = detect_transients(&y, SR, 0.5);
-        println!("{algorithm:?}: {found:?}");
-        assert_eq!(found.len(), to.len(), "{algorithm:?}: {found:?}");
-        for (f, t) in found.iter().zip(to) {
-            assert!((*f as f64 - t).abs() < 48.0, "{algorithm:?}: a hit meant for {t} is at {f}");
+        for t in to {
+            // Before each hit is silence: the first sample that rises from it is where the hit is.
+            let from = t as usize - 1_500;
+            let found = from + y[0][from..].iter().position(|v| v.abs() > 0.03).unwrap();
+            assert!((found as f64 - t).abs() <= 5.0, "{algorithm:?}: a hit meant for {t} is at {found}");
         }
         assert!(y[0][..4_600] == x[..4_600], "{algorithm:?}: what no pin moves is as it was");
     }

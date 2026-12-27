@@ -19,6 +19,15 @@ impl WarpMap {
     /// Sorted by source position. A pin that would have time stand still, run back or go out of [`Self::RATIO`] is left
     /// out.
     pub fn new(pins: impl IntoIterator<Item = Pin>) -> WarpMap {
+        Self::kept(pins, fits)
+    }
+
+    /// A map between things counted differently, such as samples and ticks: any rate will do.
+    pub fn between(pins: impl IntoIterator<Item = Pin>) -> WarpMap {
+        Self::kept(pins, |a, b| b.src > a.src && b.out > a.out)
+    }
+
+    fn kept(pins: impl IntoIterator<Item = Pin>, fits: impl Fn(Pin, Pin) -> bool) -> WarpMap {
         let mut all: Vec<Pin> = pins.into_iter().filter(|p| p.src.is_finite() && p.out.is_finite()).collect();
         all.sort_by(|a, b| a.src.total_cmp(&b.src));
         let mut kept: Vec<Pin> = Vec::with_capacity(all.len());

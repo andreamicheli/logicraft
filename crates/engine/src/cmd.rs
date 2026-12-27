@@ -65,6 +65,7 @@ mod video;
 pub(crate) mod view;
 mod view_more;
 mod vst3;
+mod warp;
 mod width_pan;
 mod zoom_toggle;
 
@@ -246,6 +247,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(midifx::specs());
         v.extend(pattern::specs());
         v.extend(loops::specs());
+        v.extend(warp::specs());
         #[cfg(test)]
         v.extend(panic_probe::specs());
         v

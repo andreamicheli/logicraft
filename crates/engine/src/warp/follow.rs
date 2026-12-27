@@ -108,9 +108,8 @@ impl Edit {
     /// `c` as it should be, `None` when it is.
     fn updated(&self, s: &mut Session, c: &Clip, track: Option<Algorithm>) -> Result<Option<Clip>, String> {
         let mut new = c.clone();
-        if let (true, Some(_), Some((was, _))) = (self.retimed, track, self.was.get(&c.id))
-            && was.start == c.start
-        {
+        let carried = self.retimed && track.is_some() && self.was.get(&c.id).is_some_and(|(was, _)| was.start == c.start);
+        if carried {
             new.start = self.now.sample_at(self.old.tick_at(c.start as f64)).round() as Samples;
         }
         let kept = WarpClip::of(s, c);
@@ -128,7 +127,10 @@ impl Edit {
             set_transients(s, w.source, Some(found));
         }
         let (from, to) = w.shown(c);
-        let layout = Layout::with(s, &new, &w, self.now.clone(), (from, to));
+        let clock = if carried { &self.old } else { &self.now };
+        let ticks = clock.tick_at(c.end() as f64) - clock.tick_at(c.start as f64);
+        let end = w.plays_render(c).then(|| self.now.tick_at(new.start as f64) + ticks);
+        let layout = Layout::with(s, &new, &w, self.now.clone(), (from, to), end);
         let plain = |w: &mut WarpClip| {
             w.render = None;
             let offset = from.round().max(0.0) as Samples;
