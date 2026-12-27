@@ -38,7 +38,7 @@ pub use session::{
     Tool, TrackView, ZoomState, ZoomToggle, truncate_chars,
 };
 pub use source::{FileFormat, MediaIdentity, Source, SourceAudio, SourcePool, SourceReference, VideoSource};
-pub use track::{Playlist, TRACK_COLORS, Track, TrackHeight, TrackKind};
+pub use track::{GRID_CELL_KEY, Playlist, TRACK_COLORS, Track, TrackHeight, TrackKind};
 
 pub use soundcraft_time as time;
 

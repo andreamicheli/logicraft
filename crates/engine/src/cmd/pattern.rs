@@ -306,7 +306,7 @@ fn rolling_bass() -> Pattern {
 
 // ---- commands ------------------------------------------------------------------------------
 
-fn create(e: &mut Engine, p: &Value) -> Result<Value> {
+pub(super) fn create(e: &mut Engine, p: &Value) -> Result<Value> {
     const CMD: &str = "pattern.create";
     let track = track_param(e, CMD, p, "track")?.ok_or_else(|| bad(CMD, "`track` required"))?;
     if !e.session().track(track).is_some_and(|t| t.kind.is_midi()) {

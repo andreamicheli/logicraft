@@ -1124,7 +1124,7 @@ fn designate_target(e: &mut Engine, p: &Value) -> Result<Value> {
     for t in &tracks {
         let Some(tr) = s.track(*t) else { continue };
         let i = index.unwrap_or(tr.active_playlist);
-        if i >= tr.playlists.len() {
+        if tr.playlists.get(i).is_none_or(soundcraft_model::Playlist::holds_cells) {
             return Err(bad(id, "no such playlist"));
         }
         s.edit.values.insert(format!("playlist.target.{}", t.0), i as f64);

@@ -40,7 +40,7 @@ impl Dialogs {
 
 /// The playlists no track plays, each with its track and its index there.
 fn unused(s: &Session) -> impl Iterator<Item = (&Track, usize, &Playlist)> {
-    s.tracks.iter().flat_map(|t| t.playlists.iter().enumerate().filter(|(i, _)| *i != t.active_playlist).map(move |(i, p)| (t, i, p)))
+    s.tracks.iter().flat_map(|t| t.playlists.iter().enumerate().filter(|(i, p)| *i != t.active_playlist && !p.holds_cells()).map(move |(i, p)| (t, i, p)))
 }
 
 /// Whether the unused playlists are still the ones listed. Two of a track can share a name, so one deleted meanwhile

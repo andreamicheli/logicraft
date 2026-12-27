@@ -26,6 +26,7 @@ pub(crate) mod event_more;
 pub mod extension;
 mod file;
 pub mod folder_block;
+mod grid;
 mod health;
 pub(crate) mod impulse;
 mod impulse_library;
@@ -252,6 +253,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(controls::specs());
         v.extend(pattern::specs());
         v.extend(loops::specs());
+        v.extend(grid::specs());
         #[cfg(test)]
         v.extend(panic_probe::specs());
         v
@@ -271,11 +273,14 @@ pub const WINDOW_ONLY: &[&str] = &["window.plugin", "window.plugin_close", "wind
 const STARTS_TRANSPORT: &[&str] =
     &["transport.play", "transport.toggle", "transport.record", "transport.half_speed", "transport.play_selection", "edit.play_timeline"];
 
+/// Commands that ask the Clip Grid's player for something. `grid.render` plays the grid without one.
+const PLAYS_GRID: &[&str] = &["grid.launch", "grid.trigger", "grid.launch_scene", "grid.stop", "grid.stop_all", "grid.activate", "grid.record"];
+
 /// Whether `id` does nothing without the open window: one of [`WINDOW_ONLY`], or a command that starts
 /// playback or recording. A caller without the window (the CLI, headless MCP) says so instead of calling
 /// it an unknown command or answering as if it had played; any other unknown id stays unknown.
 pub fn needs_window(id: &str) -> bool {
-    WINDOW_ONLY.contains(&id) || STARTS_TRANSPORT.contains(&id)
+    WINDOW_ONLY.contains(&id) || STARTS_TRANSPORT.contains(&id) || PLAYS_GRID.contains(&id)
 }
 
 // ---- enablement --------------------------------------------------------------------------

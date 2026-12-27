@@ -1,0 +1,132 @@
+//! The Clip Grid through its commands, without an audio device.
+
+use craft_audio::AudioBuffer;
+use serde_json::{Value, json};
+use soundcraft_engine::Engine;
+use soundcraft_engine::grid::{cell, scenes};
+use soundcraft_midi::{Note, Sequence};
+use soundcraft_model::{ClipId, Session, TrackId};
+use soundcraft_time::Range;
+
+/// A bar of 4/4 at 120 and 48 kHz.
+const BAR: i64 = 96_000;
+
+fn run(e: &mut Engine, id: &str, p: Value) -> Value {
+    e.execute(id, &p).unwrap_or_else(|err| panic!("{id} {p}: {err}"))
+}
+
+fn id(v: &Value, key: &str) -> u64 {
+    v[key].as_u64().unwrap_or_else(|| panic!("no {key} in {v}"))
+}
+
+/// A file with one bar of audio.
+fn wav(dir: &std::path::Path) -> String {
+    let wave = |f: f32| (0..BAR).map(|i| 0.3 * (i as f32 * f).sin()).collect::<Vec<f32>>();
+    let buf = AudioBuffer { sample_rate: 48_000, channels: vec![wave(0.013), wave(0.017)] };
+    let path = dir.join("bar 120bpm.wav");
+    std::fs::write(&path, craft_audio::encode(&buf, &craft_audio::EncodeOptions::default()).unwrap()).unwrap();
+    path.to_string_lossy().into_owned()
+}
+
+/// An engine with an audio track and an instrument track, each with a cell in the first scene: ids of track and cell.
+fn grid(dir: &std::path::Path) -> (Engine, [(u64, u64); 2]) {
+    let mut e = Engine::default();
+    let audio = run(&mut e, "grid.cell_from_file", json!({"path": wav(dir), "scene": 1}));
+    let keys = id(&run(&mut e, "loops.insert", json!({"path": midi(dir)})), "track");
+    let region = e.session().track(TrackId(keys)).unwrap().clips()[0].id;
+    let made = run(&mut e, "grid.cell_from_region", json!({"clip": region, "scene": 1, "move": true}));
+    (e, [(id(&audio, "track"), id(&audio, "clip")), (keys, made["cells"][0].as_u64().unwrap())])
+}
+
+/// A MIDI file of one bar with two notes.
+fn midi(dir: &std::path::Path) -> String {
+    let note = |pitch, start, length| Note { pitch, velocity: 100, release_velocity: 64, channel: 0, start, length };
+    let sequence = Sequence { notes: vec![note(60, 0, 480), note(64, 1920, 960)], ..Default::default() };
+    let smf = soundcraft_midi::Smf { tracks: vec![soundcraft_midi::SmfTrack { name: "Keys".into(), sequence }], ..Default::default() };
+    let bytes = soundcraft_midi::write_smf(&smf).unwrap();
+    let path = dir.join("notes.mid");
+    std::fs::write(&path, bytes).unwrap();
+    path.to_string_lossy().into_owned()
+}
+
+fn sound(s: &Session, end: i64) -> Vec<Vec<f32>> {
+    soundcraft_mix::render_range(s, Range::new(0, end), 512)
+}
+
+#[test]
+fn a_performance_written_to_the_tracks_sounds_as_it_was_played() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut e, [(audio, loop_), (keys, notes)]) = grid(dir.path());
+    let launches = json!([
+        {"at": BAR / 2, "scene": 1},
+        {"at": 2 * BAR + 7, "track": keys, "action": "stop", "quantize": "1/4"},
+        {"at": 3 * BAR + 11, "cell": notes, "quantize": "1/8"},
+        {"at": 4 * BAR + 100, "track": audio, "action": "stop", "quantize": "1/2"},
+    ]);
+    let out = dir.path().join("grid.wav").to_string_lossy().into_owned();
+    let played = run(&mut e, "grid.render", json!({"path": out, "start": 0, "end": 6 * BAR, "launches": launches}));
+    let starts: Vec<&Value> = played["events"].as_array().unwrap().iter().filter(|x| x["event"] == "start").collect();
+    assert_eq!(starts.iter().filter(|x| x["cell"] == loop_).map(|x| x["at"].as_i64().unwrap()).collect::<Vec<_>>(), [BAR], "on the next bar");
+    let (_, grid) = craft_audio::decode(&std::fs::read(&out).unwrap(), Some("wav")).unwrap();
+    assert!(sound(e.session(), 6 * BAR).iter().flatten().all(|x| *x == 0.0), "cells are not in the tracks area");
+
+    let made = run(&mut e, "grid.perform", json!({"start": 0, "end": 6 * BAR, "launches": launches}));
+    assert!(made["clips"].as_array().unwrap().len() > 4, "a region for each round: {made}");
+    let tracks = sound(e.session(), 6 * BAR);
+    // Where cells start and stop they fade for 4 ms, and the regions don't.
+    let stops: Vec<i64> = played["events"].as_array().unwrap().iter().map(|x| x["at"].as_i64().unwrap()).collect();
+    let near = |i: i64| stops.iter().any(|at| (at - 1..at + 400).contains(&i));
+    for (a, b) in grid.channels.iter().zip(&tracks) {
+        let differs = (0i64..).zip(a.iter().zip(b)).find(|(i, (a, b))| (**a - **b).abs() > 1e-4 && !near(*i));
+        assert_eq!(differs, None);
+        assert!(b.iter().any(|x| x.abs() > 0.05));
+    }
+    run(&mut e, "edit.undo", json!({}));
+    assert!(e.session().track(TrackId(audio)).unwrap().clips().is_empty(), "one step");
+}
+
+#[test]
+fn cells_are_saved_undone_and_edited_as_regions_are() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut e, [(audio, loop_), (keys, notes)]) = grid(dir.path());
+    let copy = id(&run(&mut e, "grid.cell_move", json!({"cell": notes, "scene": 3, "copy": true})), "clip");
+    run(&mut e, "grid.cell_set", json!({"cell": copy, "loop": false, "mode": "momentary", "quantize": "1/4", "bars": 2}));
+    run(&mut e, "clip.rename", json!({"clip": copy, "name": "Fill"}));
+    assert!(e.execute("grid.cell_move", &json!({"cell": copy, "scene": 1, "track": audio})).is_err(), "no notes on an audio track");
+    // No way to mistake the playlist of the cells for one of the user's.
+    assert!(e.execute("track.playlist_select", &json!({"track": keys, "index": 1})).is_err());
+    run(&mut e, "track.playlist_delete_unused", json!({"tracks": [keys, audio]}));
+
+    let saved = Session::from_json(&e.session().to_json().unwrap()).unwrap();
+    let (track, clip, settings) = cell(&saved, ClipId(copy)).unwrap();
+    assert_eq!((track.0, clip.name.as_str(), settings.scene, settings.looped), (keys, "Fill", 3, false));
+    let source = cell(&saved, ClipId(loop_)).unwrap().1.source().unwrap();
+    assert!(saved.source(source).is_some() && saved.clips_using(source).next().is_some(), "its audio stays in use");
+
+    let scene = id(&run(&mut e, "grid.scene_duplicate", json!({"scene": 3})), "scene");
+    assert_eq!(scenes(e.session()).iter().position(|x| x.id == scene), Some(3), "next to the one it copies");
+    run(&mut e, "grid.scene_remove", json!({"scene": 3}));
+    assert!(cell(e.session(), ClipId(copy)).is_none());
+    run(&mut e, "edit.undo", json!({}));
+    assert!(cell(e.session(), ClipId(copy)).is_some());
+    run(&mut e, "grid.cell_clear", json!({"cell": loop_}));
+    assert_eq!(e.session().track(TrackId(audio)).unwrap().playlists.len(), 1, "no empty playlist stays behind");
+}
+
+#[test]
+fn a_pattern_cell_plays_its_steps() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut e = Engine::default();
+    let track = id(&run(&mut e, "loops.insert", json!({"path": midi(dir.path())})), "track");
+    let clip = id(&run(&mut e, "grid.cell_new", json!({"track": track, "scene": 2, "kind": "pattern"})), "clip");
+    assert_eq!(e.session().tracks.len(), 1);
+    let row = run(&mut e, "pattern.get", json!({"clip": clip}))["rows"][0]["id"].clone();
+    run(&mut e, "pattern.set_steps", json!({"clip": clip, "steps": [{"row": row, "step": 0, "on": true}]}));
+    let made = run(&mut e, "grid.perform", json!({"start": 0, "end": 2 * BAR, "launches": [{"scene": 2}]}));
+    assert_eq!(made["clips"].as_array().unwrap().len(), 2);
+    assert!(sound(e.session(), BAR).iter().flatten().any(|x| x.abs() > 0.01));
+    // Without the app nothing plays, and the command says so.
+    let before = e.session_arc();
+    assert!(e.execute("grid.launch", &json!({"cell": clip})).is_err());
+    assert!(e.transport_requests.is_empty() && *before == *e.session());
+}

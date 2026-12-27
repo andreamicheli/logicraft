@@ -14,7 +14,7 @@ pub(crate) mod play;
 pub use feed::{GridAsk, GridEvent, GridEventKind, GridFeed, TrackState};
 
 /// The key of a cell's settings in its clip's [`Extensions`].
-pub const CELL_KEY: &str = "grid.cell";
+pub use soundcraft_model::GRID_CELL_KEY as CELL_KEY;
 /// The key of the grid's own settings in the session's [`Extensions`].
 pub const GRID_KEY: &str = "grid";
 
@@ -183,8 +183,7 @@ pub fn has_cells(kind: TrackKind) -> bool {
 
 /// The playlist of `t` that holds its cells.
 pub fn cell_playlist(t: &Track) -> Option<usize> {
-    let cells = |clips: &[Clip]| clips.iter().any(|c| c.extensions.contains_key(CELL_KEY));
-    t.playlists.iter().enumerate().find(|(i, p)| *i != t.active_playlist && cells(&p.clips)).map(|(i, _)| i)
+    t.playlists.iter().enumerate().find(|(i, p)| *i != t.active_playlist && p.holds_cells()).map(|(i, _)| i)
 }
 
 /// The cells of `t`.

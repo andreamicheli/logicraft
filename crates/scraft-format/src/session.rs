@@ -502,12 +502,20 @@ impl Session {
         self.markers.iter().find(|m| m.id == id)
     }
 
-    /// Find a clip anywhere (active playlists).
+    /// Find a clip anywhere (active playlists, and the cells of the Clip Grid).
     pub fn find_clip(&self, id: ClipId) -> Option<(TrackId, &Clip)> {
-        self.tracks.iter().find_map(|t| t.clips().iter().find(|c| c.id == id).map(|c| (t.id, c)))
+        self.tracks.iter().find_map(|t| t.clips().iter().find(|c| c.id == id).map(|c| (t.id, c))).or_else(|| self.find_cell(id))
+    }
+
+    fn find_cell(&self, id: ClipId) -> Option<(TrackId, &Clip)> {
+        let cell = |c: &&Clip| c.id == id && c.extensions.contains_key(crate::GRID_CELL_KEY);
+        self.tracks.iter().find_map(|t| t.playlists.iter().flat_map(|p| &p.clips).find(cell).map(|c| (t.id, c)))
     }
 
     pub fn find_clip_mut(&mut self, id: ClipId) -> Option<&mut Clip> {
+        if self.find_cell(id).is_some() {
+            return self.tracks.iter_mut().flat_map(|t| &mut t.playlists).find_map(|p| p.clip_mut(id));
+        }
         self.tracks.iter_mut().find_map(|t| t.playlist_mut().and_then(|p| p.clip_mut(id)))
     }
 
