@@ -25,9 +25,11 @@ pub mod io;
 #[cfg(test)]
 mod live;
 mod live_loop;
+pub mod loops;
 #[cfg(any(unix, windows))]
 pub use io::managed;
 pub mod no_input;
+pub mod pattern;
 pub mod plugin_catalog;
 pub mod plugin_scan;
 pub mod record_safe;
@@ -235,8 +237,21 @@ impl TransportRequest {
 #[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize)]
 pub struct TransportStatus {
     pub playing: bool,
+    /// A record pass is under way: from the start of its count-in on (see `count_in`).
     pub recording: bool,
     pub position: Samples,
+    /// The count-in of the record pass, while it plays: `position` stands still where the pass
+    /// starts, and nothing is recorded yet. `None` once recording has started, and otherwise.
+    pub count_in: Option<CountInStatus>,
+}
+
+/// How far the count-in of a record pass has got.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
+pub struct CountInStatus {
+    /// Bars of click it plays in all.
+    pub bars: u32,
+    /// Samples until recording, or its pre-roll, starts.
+    pub remaining: Samples,
 }
 
 /// Clipboard contents: per-track clip copies relative to the copied range start.
@@ -860,6 +875,13 @@ pub struct Engine {
     pub(crate) plugin_scan: plugin_scan::PluginScan,
     /// The app's settings folder ([`Engine::set_settings_dir`]).
     settings_dir: Option<std::path::PathBuf>,
+    /// The loop library ([`loops`]).
+    pub(crate) loops: loops::Library,
+    /// Set to stop a library scan ([`Engine::loop_scan_cancel`]).
+    loop_cancel: Arc<std::sync::atomic::AtomicBool>,
+    /// The rendered file `loops.preview` is playing.
+    #[cfg(any(unix, windows))]
+    loop_preview: Option<tempfile::TempPath>,
     /// The heights Zoom Toggle fits tracks to (see `shown_height`).
     pub(crate) zoom_fit: ZoomFit,
     /// The identity of a source's file as decoded at the file's own rate, kept for the audio it
@@ -1076,6 +1098,10 @@ impl Engine {
             plugin_marks: plugin_catalog::PluginMarks::default(),
             plugin_scan: plugin_scan::PluginScan::default(),
             settings_dir: None,
+            loops: loops::Library::default(),
+            loop_cancel: Arc::default(),
+            #[cfg(any(unix, windows))]
+            loop_preview: None,
             zoom_fit: ZoomFit::default(),
             file_audio: Default::default(),
             streamed_audio: Default::default(),
@@ -1125,6 +1151,7 @@ impl Engine {
         self.plugin_marks = plugin_catalog::PluginMarks::new(dir);
         self.plugin_marks.sync_saved_folders();
         disk_cache::load(dir);
+        self.loops = loops::Library::new(dir);
         self.settings_dir = Some(dir.to_path_buf());
     }
 
@@ -2142,7 +2169,13 @@ impl Engine {
                     || (self.transport_requests.len() != side_effects.2.len()
                         && !matches!(
                             id,
-                            "transport.rewind" | "transport.fast_forward" | "midi.audition" | "file.preview_audio" | "file.preview_stop"
+                            "transport.rewind"
+                                | "transport.fast_forward"
+                                | "midi.audition"
+                                | "file.preview_audio"
+                                | "file.preview_stop"
+                                | "loops.preview"
+                                | "loops.preview_stop"
                         ))
                 {
                     self.stopped_step_revision = None;
@@ -2159,6 +2192,10 @@ impl Engine {
                     self.zoom_fit.forget_gone(&before, &self.doc);
                 }
                 if spec.undoable && !Arc::ptr_eq(&before, &self.doc) {
+                    // Pattern regions keep their notes in step, or detach, within the same undo step.
+                    if pattern::follow(&before, &mut self.doc) {
+                        self.message(pattern::DETACHED_MESSAGE);
+                    }
                     let label = self.undo_name.take().unwrap_or(spec.label);
                     self.push_history(label, before, gens);
                 }

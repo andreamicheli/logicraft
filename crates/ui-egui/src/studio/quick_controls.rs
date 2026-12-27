@@ -2,11 +2,11 @@
 //! effects. The assignments live in the engine (`controls.*`); a knob's menu chooses what it drives, its range and
 //! its direction.
 
-use super::value::{Change, Spec, drag_value};
+use super::value::{Change, Spec, drag_value, tri_check};
 use crate::SoundApp;
 use crate::knob::Knob;
 use crate::theme::Tokens;
-use crate::widgets::{checkbox, show_focus};
+use crate::widgets::show_focus;
 use egui::{Align2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use serde_json::{Value, json};
 use soundcraft_dsp::{ParamInfo, Taper, Unit};
@@ -371,8 +371,8 @@ fn range_row(app: &mut SoundApp, ui: &mut Ui, track: &Track, d: &Dial, i: usize,
             }
         }
     });
-    let mut invert = x.invert;
-    if checkbox(ui, &mut invert, text("Invert")).changed() {
+    let name = crate::localized_format!("Invert {name}", name = x.name);
+    if let Some(invert) = tri_check(ui, ui.scope_id().with(("invert", i)), &name, text("Invert"), Some(x.invert)) {
         set(app, "invert", json!(invert));
         app.engine.end_merge();
     }

@@ -178,8 +178,8 @@ fn editor(app: &mut SoundApp, ui: &mut Ui, track: TrackId, fx: &MidiFx) {
     };
     ui.set_width(440.0);
     ui.horizontal(|ui| {
-        let mut on = !fx.bypass;
-        if crate::widgets::checkbox(ui, &mut on, text("On")).changed() {
+        let id = ui.scope_id().with(("midifx_on", fx.id));
+        if let Some(on) = super::value::tri_check(ui, id, text("On"), text("On"), Some(!fx.bypass)) {
             run(app, "midifx.bypass", json!({"track": track.0, "id": fx.id, "value": !on}));
         }
         ui.label(egui::RichText::new(text(ty.about)).font(crate::theme::regular(11.0)).color(t.text_dim));
@@ -216,8 +216,9 @@ fn menus(app: &mut SoundApp, ui: &mut Ui, track: TrackId, fx: &MidiFx, ty: &FxTy
                 }
                 FxValue::Switch { default } => {
                     ui.label(text(p.label));
-                    let mut on = fx.params.get(p.id).and_then(Value::as_bool).unwrap_or(default);
-                    if crate::widgets::checkbox(ui, &mut on, "").changed() {
+                    let now = fx.params.get(p.id).and_then(Value::as_bool).unwrap_or(default);
+                    let widget = ui.scope_id().with(("midifx_switch", fx.id, p.id));
+                    if let Some(on) = super::value::tri_check(ui, widget, text(p.label), "", Some(now)) {
                         set(app, track, fx.id, p.id, on.into());
                     }
                     ui.end_row();

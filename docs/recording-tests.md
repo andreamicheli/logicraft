@@ -141,10 +141,8 @@ Undo until the old take is whole again, and turn **Loop Record** and **Pre/Post-
 
 ## 6. Count-off
 
-**The whole test waits on [#1936](https://github.com/storytold/soundcraft/pull/1936)**: until then
-**Count Off** lights up, but recording starts at once. Skip this test if your build doesn't have it.
-
-Click **Count Off** in the toolbar so it lights up. It says "2 bars" next to it.
+Click **Count Off** in the toolbar so it lights up. It says "2 bars" next to it. The count-off clicks
+whether or not **Click** is ticked.
 
 | Do | You should see and hear |
 |---|---|
@@ -152,8 +150,9 @@ Click **Count Off** in the toolbar so it lights up. It says "2 bars" next to it.
 | 2. Say "early" during the count-off, then "new" when it starts moving. | Recording starts at bar 4, right after the second bar of click. |
 | 3. Stop at about bar 6, click at bar 3, play, and stop. | The new clip starts at bar 4. "Early" isn't in it. |
 | 4. Undo once. Click at bar 4, press Record, and stop during the count-off. | A message says nothing was recorded. The track hasn't changed. |
+| 5. Tick **Loop Record**, select bars 4 to 6, press Record, and stop in the third round. | One count-off, before the first round only. No take holds any of it. |
 
-Turn **Count Off** off.
+Undo, then turn **Loop Record** and **Count Off** off.
 
 ## 7. Record over a locked clip
 

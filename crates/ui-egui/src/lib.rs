@@ -705,6 +705,8 @@ pub struct SoundApp {
     pub plugin_manager: plugin_manager::PluginManager,
     /// The Plugin Browser's filters, cards and keyboard place.
     pub plugin_browser: plugin_browser::PluginBrowser,
+    /// The Studio layout's Loop Browser.
+    pub(crate) loop_browser: studio::loop_browser::Browser,
     pub plugin_slot: plugin_slot::SlotPanel,
     /// The Workspace window's chosen file and the one being listened to.
     pub workspace: panels::workspace::WorkspacePanel,
@@ -723,6 +725,10 @@ pub struct SoundApp {
     /// MIDI take (and its preview while the pass records) starts that much earlier: MIDI is
     /// placed where it was heard.
     record_heard_lag: Samples,
+    /// The count-in the record pass began with, until recording starts. The pass runs from its
+    /// start ([`soundcraft_mix::CountIn::start`], `record_start`) as from a pre-roll, while the
+    /// transport shows the place it counts in to.
+    count_in: Option<soundcraft_mix::CountIn>,
     /// Punch range to trim the take to (pre/post-roll recordings), or the loop range the passes
     /// start at when loop recording.
     punch: Option<Range>,

@@ -30,17 +30,20 @@ pub(crate) mod impulse;
 mod impulse_library;
 mod insert_sections;
 mod instrument;
+pub(crate) mod loops;
 mod merge_strip;
 mod midi;
 pub(crate) mod midi_clipboard;
 mod midi_overlaps;
 mod midi_range;
+mod midi_roll;
 mod midi_set;
 mod midifx;
 mod mix;
 pub(crate) mod more_util;
 mod options;
 mod param_key;
+mod pattern;
 mod plugin_params;
 mod plugin_presets;
 mod plugin_state;
@@ -114,6 +117,7 @@ pub(crate) use midi::sort_edited_notes;
 pub use midi::{
     MAX_FRET, MidiEditorTool, MidiEditorView, STANDARD_TUNING, fret_pitch, midi_editor_note_names, midi_reference_tracks, scientific_note_name,
 };
+pub use midi_roll::ctrl_kind;
 pub use mix::{DEFAULT_GROUP_ATTRIBUTES, GROUP_ATTRIBUTES, GroupAttribute, group_members};
 
 pub(crate) use edit::remember_selection;
@@ -214,6 +218,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(midi_clipboard::specs());
         v.extend(midi_overlaps::specs());
         v.extend(midi_set::specs());
+        v.extend(midi_roll::specs());
         v.extend(steps::specs());
         v.extend(view_more::specs());
         v.extend(track_more::specs());
@@ -243,6 +248,8 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(midifx::specs());
         v.extend(track_icon::specs());
         v.extend(controls::specs());
+        v.extend(pattern::specs());
+        v.extend(loops::specs());
         #[cfg(test)]
         v.extend(panic_probe::specs());
         v

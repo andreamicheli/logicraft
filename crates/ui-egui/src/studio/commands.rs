@@ -34,8 +34,13 @@ pub(crate) fn params_doc(id: &str) -> Option<&'static str> {
             "{all?: bool, kind?: \"audio\"|\"instrument\"|\"midi\"|\"aux\"|\"master\"|\"other\", value?: bool} — what the mixer pane shows"
         }
         "studio.midifx_window" => "{track, id, open?: true} — the editor window of a MIDI effect",
+        "studio.roll" => concat!(
+            "{tab?: \"piano_roll\"|\"step_sequencer\"|\"score\", tool?, command_tool?: \"pointer\"|\"pencil\"|\"eraser\"|\"scissors\"|\"glue\"|\"velocity\", ",
+            "snap?: \"smart\"|\"bar\"|\"beat\"|\"division\"|\"ticks\"|\"off\", zoom_x?, zoom_y?, inspector?, lane?, lane_open?, quantize_grid?, strength?, swing?, ",
+            "root?, scale?} — the editors under the tracks; `{}` reads them. Reply: the settings"
+        ),
         "studio.cycle_selection" | "studio.tool_menu" | "studio.split" | "studio.loop_regions" => "{}",
-        _ => return None,
+        _ => return super::loop_browser::params_doc(id),
     })
 }
 
@@ -61,7 +66,8 @@ pub(crate) fn run(app: &mut SoundApp, id: &str, p: &Value) -> Option<Result<Valu
         "studio.midifx_window" => midifx_window(app, p),
         "studio.mixer_filter" => mixer_filter(app, p),
         "studio.editor" => editor(app, p),
-        _ => return None,
+        "studio.roll" => super::editors::command(app, p),
+        _ => return super::loop_browser::run(app, id, p),
     })
 }
 
@@ -233,7 +239,11 @@ fn editor(app: &mut SoundApp, p: &Value) -> Result<Value, String> {
     let editors = Pane::Bottom(super::state::Bottom::Editors);
     let open = app.ui.studio.shows(editors);
     let now = app.run("midi.editor_view", json!({}))?;
-    let same = p.get("view").is_none_or(|v| now.get("view") == Some(v));
+    // A tab over the views (Score) is another view: asking for one from it shows that one.
+    let same = p.get("view").is_none_or(|v| now.get("view") == Some(v)) && !(p.get("view").is_some() && app.ui.studio.editor.score);
+    if p.get("view").is_some() {
+        app.ui.studio.editor.score = false;
+    }
     if let Some(view) = p.get("view").filter(|_| !same) {
         app.run("midi.editor_view", json!({"view": view}))?;
     }

@@ -1,0 +1,75 @@
+# Personal build for an Intel Mac, with no signing secrets: an ad-hoc signed x86_64 SoundCraft.app
+# and soundcraft-cli, kept as a run artifact. See docs/studio/mac-build.md.
+name: Mac app
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer run of the same branch cancels the older one: only the latest build is wanted.
+concurrency:
+  group: mac-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac-app:
+    name: macOS x86_64 (ad-hoc signed)
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: 0
+      RUST_BACKTRACE: 1
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: rust
+        uses: storytold/craft-common-actions/actions/rust-channel@main
+        with:
+          targets: x86_64-apple-darwin
+      - uses: step-security/dtolnay-rust-toolchain@b359fd585504ce357228f3cd44e1f2b184083459 # v1.0.1
+        with:
+          toolchain: ${{ steps.rust.outputs.toolchain }}
+          targets: ${{ steps.rust.outputs.targets }}
+          components: ${{ steps.rust.outputs.components }}
+      # With no MACOS_SIGN_IDENTITY, package.sh signs ad hoc, with the hardened runtime and the
+      # entitlements (packaging/macos/entitlements.plist) that let third-party plugins load.
+      - name: Build and package
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/mac-app-target
+          DIST: ${{ runner.temp }}/mac-app-dist
+        run: bash packaging/macos/package.sh --arch x86_64
+      - name: Collect the app and the CLI
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/mac-app-target/macos-package"
+          stage="$RUNNER_TEMP/soundcraft-mac-x86_64"
+          mkdir -p "$stage"
+          ditto "$work/SoundCraft.app" "$stage/SoundCraft.app"
+          ditto "$work"/soundcraft-cli-*-macos-x86_64 "$stage/cli"
+          for signed in "$stage/SoundCraft.app" "$stage/SoundCraft.app/Contents/MacOS/soundcraft-cli" "$stage/cli/soundcraft-cli"; do
+            codesign --verify --strict "$signed"
+            entitlements="$(codesign -d --entitlements - --xml "$signed")"
+            case "$entitlements" in
+              *com.apple.security.cs.disable-library-validation*) ;;
+              *) echo "$signed lacks the plugin-loading entitlement" >&2; exit 1 ;;
+            esac
+          done
+          ditto -c -k --keepParent "$stage" "$RUNNER_TEMP/soundcraft-mac-x86_64.zip"
+      - name: Keep the build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: soundcraft-mac-x86_64
+          path: ${{ runner.temp }}/soundcraft-mac-x86_64.zip
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0

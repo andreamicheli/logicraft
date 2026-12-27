@@ -41,13 +41,13 @@ pub use import::{
 };
 #[cfg(test)]
 pub(crate) use import::{ImportLimit, WHOLE_READS};
-pub(crate) use import::{MAX_IMPORT_SAMPLES, Placed, at_rate, new_track_format, place_decoded, stamp_at_rate};
+pub(crate) use import::{MAX_IMPORT_SAMPLES, Placed, at_rate, new_track_format, place_buffer, place_decoded, stamp_at_rate};
 #[cfg(any(unix, windows))]
 pub use import::{decode_into, decode_link};
 pub use midi::{export_midi, import_midi_bytes};
 pub use midi_take::{
     MAX_MIDI_TAKE_EVENTS, MidiPass, MidiRecordInput, MidiTake, MidiTakeBuilder, MidiTakeEvent, add_midi_recording, add_midi_recording_from,
-    midi_record_inputs, records_midi,
+    capture_midi_performance, midi_record_inputs, records_midi,
 };
 pub use open::{LoadedSession, OpenProgress, OpenRequest};
 #[cfg(test)]
@@ -703,6 +703,37 @@ impl<S: craft_audio::ByteSource> craft_audio::ByteSource for FileStart<S> {
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<()> {
         self.0.read_at(offset, buf)
     }
+}
+
+/// One entry of a folder [`folder_entries`] lists.
+pub(crate) struct FolderEntry {
+    pub path: PathBuf,
+    pub name: String,
+    /// A folder itself, not a link to one.
+    pub is_dir: bool,
+}
+
+/// The entries of the folder at `path`, which must be inside the automation read root when there
+/// is one.
+pub(crate) fn folder_entries(path: &Path) -> Result<impl Iterator<Item = FolderEntry> + use<>> {
+    crate::file_access::check_read(path).map_err(EngineError::Io)?;
+    let list = std::fs::read_dir(path).map_err(|err| EngineError::Io(format!("{}: {err}", path.display())))?;
+    Ok(list.filter_map(|entry| {
+        let entry = entry.ok()?;
+        let is_dir = entry.file_type().ok()?.is_dir();
+        Some(FolderEntry { path: entry.path(), name: entry.file_name().to_string_lossy().into_owned(), is_dir })
+    }))
+}
+
+/// The folder at `path` with its links followed, inside the automation read root when there is one.
+pub(crate) fn real_folder(path: &Path) -> Result<PathBuf> {
+    crate::file_access::check_read(path).map_err(EngineError::Io)?;
+    let err = |err: std::io::Error| EngineError::Io(format!("{}: {err}", path.display()));
+    let real = std::fs::canonicalize(path).map_err(err)?;
+    if !real.is_dir() {
+        return Err(EngineError::Io(format!("{}: not a folder", path.display())));
+    }
+    Ok(crate::file_access::plain(real))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
