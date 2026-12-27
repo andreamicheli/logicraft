@@ -20,17 +20,31 @@ Interface Layout) switches between it and the Edit and Mix windows. Code: `crate
 | Commands without parameters that keys and menus run, and those on tracks, cycle and zoom | `studio/actions.rs` |
 | The main menu bar | `studio/menus.rs` |
 | How a region is drawn | `studio/regions.rs` |
-| Inspector: region, track, two channel strips | `studio/inspector.rs` |
+| Inspector: the sections above and the two channel strips below | `studio/inspector.rs` |
+| Region section, track section, track icons | `studio/region_inspector.rs`, `studio/track_inspector.rs`, `studio/track_icons.rs` |
+| Draggable numbers, tri-state boxes and menus of the inspector | `studio/value.rs` |
+| The channel strip, shared by the inspector and the mixer pane | `studio/strip.rs` |
+| MIDI effect slots and editor windows | `studio/midifx_ui.rs` |
 | Library | `studio/library.rs` |
-| Quick Controls, Mixer, Editors | `studio/bottom.rs` |
+| Hosts the bottom pane, Editors | `studio/bottom.rs` |
+| Quick Controls, Mixer | `studio/quick_controls.rs`, `studio/mixer.rs` |
 | List Editors, Notes, Loop Browser, File Browser | `studio/right.rs` |
 | Keys | `studio/keys.rs` |
 | Shared controls, icons | `studio/controls.rs`, `studio/icons.rs` |
 | Colours | `Tokens::STUDIO_DARK`, `Tokens::STUDIO_LIGHT`, `StudioColours`, `RegionColours` in `theme.rs` |
 
 Lanes, waveforms, hit-testing, scrolling and drags are the Edit window's: `edit_window::timeline` draws both layouts, and
-asks `studio::on(app)` where they differ. The mixer (`mix_window::content`, `single_strip`) and the MIDI editor are hosted
-as they are.
+asks `studio::on(app)` where they differ. The MIDI editor is hosted as it is. The Studio strips (`studio/strip.rs`)
+are their own, built from the Classic mixer's slots, faders and menus; the Classic mixer is unchanged.
+
+## Commands the panes add
+
+- `track.icon {tracks?, icon|null}` — the icon a track shows.
+- `controls.get|set_value|map|unmap|reset` — the Quick Controls knobs of a track. A knob drives up to eight plugin
+  parameters, each over its own range and direction. A track with no assignments of its own gets a default map built from
+  its plugins (`crates/engine/src/cmd/controls.rs`). Turning a knob does not record automation: the app records only
+  volume and send rides.
+- `studio.midifx_window {track, id, open}` and `studio.mixer_filter {all?, kind?, value?}` — view state of this layout.
 
 ## How it behaves
 

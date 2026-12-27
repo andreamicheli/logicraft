@@ -202,7 +202,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Create...",
             ["Edit", "Fades"],
             Some("Cmd+F"),
-            "{shape?: linear|equal power|s-curve|exponential|logarithmic, tracks?, start?, end?} or {clip: id, side: in|out, length: samples, shape?, curvature?: -1..1}",
+            "{shape?: linear|equal power|s-curve|exponential|logarithmic, tracks?, start?, end?} or {clip: id, side: in|out, length: samples, shape?, curvature?: -1..1} or {clip, side, remove: true}",
             has_range,
             fades_create
         ),
@@ -1273,11 +1273,19 @@ fn fades_create(e: &mut Engine, p: &Value) -> Result<Value> {
             Some("out") => false,
             _ => return Err(bad("edit.fades_create", "side must be in or out")),
         };
-        let length = p
-            .get("length")
-            .and_then(Value::as_i64)
-            .filter(|len| *len > 0)
-            .ok_or_else(|| bad("edit.fades_create", "length must be a positive sample count"))?;
+        // Without a length, `remove` takes the clip's fade on that side away.
+        let remove = p.get("remove").is_some_and(|v| v.as_bool() == Some(true));
+        if remove && p.get("length").is_some() {
+            return Err(bad("edit.fades_create", "`remove` takes no length"));
+        }
+        let length = if remove {
+            0
+        } else {
+            p.get("length")
+                .and_then(Value::as_i64)
+                .filter(|len| *len > 0)
+                .ok_or_else(|| bad("edit.fades_create", "length must be a positive sample count"))?
+        };
         let (_, clip) = e.session().find_clip(id).ok_or_else(|| bad("edit.fades_create", "clip not found"))?;
         let available = clip.length.min(clip.end().saturating_sub(clip.start));
         if available <= 0 {
@@ -1658,6 +1666,18 @@ mod tests {
             assert!(e.redo());
             assert_eq!(e.session(), &expected);
         }
+    }
+
+    #[test]
+    fn a_targeted_fade_is_removed_without_touching_the_other_side() {
+        let mut e = crate::demo::demo_engine();
+        let id = e.session().track_by_name("Kick").unwrap().clips()[0].id;
+        for side in ["in", "out"] {
+            e.execute("edit.fades_create", &json!({"clip": id.0, "side": side, "length": 100})).unwrap();
+        }
+        e.execute("edit.fades_create", &json!({"clip": id.0, "side": "in", "remove": true})).unwrap();
+        let clip = e.session().find_clip(id).unwrap().1;
+        assert!(clip.fade_in.len == 0 && clip.fade_out.len > 0);
     }
 
     #[test]

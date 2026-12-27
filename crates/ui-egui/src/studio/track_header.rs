@@ -2,7 +2,6 @@
 //! Edit window's header and the mixer do.
 
 use super::controls::{Level, letter, level_slider};
-use super::icons;
 use crate::SoundApp;
 use crate::edit_window::{click_track, folder_depth, in_edit_window, shown_automation, track_context_menu};
 use crate::theme::Tokens;
@@ -47,7 +46,7 @@ pub(crate) fn show(app: &mut SoundApp, ui: &mut Ui, track: &Track, head: Rect, s
     let side = (head.height() - 10.0).clamp(14.0, 42.0);
     let plate = Rect::from_center_size(pos2(x + side * 0.5, head.center().y), vec2(side, side));
     p.rect_filled(plate, 6.0, t.studio.icon_plate);
-    icons::draw(&p, plate.shrink(side * 0.14), icons::of_track(track), crate::theme::rgb(track.color).lerp_to_gamma(t.text, 0.35));
+    super::track_icons::draw_for(&p, plate.shrink(side * 0.14), track, crate::theme::rgb(track.color).lerp_to_gamma(t.text, 0.35));
     x = plate.max.x + 9.0;
 
     let right = head.max.x - 10.0;
