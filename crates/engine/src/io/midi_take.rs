@@ -648,10 +648,65 @@ pub fn add_midi_recording_from(
             .filter(|(_, _, seq, _)| !seq.notes.is_empty() || !seq.ctrls.is_empty())
             .collect()
     };
+    let mode = crate::takes::midi_mode(e);
+    // With take folders each round of a loop is a take of its own.
+    let looped = matches!(pass, MidiPass::Loop { .. }) && events.iter().any(|ev| ev.status == MidiTakeEvent::WRAP);
     for (tid, name, seq, played) in takes {
+        if mode == crate::takes::MidiMode::Folder {
+            let rounds: Vec<Sequence> = match inputs.iter().find(|i| i.track == tid) {
+                Some(input) if looped => events
+                    .split(|ev| ev.status == MidiTakeEvent::WRAP)
+                    .map(|round| {
+                        let s = e.session();
+                        let mut seq = recorded_sequence(s, input, range, MidiPass::Linear, round, devices);
+                        if let Some(opts) = &input.quantize {
+                            input_quantized(s, range, opts, &mut seq);
+                        }
+                        seq
+                    })
+                    .filter(|seq| !seq.notes.is_empty() || !seq.ctrls.is_empty())
+                    .collect(),
+                _ => vec![seq.clone()],
+            };
+            let s = e.session_mut();
+            let takes: Vec<Vec<Clip>> =
+                rounds.into_iter().map(|seq| vec![Clip::midi(s.new_clip_id(), name.as_str(), range.start, range.len(), seq)]).collect();
+            if let Some(clips) = super::record::fold_takes(s, tid, &takes) {
+                out.clips.extend(clips);
+                continue;
+            }
+        }
         let s = e.session_mut();
+        let under: Vec<Range> = s
+            .track(tid)
+            .map_or_else(Vec::new, |t| t.clips().iter().filter(|c| c.range().overlaps(&range) && !c.is_audio()).map(Clip::range).collect());
         let cid = s.new_clip_id();
-        crate::edit::place_clip(s, tid, Clip::midi(cid, name, range.start, range.len(), seq));
+        let clip = Clip::midi(cid, name, range.start, range.len(), seq);
+        match mode {
+            crate::takes::MidiMode::Merge if !under.is_empty() => {
+                let whole = under.iter().fold(range, |a, b| Range::new(a.start.min(b.start), a.end.max(b.end)));
+                if let Some(pl) = s.track_mut(tid).and_then(|t| t.playlist_mut()) {
+                    pl.clips.push(clip);
+                    pl.sort();
+                }
+                crate::edit::consolidate_midi(s, tid, whole);
+                let merged = s.track(tid).and_then(|t| t.clips().iter().find(|c| c.range() == whole)).map(|c| c.id);
+                out.clips.extend(merged);
+                continue;
+            }
+            crate::takes::MidiMode::NewTrack if !under.is_empty() => {
+                let Some(at) = s.tracks.iter().position(|t| t.id == tid) else { continue };
+                let Some(mut track) = s.tracks.get(at).cloned() else { continue };
+                track.id = TrackId(s.alloc());
+                track.name = crate::takes::take_track_name(s, &track.name);
+                track.playlists = vec![soundcraft_model::Playlist { name: track.name.clone(), clips: vec![clip] }];
+                track.active_playlist = 0;
+                track.automation.clear();
+                track.mixer.record_arm = false;
+                s.tracks.insert(at + 1, track);
+            }
+            _ => crate::edit::place_clip(s, tid, clip),
+        }
         if let Some(played) = played {
             s.midi_originals.insert(cid.0, played);
         }

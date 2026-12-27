@@ -949,6 +949,8 @@ fn import_session_data(e: &mut Engine, p: &Value) -> Result<Value> {
                     s.midi_originals.insert(c.id.0, played.clone());
                 }
                 effects.give(s, c.id);
+                // The takes of a folder stay with the session they were recorded in.
+                c.extensions.remove(crate::takes::PART_KEY);
                 if let ClipContent::Audio { source, .. } = &mut c.content
                     && let Some(n) = map.get(&source.0)
                 {

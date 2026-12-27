@@ -1,0 +1,208 @@
+use std::path::PathBuf;
+
+use craft_audio::{AudioBuffer, BitDepth, EncodeFormat, EncodeOptions};
+use serde_json::{Value, json};
+use soundcraft_model::{ClipId, TrackId};
+use soundcraft_time::Range;
+
+use crate::Engine;
+use crate::takes;
+
+fn dir(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("sc-takes-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// A take file holding `level` throughout, so what plays says which take it is.
+fn take_file(dir: &std::path::Path, name: &str, level: f32, frames: usize) -> PathBuf {
+    let path = dir.join(format!("{name}.wav"));
+    let buf = AudioBuffer { sample_rate: 48_000, channels: vec![vec![level; frames]] };
+    let opts = EncodeOptions::new(EncodeFormat::Wav).with_bit_depth(BitDepth::Float32);
+    std::fs::write(&path, craft_audio::encode(&buf, &opts).unwrap()).unwrap();
+    path
+}
+
+/// An audio track that records into take folders, with no crossfade so levels are exact.
+fn session() -> (Engine, TrackId) {
+    let mut e = Engine::default();
+    let t = e.execute("track.new", &json!({"name": "Vox", "kind": "audio", "format": "mono"})).unwrap()["tracks"][0].as_u64().unwrap();
+    e.execute("take.preferences", &json!({"audio": "folder", "midi": "folder", "crossfade_ms": 0})).unwrap();
+    (e, TrackId(t))
+}
+
+fn record(e: &mut Engine, t: TrackId, start: i64, file: PathBuf) {
+    crate::io::add_recording(e, start, vec![(t, file)], None);
+}
+
+/// The level heard at each of `at`: the parts that cover it, summed with their fades.
+fn heard(e: &Engine, t: TrackId, at: &[i64]) -> Vec<f32> {
+    let s = e.session();
+    at.iter()
+        .map(|&x| {
+            s.track(t)
+                .unwrap()
+                .clips()
+                .iter()
+                .filter(|c| !c.muted && c.range().contains(x))
+                .map(|c| {
+                    let audio = s.pool.get(c.source().unwrap()).unwrap();
+                    let i = (c.source_offset() + x - c.start) as usize;
+                    audio.channel(0).unwrap()[i] * c.gain_at(x - c.start)
+                })
+                .sum::<f32>()
+        })
+        .map(|v| (v * 100.0).round() / 100.0)
+        .collect()
+}
+
+fn folder(e: &mut Engine) -> Value {
+    let all = e.execute("take.get", &json!({})).unwrap();
+    assert_eq!(all["folders"].as_array().unwrap().len(), 1, "{all}");
+    all["folders"][0].clone()
+}
+
+fn clip(e: &mut Engine) -> u64 {
+    folder(e)["clip"].as_u64().unwrap()
+}
+
+#[test]
+fn recording_again_stacks_takes_and_a_swipe_comps_them() {
+    let d = dir("swipe");
+    let (mut e, t) = session();
+    record(&mut e, t, 0, take_file(&d, "one", 0.2, 48_000));
+    assert!(e.execute("take.get", &json!({})).unwrap()["folders"].as_array().unwrap().is_empty(), "one take is a region");
+    record(&mut e, t, 0, take_file(&d, "two", 0.6, 48_000));
+    assert_eq!(folder(&mut e)["takes"].as_array().unwrap().len(), 2);
+    assert_eq!(heard(&e, t, &[100, 24_000]), [0.6, 0.6], "the newest take plays");
+
+    let c = clip(&mut e);
+    e.execute("comp.set", &json!({"clip": c, "take": 1, "from": 10_000, "to": 20_000})).unwrap();
+    assert_eq!(heard(&e, t, &[100, 15_000, 24_000]), [0.6, 0.2, 0.6]);
+    let c = clip(&mut e);
+    e.execute("comp.save", &json!({"clip": c, "name": "Verse"})).unwrap();
+    // The join moves, and the saved comp comes back.
+    e.execute("comp.move_edge", &json!({"clip": c, "at": 20_000, "to": 30_000})).unwrap();
+    assert_eq!(heard(&e, t, &[25_000]), [0.2]);
+    let c = clip(&mut e);
+    e.execute("comp.select", &json!({"clip": c, "name": "Verse"})).unwrap();
+    assert_eq!(heard(&e, t, &[15_000, 25_000]), [0.2, 0.6]);
+
+    // Muting a take silences its stretches and keeps the comp.
+    let c = clip(&mut e);
+    e.execute("take.mute", &json!({"clip": c, "take": 1})).unwrap();
+    assert_eq!(heard(&e, t, &[15_000, 25_000]), [0.0, 0.6]);
+    let c = clip(&mut e);
+    e.execute("take.mute", &json!({"clip": c, "take": 1})).unwrap();
+    assert_eq!(heard(&e, t, &[15_000]), [0.2]);
+    // Deleting it hands its stretch to the take that is left.
+    let c = clip(&mut e);
+    e.execute("take.delete", &json!({"clip": c, "take": 1})).unwrap();
+    assert_eq!(heard(&e, t, &[15_000, 25_000]), [0.6, 0.6]);
+    // Each of those was one undo step.
+    e.undo();
+    assert_eq!(heard(&e, t, &[15_000]), [0.2]);
+    let _ = std::fs::remove_dir_all(d);
+}
+
+#[test]
+fn crossfaded_joins_play_the_same_in_a_bounce() {
+    let d = dir("bounce");
+    let (mut e, t) = session();
+    e.execute("take.preferences", &json!({"crossfade_ms": 100})).unwrap();
+    record(&mut e, t, 0, take_file(&d, "one", 0.2, 48_000));
+    record(&mut e, t, 0, take_file(&d, "two", 0.6, 48_000));
+    let c = clip(&mut e);
+    e.execute("comp.set", &json!({"clip": c, "take": 1, "from": 24_000})).unwrap();
+    let parts = e.session().track(t).unwrap().clips().to_vec();
+    assert_eq!(parts.len(), 2);
+    assert!(parts[0].end() > parts[1].start, "the takes overlap at the join");
+    let points = [1_000, 23_000, 24_000, 25_000, 40_000];
+    let want = heard(&e, t, &points);
+    assert!(want[2] > 0.2 && want[2] < 0.9, "the join blends: {want:?}");
+    let mix = soundcraft_mix::render_range(e.session(), Range::new(0, 48_000), 512);
+    // Relative to a point of take 1 alone, whatever the mixer's gain.
+    let at = |i: i64| mix[0][i as usize];
+    let gain = at(1_000) / want[0];
+    for (p, w) in points.iter().zip(&want) {
+        assert!((at(*p) / gain - w).abs() < 0.02, "at {p}: {} not {w}", at(*p) / gain);
+    }
+    let _ = std::fs::remove_dir_all(d);
+}
+
+#[test]
+fn a_folder_moves_splits_and_copies_like_a_region() {
+    let d = dir("move");
+    let (mut e, t) = session();
+    record(&mut e, t, 0, take_file(&d, "one", 0.2, 48_000));
+    record(&mut e, t, 0, take_file(&d, "two", 0.6, 48_000));
+    let c = clip(&mut e);
+    e.execute("comp.set", &json!({"clip": c, "take": 1, "from": 10_000, "to": 20_000})).unwrap();
+    // Moving every region of it moves the folder; swiping it afterwards works where it now is.
+    let ids: Vec<u64> = folder(&mut e)["clips"].as_array().unwrap().iter().filter_map(Value::as_u64).collect();
+    e.execute("arrange.move", &json!({"clips": ids, "by": 96_000})).unwrap();
+    assert_eq!(heard(&e, t, &[111_000, 120_000]), [0.2, 0.6]);
+    assert_eq!(folder(&mut e)["start"], 96_000);
+    // A copy is a folder of its own: comping it leaves the first alone.
+    let moved = folder(&mut e)["clips"].clone();
+    e.execute("arrange.move", &json!({"clips": moved, "by": 96_000, "copy": true})).unwrap();
+    let all = e.execute("take.get", &json!({})).unwrap()["folders"].clone();
+    assert_eq!(all.as_array().unwrap().len(), 2, "{all}");
+    let copy = all[1]["clip"].as_u64().unwrap();
+    e.execute("comp.use", &json!({"clip": copy, "take": 1})).unwrap();
+    assert_eq!(heard(&e, t, &[120_000, 216_000]), [0.6, 0.2]);
+    // Trimming the front of a region keeps it in its folder.
+    let first = all[0]["clip"].as_u64().unwrap();
+    e.execute("arrange.resize", &json!({"clip": first, "edge": "start", "to": 100_000})).unwrap();
+    let after = takes::instances(e.session(), t);
+    assert_eq!(after.len(), 2, "{after:?}");
+    assert_eq!(after[0].origin, 96_000);
+    let _ = std::fs::remove_dir_all(d);
+}
+
+#[test]
+fn loop_passes_become_takes_and_flatten_merge_keeps_the_sound() {
+    let d = dir("loop");
+    let (mut e, t) = session();
+    // Two passes of 24,000 samples, the first quiet and the second loud.
+    let path = d.join("loop.wav");
+    let data = [vec![0.2f32; 24_000], vec![0.6f32; 24_000]].concat();
+    let buf = AudioBuffer { sample_rate: 48_000, channels: vec![data] };
+    std::fs::write(&path, craft_audio::encode(&buf, &EncodeOptions::new(EncodeFormat::Wav).with_bit_depth(BitDepth::Float32)).unwrap()).unwrap();
+    crate::io::add_recording(&mut e, 0, vec![(t, path)], Some(24_000));
+    assert_eq!(folder(&mut e)["takes"].as_array().unwrap().len(), 2);
+    assert_eq!(e.session().track(t).unwrap().playlists.len(), 1);
+    let c = clip(&mut e);
+    e.execute("comp.set", &json!({"clip": c, "take": 1, "to": 12_000})).unwrap();
+    let want = heard(&e, t, &[100, 20_000]);
+    assert_eq!(want, [0.2, 0.6]);
+    let c = clip(&mut e);
+    e.execute("take.flatten_merge", &json!({"clip": c})).unwrap();
+    assert_eq!(e.session().track(t).unwrap().clips().len(), 1);
+    assert_eq!(heard(&e, t, &[100, 20_000]), want);
+    let _ = std::fs::remove_dir_all(d);
+}
+
+#[test]
+fn packing_and_unpacking_regions() {
+    let d = dir("pack");
+    let (mut e, t) = session();
+    e.execute("take.preferences", &json!({"audio": "playlists"})).unwrap();
+    record(&mut e, t, 0, take_file(&d, "one", 0.2, 48_000));
+    let first = e.session().track(t).unwrap().clips()[0].id;
+    // A second region over the first, put there as a move would.
+    let mut second = e.session().track(t).unwrap().clips()[0].clone();
+    second.id = e.session_mut().new_clip_id();
+    second.start = 24_000;
+    let ids = [first, second.id];
+    e.session_mut().track_mut(t).unwrap().playlist_mut().unwrap().clips.push(second);
+    e.execute("take.pack", &json!({"clips": ids.map(|c: ClipId| c.0)})).unwrap();
+    let f = folder(&mut e);
+    assert_eq!(f["takes"].as_array().unwrap().len(), 2);
+    assert_eq!((f["start"].as_i64(), f["end"].as_i64()), (Some(0), Some(72_000)));
+    let c = clip(&mut e);
+    let made = e.execute("take.unpack", &json!({"clip": c})).unwrap()["tracks"].as_array().unwrap().len();
+    assert_eq!(made, 2);
+    let _ = std::fs::remove_dir_all(d);
+}

@@ -37,6 +37,7 @@ pub mod record_safe;
 pub mod recovery;
 pub mod score;
 mod selection_repeat;
+pub mod takes;
 mod undo_options;
 
 use serde_json::{Value, json};
@@ -764,6 +765,9 @@ pub struct Engine {
     /// clock. The window sets it; the CLI, headless MCP and tests leave it false, and
     /// `midi.audition` then says that nothing was sent.
     pub live_audio: bool,
+    /// Recording over a region makes a take folder unless the session says otherwise. The window
+    /// sets it in the layout that shows folders.
+    pub prefers_take_folders: bool,
     /// That output has stopped asking for audio, and has not asked since: `file.preview_audio` then
     /// says that nothing was sent. The window sets it.
     pub output_stalled: bool,
@@ -1048,6 +1052,7 @@ impl Engine {
             clipboard: Clipboard::default(),
             note_clipboard: NoteClipboard::default(),
             transport_requests: Vec::new(),
+            prefers_take_folders: false,
             transport: TransportStatus::default(),
             live_audio: false,
             output_stalled: false,
@@ -1980,6 +1985,7 @@ impl Engine {
         if Arc::ptr_eq(&before, &self.doc) {
             return;
         }
+        takes::follow(&before, &mut self.doc);
         live_loop::follow(&before, &mut self.doc);
         // The clips that the edit took out leave no Clip Effects behind. Undo has them in `before`.
         clip_effects::forget_gone(&before, &mut self.doc);
