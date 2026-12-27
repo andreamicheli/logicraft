@@ -17,6 +17,7 @@ pub(crate) mod clap;
 mod clip;
 mod clip_list;
 mod clip_more;
+pub mod controls;
 mod edit;
 mod edit_more;
 mod event;
@@ -241,6 +242,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(region::specs());
         v.extend(midifx::specs());
         v.extend(track_icon::specs());
+        v.extend(controls::specs());
         #[cfg(test)]
         v.extend(panic_probe::specs());
         v
