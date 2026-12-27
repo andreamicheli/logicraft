@@ -94,6 +94,8 @@ fn clip_gain_popup(ctx: &egui::Context, fader_bottom: Pos2, pos: f32) {
 /// What a lane interaction knows before it hit-tests: the lane, the session and the press point. When a drag starts,
 /// the lane and the session's view are those of the press.
 struct LaneInput<'a> {
+    /// The Studio layout is on, where the pointer has no upper half.
+    studio: bool,
     track: &'a Track,
     lane: Rect,
     tl: Rect,
@@ -221,7 +223,8 @@ fn near_edge(inp: &LaneInput<'_>, c: &Clip) -> Option<bool> {
 
 /// Effective tool under the Smart tool; on a breakpoint every tool that edits one grabs it.
 fn effective_tool(inp: &LaneInput<'_>, hits: &LaneHits<'_>) -> Tool {
-    let upper = inp.origin.y < inp.lane.center().y;
+    // The Studio layout's pointer takes a region anywhere on it; a range is dragged with the other tool.
+    let upper = !inp.studio && inp.origin.y < inp.lane.center().y;
     match inp.tool {
         _ if hits.point_hit.is_some() => Tool::Grabber,
         Tool::Smart => {
@@ -535,9 +538,12 @@ pub(super) fn lane_interaction(app: &mut SoundApp, ui: &mut Ui, track: &Track, l
     if track.is_folder() && !track.folder_open && super::folder_block::interaction(app, ui, &resp, track, lane, tl, &then) {
         return;
     }
-    let tool = s.edit.tool;
+    let studio = crate::studio::on(app);
+    let command = ui.input(|i| i.modifiers.command);
+    let tool = if studio && command { app.ui.studio.command_tool } else { s.edit.tool };
     let auto_view = soundcraft_model::parse_auto_param(&track.view);
-    let gain_icons_visible = auto_view.is_none();
+    // The Studio layout has the region's gain in the inspector, not on the region.
+    let gain_icons_visible = auto_view.is_none() && !studio;
     let gain_icon_at = |q: Pos2| {
         let c = clip_at(track, sample_at(&then, tl, q.x).max(0)).filter(|_| gain_icons_visible)?;
         clip_gain_icon(&then, tl, lane, c).filter(|r| r.contains(q)).map(|_| c.clone())
@@ -548,7 +554,7 @@ pub(super) fn lane_interaction(app: &mut SoundApp, ui: &mut Ui, track: &Track, l
     let at = sample_at(&s, tl, p.x).max(0);
     let origin = press.unwrap_or(p);
     let at_origin = sample_at(&then, tl, origin.x).max(0);
-    let inp = LaneInput { track, lane, tl, s: &then, tool, origin, at_origin, auto_view };
+    let inp = LaneInput { studio, track, lane, tl, s: &then, tool, origin, at_origin, auto_view };
     // Command changes a click's target, while a drag retains the active tool's normal hits.
     let command_click = mods.command && !resp.drag_started() && !resp.dragged();
     let hits = hit_test(&inp, command_click);

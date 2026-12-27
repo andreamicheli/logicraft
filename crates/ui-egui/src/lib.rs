@@ -50,6 +50,7 @@ pub mod plugin_slot;
 pub mod plugin_windows;
 pub mod preferences;
 pub mod shortcuts;
+pub mod studio;
 pub mod theme;
 pub mod toolbar;
 pub mod updates_ui;
@@ -116,6 +117,12 @@ pub fn build_version() -> &'static str {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct UiState {
+    /// Which interface the main window draws. `Default` is Classic; settings saved before there was a choice, like a
+    /// first start ([`UiState::for_app`]), get Studio.
+    #[serde(default = "studio::LayoutStyle::for_app")]
+    pub layout: studio::LayoutStyle,
+    /// The Studio layout's panes, sizes and tools.
+    pub studio: studio::StudioState,
     /// File › Open Recent, newest first (see `recent`).
     pub recent_sessions: Vec<String>,
     /// The shortcuts the person changed, by command id (see `keymap`).
@@ -321,9 +328,18 @@ impl UiState {
     }
 }
 
+impl UiState {
+    /// The interface of an app started without saved settings.
+    pub fn for_app() -> Self {
+        Self { layout: studio::LayoutStyle::for_app(), ..Self::default() }
+    }
+}
+
 impl Default for UiState {
     fn default() -> Self {
         UiState {
+            layout: studio::LayoutStyle::default(),
+            studio: studio::StudioState::default(),
             recent_sessions: Vec::new(),
             shortcuts: keymap::Rebinds::default(),
             shortcut_edit: None,

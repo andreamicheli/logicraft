@@ -605,7 +605,7 @@ fn named_ruler(ui: &Ui, row: Rect, at: egui::Id, id: &str) -> egui::Response {
 }
 
 /// Draw each enabled ruler and handle its clicks and double-clicks against the visible sample range.
-pub(super) fn draw_rulers(app: &mut SoundApp, ui: &mut Ui, area: Rect, tl: Rect, rulers: &[String]) {
+pub(crate) fn draw_rulers(app: &mut SoundApp, ui: &mut Ui, area: Rect, tl: Rect, rulers: &[String]) {
     let t = Tokens::current();
     let s = app.engine.session_arc();
     ui.painter().rect_filled(area, 0.0, t.ruler_bg);

@@ -17,7 +17,7 @@ pub(super) const STRIP_W: f32 = 14.0;
 pub(super) const COLUMN_TITLES_H: f32 = 16.0;
 
 /// An optional Edit-window column: view id, menu label, title and width.
-pub(super) type Column = (&'static str, &'static str, &'static str, f32);
+pub(crate) type Column = (&'static str, &'static str, &'static str, f32);
 
 /// Every optional column, left to right.
 pub(super) fn columns() -> impl Iterator<Item = Column> {

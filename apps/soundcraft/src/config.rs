@@ -37,7 +37,7 @@ pub struct Start {
 
 impl Default for Start {
     fn default() -> Self {
-        Self { ui: Default::default(), notice: None, save: true }
+        Self { ui: UiState::for_app(), notice: None, save: true }
     }
 }
 
@@ -46,7 +46,7 @@ impl Default for Start {
 pub fn start_ui(path: &Path) -> Start {
     use soundcraft_ui_egui::{UiState, localization::text, localized_format};
     let error = match load_ui(path) {
-        Ok(ui) => return Start { ui: ui.unwrap_or_default(), ..Default::default() },
+        Ok(ui) => return Start { ui: ui.unwrap_or_else(UiState::for_app), ..Default::default() },
         Err(error) => error,
     };
     log::warn!("{error}");
@@ -68,7 +68,7 @@ pub fn start_ui(path: &Path) -> Start {
             text("Your settings could not be read, so SoundCraft started with default settings. Settings you change now are not saved.").to_owned()
         }
     };
-    Start { ui: UiState::default(), notice: Some(notice), save }
+    Start { ui: UiState::for_app(), notice: Some(notice), save }
 }
 
 /// Moves `path` to `ui.json.unreadable`, or to the first free `ui.json.unreadable.N`: an earlier one is never replaced.

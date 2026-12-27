@@ -127,7 +127,7 @@ fn steer_released_clips(drag: &mut ClipDrag, ctx: &egui::Context, s: &Session, r
 }
 
 /// Runs before anything is painted, against the last frame's layout.
-pub(super) fn drive_drag(app: &mut SoundApp, ctx: &egui::Context) {
+pub(crate) fn drive_drag(app: &mut SoundApp, ctx: &egui::Context) {
     if app.gesture.is_none() || matches!(app.gesture, Some(Gesture::Fader { .. } | Gesture::SendFader { .. })) {
         return;
     }

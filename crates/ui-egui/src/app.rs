@@ -400,6 +400,7 @@ impl SoundApp {
             _ => None,
         };
         let light = theme::wants_light(self.ui.theme, os);
+        theme::use_studio(self.ui.layout == crate::studio::LayoutStyle::Studio);
         let want = (light, theme::look_generation());
         if self.theme_applied != Some(want) || theme::is_light() != light {
             theme::apply(ctx, light);
@@ -629,6 +630,7 @@ impl SoundApp {
         if !self.native_menu_bar {
             menus::menu_bar(self, ui);
         }
+        crate::studio::follow(self);
         // Here and not in the Edit window, which isn't drawn while the Mix window is shown.
         crate::waveform::sweep(&ctx);
         // With the Mix window in its own native window, the main window keeps Edit.
@@ -642,9 +644,13 @@ impl SoundApp {
                 self.gesture = None;
             }
         }
-        match if self.ui.mix_separate { MainWindow::Edit } else { self.ui.window } {
-            MainWindow::Edit => edit_window::show(self, ui),
-            MainWindow::Mix => mix_window::show(self, ui),
+        if self.ui.layout == crate::studio::LayoutStyle::Studio {
+            crate::studio::show(self, ui);
+        } else {
+            match if self.ui.mix_separate { MainWindow::Edit } else { self.ui.window } {
+                MainWindow::Edit => edit_window::show(self, ui),
+                MainWindow::Mix => mix_window::show(self, ui),
+            }
         }
         // Here as well as after the last window: one that fails in every pass ends the pass before that.
         status_live_region(ui, &mut self.ui, false);

@@ -908,30 +908,40 @@ impl DockPanels<Panel> for Panels<'_> {
         if !panels.contains(&Panel::Canvas) {
             return None;
         }
-        let id = crate::framework::session_view_id(self.edit);
-        let view = ui.interact(rect, id, egui::Sense::focusable_noninteractive());
-        view.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, crate::localization::text(Panel::Canvas.label())));
-        // Tab moves the edit cursor, which a Mix window of its own doesn't show: it leaves Tab to the focus. A press of
-        // Tab is the view's to its release: the repeats of the one that reached the last stop stay here.
-        let main_window = ui.ctx().viewport_id() == egui::ViewportId::ROOT;
-        let held = self.app.docks.view_focus(self.edit).kept_tab && ui.input(|input| input.key_down(egui::Key::Tab));
-        let keeps = |app: &crate::SoundApp, shift| main_window && (held || crate::shortcuts::tab_has_work(app, shift));
-        let keeps_tab = |app: &crate::SoundApp| (keeps(app, false), keeps(app, true));
-        // Declared before the widgets drawn over it, for its place in Tab order, and again after this pass's input has
-        // changed what Tab has to do.
-        crate::framework::host_canvas(ui.ctx(), id, keeps_tab(self.app));
-        ui.painter().rect_filled(rect, 0.0, crate::theme::Tokens::current().window_bg);
-        if self.edit {
-            crate::edit_window::main_area(self.app, ui);
-        } else {
-            crate::mix_window::content(self.app, ui);
-        }
-        focus_session_view(self.app, ui, self.edit, rect);
-        let kept_tab = keeps_tab(self.app);
-        self.app.docks.view_focus(self.edit).kept_tab = kept_tab.0;
-        crate::framework::host_canvas(ui.ctx(), id, kept_tab);
+        session_canvas(self.app, ui, self.edit, rect, |app, ui| {
+            if self.edit { crate::edit_window::main_area(app, ui) } else { crate::mix_window::content(app, ui) }
+        });
         Some(rect.height())
     }
+}
+
+/// Draw a session view (the tracks and timeline with `edit`, else the mixer) with `body` in `rect`: the canvas that takes
+/// the keyboard focus, and Tab while the edit cursor has somewhere to go.
+pub(crate) fn session_canvas(
+    app: &mut crate::SoundApp,
+    ui: &mut egui::Ui,
+    edit: bool,
+    rect: Rect,
+    body: impl FnOnce(&mut crate::SoundApp, &mut egui::Ui),
+) {
+    let id = crate::framework::session_view_id(edit);
+    let view = ui.interact(rect, id, egui::Sense::focusable_noninteractive());
+    view.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, crate::localization::text(Panel::Canvas.label())));
+    // Tab moves the edit cursor, which a Mix window of its own doesn't show: it leaves Tab to the focus. A press of
+    // Tab is the view's to its release: the repeats of the one that reached the last stop stay here.
+    let main_window = ui.ctx().viewport_id() == egui::ViewportId::ROOT;
+    let held = app.docks.view_focus(edit).kept_tab && ui.input(|input| input.key_down(egui::Key::Tab));
+    let keeps = |app: &crate::SoundApp, shift| main_window && (held || crate::shortcuts::tab_has_work(app, shift));
+    let keeps_tab = |app: &crate::SoundApp| (keeps(app, false), keeps(app, true));
+    // Declared before the widgets drawn over it, for its place in Tab order, and again after this pass's input has
+    // changed what Tab has to do.
+    crate::framework::host_canvas(ui.ctx(), id, keeps_tab(app));
+    ui.painter().rect_filled(rect, 0.0, crate::theme::Tokens::current().window_bg);
+    body(app, ui);
+    focus_session_view(app, ui, edit, rect);
+    let kept_tab = keeps_tab(app);
+    app.docks.view_focus(edit).kept_tab = kept_tab.0;
+    crate::framework::host_canvas(ui.ctx(), id, kept_tab);
 }
 
 /// Draw and edit the dock layout for the requested window, falling back to the default layout if validation or panel
