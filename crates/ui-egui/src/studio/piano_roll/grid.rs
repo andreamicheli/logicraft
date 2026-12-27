@@ -185,8 +185,7 @@ fn background(p: &egui::Painter, s: &Session, v: &View) {
     // Bar lines, the beats between them and the sixteenths, while there is room.
     let first = v.left.max(0.0) as i64;
     let last = v.tick(g.max.x);
-    let mut bar = s.tempo.bar_beat_at_tick(first).bar;
-    for _ in 0..2000 {
+    for bar in (s.tempo.bar_beat_at_tick(first).bar..).take(2000) {
         let start = s.tempo.bar_start_tick(bar);
         if start > last {
             break;
@@ -208,7 +207,6 @@ fn background(p: &egui::Painter, s: &Session, v: &View) {
             }
             tick += fine.max(1);
         }
-        bar += 1;
     }
     // What lies outside the region is not played.
     let shade = Color32::from_black_alpha(55);
