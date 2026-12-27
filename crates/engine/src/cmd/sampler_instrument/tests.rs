@@ -134,3 +134,29 @@ fn notes_are_read_from_names() {
     }
     assert_eq!(note_in_name("C4", 4), Some(60));
 }
+
+#[test]
+fn a_track_preset_keeps_the_sampler_zones_and_slices() {
+    let d = dir("preset");
+    let file = d.join("loop.wav");
+    wav(&file, hits());
+    let mut e = Engine::default();
+    let t = id(&e.execute("sampler.create_track", &json!({"path": file.to_string_lossy()})).unwrap(), "track");
+    e.execute("sampler.add_zone", &json!({"track": t, "path": file.to_string_lossy(), "root": 40, "key_low": 36, "key_high": 47})).unwrap();
+    e.execute("sampler.slice", &json!({"track": t, "by": "transients"})).unwrap();
+    let want = e.execute("sampler.get", &json!({"track": t})).unwrap();
+    let preset = d.join("kit.json").to_string_lossy().into_owned();
+    let saved = e.execute("track.save_preset", &json!({"path": preset, "track": t})).unwrap();
+    assert!(saved.get("warning").is_none(), "{saved}");
+    let other = id(&e.execute("sampler.create_track", &json!({})).unwrap(), "track");
+    e.execute("track.load_preset", &json!({"path": preset, "tracks": [other]})).unwrap();
+    let got = e.execute("sampler.get", &json!({"track": other})).unwrap();
+    // The same audio may be in the session twice; the zone may come back on either copy.
+    let zones = |v: &Value| {
+        let mut zones = v["zones"].as_array().unwrap().clone();
+        zones.iter_mut().for_each(|z| z["source"] = Value::Null);
+        (zones, v["slices"].clone())
+    };
+    assert_eq!(zones(&got), zones(&want));
+    assert!(got["zones"][0]["source"].as_u64().is_some());
+}

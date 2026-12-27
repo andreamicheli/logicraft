@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 use soundcraft_dsp::Category;
 use soundcraft_midi::CtrlKind;
 use soundcraft_model::{
-    AutoParam, AutomationLane, AutomationMode, AutomationPoint, ChannelFormat, Clip, ClipContent, Insert, Route, SEND_SLOTS, Session, SourceId,
-    Track, TrackId, TrackKind,
+    AutoParam, AutomationLane, AutomationMode, AutomationPoint, ChannelFormat, Clip, ClipContent, Insert, Route, SAMPLER_KEY, SEND_SLOTS,
+    SamplerProgram, Session, SourceId, Track, TrackId, TrackKind,
 };
 use soundcraft_time::Samples;
 
@@ -316,6 +316,8 @@ fn save_preset(e: &mut Engine, p: &Value) -> Result<Value> {
         .iter()
         .map(|i| i.as_ref().and_then(|i| i.sample).map_or(Value::Null, |id| describe_source(e, id, RESPONSE, &mut responses)))
         .collect();
+    let program = SamplerProgram::of(&tr.extensions);
+    let zone_samples: Vec<Value> = program.zones.iter().map(|z| describe_source(e, z.source, SAMPLE, &mut incomplete)).collect();
     let preset = json!({
         "format": PRESET_FORMAT,
         "version": 1,
@@ -327,6 +329,8 @@ fn save_preset(e: &mut Engine, p: &Value) -> Result<Value> {
         "instrument": tr.instrument,
         "sample": sample,
         "insert_samples": insert_samples,
+        "sampler": program.to_value(),
+        "zone_samples": zone_samples,
         "elastic": tr.elastic,
         "comments": tr.comments,
     });
@@ -338,9 +342,6 @@ fn save_preset(e: &mut Engine, p: &Value) -> Result<Value> {
     let plays: Vec<_> = e.session().track(first).into_iter().flat_map(crate::plugin_sources).collect();
     e.impulses_tried.retain(|id, _| !plays.contains(id));
     let mut notes = Vec::new();
-    if e.session().track(first).is_some_and(|t| t.extensions.contains_key(soundcraft_model::SAMPLER_KEY)) {
-        notes.push("saved without the sampler's zones and slices, which track presets do not hold".to_string());
-    }
     if !incomplete.is_empty() {
         notes.push(format!("saved without the sampler's sample, which has no audio in this session: load {} again", incomplete.join(", ")));
     }
@@ -433,6 +434,28 @@ fn load_preset(e: &mut Engine, p: &Value) -> Result<Value> {
     if let Some(ins) = instrument.as_mut().filter(|i| taken && i.sample.is_some()) {
         rebind(e, ins, v.get("sample"), SAMPLE, &mut missing);
     }
+    // The sampler's zones go by their audio too; one whose audio isn't here is left out.
+    let mut program: SamplerProgram = v.get("sampler").and_then(|x| serde_json::from_value(x.clone()).ok()).unwrap_or_default();
+    program.sanitize();
+    if taken {
+        let described = v.get("zone_samples");
+        let mut kept = Vec::new();
+        for (i, mut zone) in std::mem::take(&mut program.zones).into_iter().enumerate() {
+            let saved = described.and_then(|x| x.get(i));
+            match saved.and_then(|x| find_source(e, x)) {
+                Some((source, audio)) => {
+                    e.session_mut().pool.insert(source, audio);
+                    zone.source = source;
+                    kept.push(zone);
+                }
+                None => push_new(&mut missing, saved.and_then(|x| x.get("name")).and_then(Value::as_str).unwrap_or(&zone.name)),
+            }
+        }
+        program.zones = kept;
+        if let (Some(ins), Some(zone)) = (instrument.as_mut(), program.zones.first()) {
+            ins.sample = ins.sample.or(Some(zone.source));
+        }
+    }
     // The same for the impulse response of each reverb in the insert slots, which every destination takes.
     let described = v.get("insert_samples");
     let mut responses = Vec::new();
@@ -482,9 +505,14 @@ fn load_preset(e: &mut Engine, p: &Value) -> Result<Value> {
                     replaced.push((*t, soundcraft_mix::INSTRUMENT_SLOT));
                 }
                 super::instrument::fill_slot(tr, instrument.clone());
+                match program.to_value() {
+                    Some(value) => tr.extensions.insert(SAMPLER_KEY.into(), value),
+                    None => tr.extensions.remove(SAMPLER_KEY),
+                };
             }
         }
     }
+    s.check_extensions().map_err(|why| bad(id, why.to_string()))?;
     for (t, slot) in replaced {
         e.replace_plugin_state(t, slot);
     }
