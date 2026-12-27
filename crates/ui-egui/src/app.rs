@@ -51,6 +51,7 @@ impl SoundApp {
             recorder: None,
             record_start: 0,
             record_heard_lag: 0,
+            count_in: None,
             punch: None,
             selection_cued: false,
             record_selection: None,

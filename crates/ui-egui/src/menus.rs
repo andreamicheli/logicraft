@@ -1161,6 +1161,10 @@ pub fn run_ui_command(app: &mut SoundApp, id: &str, p: &Value) -> Option<Result<
     if id == "setup.midi_input_devices" {
         return Some(app.midi_input_devices_command(p));
     }
+    // Without notes of its own it takes what was played on the MIDI inputs, which only the app has.
+    if id == "event.retrospective_record" && p.get("notes").is_none() {
+        return Some(app.capture_performance(p));
+    }
     let toggle = |v: &mut bool| {
         *v = p.get("value").and_then(Value::as_bool).unwrap_or(!*v);
         json!({"value": *v})
