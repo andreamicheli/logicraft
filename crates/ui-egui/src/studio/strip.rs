@@ -481,7 +481,7 @@ fn name_plate(app: &mut SoundApp, ui: &mut Ui, track: &Track, selected: bool, r:
     show_focus(ui.painter(), r, &resp);
     let id = track.id;
     if resp.clicked() {
-        crate::edit_window::click_track(app, id, ui.input(|i| i.modifiers), |s, t| crate::mix_window::in_mix(s, t));
+        crate::edit_window::click_track(app, id, ui.input(|i| i.modifiers), crate::mix_window::in_mix);
     }
     if resp.double_clicked() {
         app.dialogs.open_rename_track(id, &track.name);
