@@ -64,5 +64,5 @@ Without `clip` or `clips` they use the selected clips. `stopped_by` is `next_reg
 `most_repeats`.
 
 ```sh
-soundcraft-cli run --demo --cmd 'region.set_params={"clip":12,"grid":"1/16","swing":40,"transpose":-12}'
+soundcraft-cli run --demo --cmd 'region.set_params={"clip":25,"grid":"1/16","swing":40,"transpose":-12}'
 ```
