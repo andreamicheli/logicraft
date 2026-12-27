@@ -138,6 +138,7 @@ mod small_screens;
 mod solo_mute_clicks;
 mod split_left_out;
 mod step_grid;
+mod step_sequencer;
 mod strip_silence_dialog;
 mod strip_silence_rectangles;
 mod strip_silence_rename;

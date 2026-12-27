@@ -17,7 +17,9 @@ mod library;
 pub(crate) mod regions;
 mod right;
 mod state;
+mod step_sequencer;
 pub(crate) mod track_header;
+pub(crate) use step_sequencer::has_keyboard as step_sequencer_has_keyboard;
 
 pub use state::{Bottom, Edge, LayoutStyle, Pane, Right, StudioState};
 

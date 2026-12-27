@@ -313,7 +313,7 @@ pub struct Step {
     pub start_offset: i8,
 }
 
-#[allow(clippy::trivially_copy_pass_by_ref)]
+/// Which fields are at their defaults, so a file doesn't list them.
 mod skips {
     pub fn is_false(v: &bool) -> bool {
         !*v
@@ -674,27 +674,6 @@ impl Pattern {
                 out.notes.push(Note { pitch, velocity, release_velocity: 64, channel: r.channel, start, length });
             }
         }
-    }
-
-    /// Ticks after which every row is back where it started, up to `most`.
-    pub fn cycle_ticks(&self, most: i64) -> i64 {
-        let gcd = |mut a: i64, mut b: i64| {
-            while b != 0 {
-                (a, b) = (b, a % b);
-            }
-            a
-        };
-        let mut all = i64::from(self.length) * self.rate.ticks();
-        for r in &self.rows {
-            let n = i64::from(self.row_length(r));
-            let n = if self.row_mode(r) == Mode::PingPong && n > 1 { 2 * n - 2 } else { n };
-            let one = n * self.row_rate(r).ticks();
-            all = (all / gcd(all, one).max(1)).saturating_mul(one);
-            if all >= most {
-                return most;
-            }
-        }
-        all
     }
 }
 
