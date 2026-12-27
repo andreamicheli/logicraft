@@ -407,7 +407,7 @@ fn layer(e: &mut Engine, p: &Value, front: bool) -> Result<Value> {
 /// The most loops `clip.loop` makes of one clip.
 const MAX_LOOPS: i64 = 1000;
 
-fn loop_clips(e: &mut Engine, p: &Value) -> Result<Value> {
+pub(super) fn loop_clips(e: &mut Engine, p: &Value) -> Result<Value> {
     let ids = clip_ids_param(e, p);
     let count = i64_or(p, "count", 4).clamp(1, MAX_LOOPS);
     let total = position_param(e, "clip.loop", p, "length")?;

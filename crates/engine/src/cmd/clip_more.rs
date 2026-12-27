@@ -159,7 +159,7 @@ fn cut_short(clips: &[Clip], full: &Clip, short: &Clip) -> bool {
 
 /// The loop a clip belongs to: back-to-back copies of the same material, the last of which can be
 /// cut short. Origin first.
-fn loop_chain(s: &Session, t: TrackId, id: ClipId) -> Vec<ClipId> {
+pub(super) fn loop_chain(s: &Session, t: TrackId, id: ClipId) -> Vec<ClipId> {
     let Some(tr) = s.track(t) else { return Vec::new() };
     let clips = tr.clips();
     let Some(mut cur) = clips.iter().find(|c| c.id == id) else { return Vec::new() };
@@ -188,7 +188,7 @@ pub fn is_looped(s: &Session, id: ClipId) -> bool {
     s.find_clip(id).is_some_and(|(t, _)| loop_chain(s, t, id).len() >= 2)
 }
 
-fn unloop(e: &mut Engine, p: &Value) -> Result<Value> {
+pub(super) fn unloop(e: &mut Engine, p: &Value) -> Result<Value> {
     let id = "clip.unloop";
     let remove = match str_param(p, "mode") {
         None | Some("remove") => true,

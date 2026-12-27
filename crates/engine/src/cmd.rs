@@ -10,6 +10,7 @@ use std::sync::OnceLock;
 pub use track_paths::{PathRef, PathView, feeds_output, path_view, tracks_using_path};
 
 mod aaf;
+mod arrange;
 mod audio_midi;
 mod audiosuite;
 mod auto_rename;
@@ -191,6 +192,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(edit::specs());
         v.extend(edit_more::specs());
         v.extend(folder_block::specs());
+        v.extend(arrange::specs());
         v.extend(view::specs());
         v.extend(track::specs());
         v.extend(track_rename::specs());

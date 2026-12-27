@@ -173,25 +173,8 @@ pub(super) fn plugin_range(track: &Track, p: &AutoParam) -> (f32, f32) {
     (0.0, 1.0)
 }
 
-pub(super) fn automation_id(p: &AutoParam) -> String {
-    match p {
-        AutoParam::Volume => "volume".into(),
-        AutoParam::Pan(0) => "pan".into(),
-        AutoParam::Pan(_) => "pan2".into(),
-        AutoParam::Mute => "mute".into(),
-        AutoParam::SendLevel(i) => format!("send_{}_level", slot_id(*i)),
-        AutoParam::SendPan(i) => format!("send_{}_pan", slot_id(*i)),
-        AutoParam::SendMute(i) => format!("send_{}_mute", slot_id(*i)),
-        AutoParam::Plugin { slot, param } => format!("plugin:{}:{param}", slot_id(*slot)),
-    }
-}
-
-/// A slot as `soundcraft_model::parse_auto_param` reads it: a letter for 0..=25, the number beyond that.
-fn slot_id(i: u8) -> String {
-    if i == soundcraft_model::INSTRUMENT_AUTO_SLOT {
-        return "instrument".into();
-    }
-    if i < 26 { char::from(b'a' + i).to_string() } else { i.to_string() }
+pub(crate) fn automation_id(p: &AutoParam) -> String {
+    soundcraft_engine::arrange::param_id(p)
 }
 
 #[cfg(test)]
