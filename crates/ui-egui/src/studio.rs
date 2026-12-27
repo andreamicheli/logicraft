@@ -16,12 +16,20 @@ mod inspector;
 pub mod keys;
 mod library;
 pub(crate) mod loop_browser;
+mod midifx_ui;
+mod mixer;
 mod piano_roll;
+mod quick_controls;
+mod region_inspector;
 pub(crate) mod regions;
 mod right;
 mod state;
 mod step_sequencer;
+mod strip;
 pub(crate) mod track_header;
+mod track_icons;
+mod track_inspector;
+mod value;
 pub(crate) use step_sequencer::has_keyboard as step_sequencer_has_keyboard;
 
 pub use state::{Bottom, Edge, LayoutStyle, Pane, Right, StudioState};
@@ -107,6 +115,7 @@ pub(crate) fn show(app: &mut SoundApp, ui: &mut Ui) {
             .show(ui, |ui| control_bar::toolbar(app, ui));
     }
     crate::edit_window::status_bar(app, ui);
+    midifx_ui::windows(app, ui.ctx());
     let full = ui.available_rect_before_wrap();
     ui.painter().rect_filled(full, 0.0, t.border);
     let p = Places::of(app, full);

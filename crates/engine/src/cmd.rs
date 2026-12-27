@@ -17,6 +17,7 @@ pub(crate) mod clap;
 mod clip;
 mod clip_list;
 mod clip_more;
+pub mod controls;
 mod edit;
 mod edit_more;
 mod event;
@@ -57,6 +58,7 @@ mod strip_silence;
 mod surround;
 mod tab;
 pub(crate) mod track;
+pub mod track_icon;
 pub(crate) mod track_more;
 mod track_paths;
 mod track_rename;
@@ -244,6 +246,8 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(extension::specs());
         v.extend(region::specs());
         v.extend(midifx::specs());
+        v.extend(track_icon::specs());
+        v.extend(controls::specs());
         v.extend(pattern::specs());
         v.extend(loops::specs());
         #[cfg(test)]

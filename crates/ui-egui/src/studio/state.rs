@@ -197,6 +197,13 @@ pub struct StudioState {
     pub list_tab: usize,
     /// Which tab the File Browser shows.
     pub browser_tab: usize,
+    /// The mixer pane shows every channel, not only the tracks.
+    pub mixer_all: bool,
+    /// The channel types the mixer pane leaves out.
+    pub mixer_hidden: Vec<String>,
+    /// The MIDI effect editor windows that are open, by track and effect.
+    #[serde(skip)]
+    pub fx_open: Vec<(soundcraft_model::TrackId, u64)>,
     /// The Loop Browser's audition level in dB, and whether it plays loops in their own key.
     pub loop_volume: f32,
     pub loop_original_key: bool,
@@ -235,6 +242,9 @@ impl Default for StudioState {
             command_tool: Tool::Selector,
             list_tab: 0,
             browser_tab: 0,
+            mixer_all: true,
+            mixer_hidden: Vec::new(),
+            fx_open: Vec::new(),
             loop_volume: 0.0,
             loop_original_key: false,
             editor: Default::default(),
