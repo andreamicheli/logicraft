@@ -705,6 +705,37 @@ impl<S: craft_audio::ByteSource> craft_audio::ByteSource for FileStart<S> {
     }
 }
 
+/// One entry of a folder [`folder_entries`] lists.
+pub(crate) struct FolderEntry {
+    pub path: PathBuf,
+    pub name: String,
+    /// A folder itself, not a link to one.
+    pub is_dir: bool,
+}
+
+/// The entries of the folder at `path`, which must be inside the automation read root when there
+/// is one.
+pub(crate) fn folder_entries(path: &Path) -> Result<impl Iterator<Item = FolderEntry> + use<>> {
+    crate::file_access::check_read(path).map_err(EngineError::Io)?;
+    let list = std::fs::read_dir(path).map_err(|err| EngineError::Io(format!("{}: {err}", path.display())))?;
+    Ok(list.filter_map(|entry| {
+        let entry = entry.ok()?;
+        let is_dir = entry.file_type().ok()?.is_dir();
+        Some(FolderEntry { path: entry.path(), name: entry.file_name().to_string_lossy().into_owned(), is_dir })
+    }))
+}
+
+/// The folder at `path` with its links followed, inside the automation read root when there is one.
+pub(crate) fn real_folder(path: &Path) -> Result<PathBuf> {
+    crate::file_access::check_read(path).map_err(EngineError::Io)?;
+    let err = |err: std::io::Error| EngineError::Io(format!("{}: {err}", path.display()));
+    let real = std::fs::canonicalize(path).map_err(err)?;
+    if !real.is_dir() {
+        return Err(EngineError::Io(format!("{}: not a folder", path.display())));
+    }
+    Ok(crate::file_access::plain(real))
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 /// Opens the file at `path` for reading, once the read roots allow it: for reading it a block at a
 /// time. Only a regular file qualifies, as for [`read_file`]: the type is checked before the open

@@ -70,12 +70,7 @@ fn saved_reply(mut reply: Value, saved: Result<()>) -> Value {
 fn folders_add(e: &mut Engine, p: &Value) -> Result<Value> {
     let id = "loops.folders_add";
     let path = path_param(p, id)?;
-    readable(&path)?;
-    let real = std::fs::canonicalize(&path).map_err(|err| EngineError::Io(format!("{}: {err}", path.display())))?;
-    if !real.is_dir() {
-        return Err(bad(id, "`path` must be a folder"));
-    }
-    let folder = crate::file_access::plain(real).into_os_string().into_string().map_err(|_| bad(id, "the folder's name isn't valid Unicode"))?;
+    let folder = crate::io::real_folder(&path)?.into_os_string().into_string().map_err(|_| bad(id, "the folder's name isn't valid Unicode"))?;
     let saved = e.loop_library().add_folder(folder.clone())?;
     Ok(saved_reply(json!({"path": folder}), saved))
 }
@@ -88,8 +83,7 @@ fn folders_remove(e: &mut Engine, p: &Value) -> Result<Value> {
     let folder = match listed {
         Some(f) => f,
         None => {
-            let real = std::fs::canonicalize(given).map(crate::file_access::plain);
-            real.ok().and_then(|p| p.into_os_string().into_string().ok()).unwrap_or_else(|| given.to_string())
+            crate::io::real_folder(Path::new(given)).ok().and_then(|p| p.into_os_string().into_string().ok()).unwrap_or_else(|| given.to_string())
         }
     };
     readable(Path::new(&folder))?;
@@ -105,7 +99,7 @@ fn folders_list(e: &mut Engine, _: &Value) -> Result<Value> {
         .filter(|f| readable(Path::new(f)).is_ok())
         .map(|f| {
             let items = lib.items.values().filter(|i| !i.broken && &i.folder == f).count();
-            json!({"path": f, "items": items, "available": Path::new(f).is_dir()})
+            json!({"path": f, "items": items, "available": crate::io::folder_found(Path::new(f))})
         })
         .collect();
     Ok(json!({"folders": folders}))
@@ -239,18 +233,15 @@ fn default_on(p: &Value, id: &str, key: &str) -> Result<bool> {
 fn item_of(e: &mut Engine, path: &Path, id: &str) -> Result<Item> {
     readable(path)?;
     let kind = ItemKind::of(path).ok_or_else(|| bad(id, "not an audio or MIDI file"))?;
-    let meta = std::fs::metadata(path).map_err(|err| EngineError::Io(format!("{}: {err}", path.display())))?;
-    if !meta.is_file() {
-        return Err(bad(id, "`path` must be a file"));
-    }
+    let (size, _) = crate::io::file_stamp(path)?.ok_or_else(|| EngineError::Io(format!("{}: no such file", path.display())))?;
     let lib = e.loop_library();
     let text = path.to_string_lossy();
-    let known = lib.items.get(text.as_ref()).filter(|i| !i.broken && i.size == meta.len());
+    let known = lib.items.get(text.as_ref()).filter(|i| !i.broken && i.size == size);
     if let Some(item) = known {
         return Ok(item.clone());
     }
     let root = lib.folders().iter().map(Path::new).find(|f| path.starts_with(f)).or_else(|| path.parent()).unwrap_or(path);
-    Ok(crate::loops::read_item(path, &crate::loops::folder_names(path, root), kind, meta.len()))
+    Ok(crate::loops::read_item(path, &crate::loops::folder_names(path, root), kind, size))
 }
 
 /// The session's key at `at`, when it has one.

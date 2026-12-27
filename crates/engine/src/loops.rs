@@ -437,8 +437,8 @@ pub(crate) fn folder_names(path: &Path, root: &Path) -> Vec<String> {
     out
 }
 
-fn mtime(m: &std::fs::Metadata) -> u64 {
-    m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).and_then(|d| u64::try_from(d.as_nanos()).ok()).unwrap_or(0)
+fn nanos(t: std::time::SystemTime) -> u64 {
+    t.duration_since(std::time::UNIX_EPOCH).ok().and_then(|d| u64::try_from(d.as_nanos()).ok()).unwrap_or(0)
 }
 
 /// What one scan did.
@@ -510,14 +510,14 @@ impl ScanJob {
         let mut listed = Vec::new();
         for folder in &self.folders {
             let root = PathBuf::from(folder);
-            if crate::file_access::check_read(&root).is_err() || std::fs::read_dir(&root).is_err() {
+            if crate::io::folder_entries(&root).is_err() {
                 scan.report.unavailable.push(folder.clone());
                 continue;
             }
             let mut complete = true;
             let mut dirs = vec![(root.clone(), 0usize)];
             while let Some((dir, depth)) = dirs.pop() {
-                let Ok(list) = std::fs::read_dir(&dir) else {
+                let Ok(list) = crate::io::folder_entries(&dir) else {
                     complete = false;
                     continue;
                 };
@@ -532,12 +532,11 @@ impl ScanJob {
                         dirs.clear();
                         break;
                     }
-                    let Ok(entry) = entry else { continue };
-                    if entry.file_name().to_string_lossy().starts_with('.') {
+                    if entry.name.starts_with('.') {
                         continue;
                     }
-                    let (path, Ok(file_type)) = (entry.path(), entry.file_type()) else { continue };
-                    if file_type.is_dir() {
+                    let path = entry.path;
+                    if entry.is_dir {
                         // Linked folders are not followed: they can lead around in a circle.
                         if depth < MAX_DEPTH {
                             dirs.push((path, depth + 1));
@@ -574,12 +573,13 @@ impl ScanJob {
     fn visit(&self, scan: &mut Walk, folder: &str, root: &Path, path: PathBuf, kind: ItemKind) {
         // A path that isn't Unicode can't be named in a command.
         let Some(text) = path.to_str().map(str::to_owned) else { return };
-        if scan.items.contains_key(&text) || crate::file_access::check_read(&path).is_err() {
+        if scan.items.contains_key(&text) {
             return;
         }
-        let Some(meta) = std::fs::metadata(&path).ok().filter(std::fs::Metadata::is_file) else { return };
+        // Refused for a file outside the read roots, such as through a link.
+        let Ok(Some((size, modified))) = crate::io::file_stamp(&path) else { return };
         let old = self.old.get(&text);
-        let (size, changed) = (meta.len(), mtime(&meta));
+        let changed = nanos(modified);
         if let Some(old) = old
             && !self.full
             && old.size == size
