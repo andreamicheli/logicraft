@@ -109,7 +109,7 @@ pub(crate) fn has_keyboard(ctx: &egui::Context) -> bool {
 
 /// Draw the sequencer for the open pattern region.
 pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
-    let Some(clip) = open_pattern(app) else { return };
+    let Some(clip) = open_pattern(app) else { return without_pattern(app, ui) };
     let data = app.engine.session().find_clip(clip).and_then(|(_, c)| PatternClip::read(c));
     let area = ui.available_rect_before_wrap();
     let t = Tokens::current();
@@ -131,6 +131,22 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
     grid::show(app, &mut body, &ctx, &mut view, &mut actions);
     ui.ctx().data_mut(|d| d.insert_temp(view_id(), view));
     run(app, actions);
+}
+
+/// A region without a pattern: the ways to get one, over the plain step grid of its notes.
+fn without_pattern(app: &mut SoundApp, ui: &mut Ui) {
+    offer(app, ui);
+    let area = ui.available_rect_before_wrap();
+    let Some(clip) = crate::midi_editor::target_clip(app) else {
+        let t = Tokens::current();
+        let say = text("Select a MIDI region to edit its steps");
+        ui.painter().text(area.center(), egui::Align2::CENTER_CENTER, say, crate::theme::regular(12.0), t.text_dim);
+        return;
+    };
+    app.midi.switch_clip(clip);
+    let body = Rect::from_min_max(area.min + vec2(6.0, 4.0), area.max - vec2(4.0, 2.0));
+    let focus = std::mem::take(&mut app.ui.focus_step_grid);
+    crate::panels::step_grid_show(app, &mut ui.new_child(egui::UiBuilder::new().id_salt("studio_step_grid").max_rect(body)), focus);
 }
 
 /// What every part of the view reads.
@@ -159,7 +175,7 @@ fn selected_midi_track(app: &SoundApp) -> Option<TrackId> {
 }
 
 /// Above the piano roll: the ways to get a pattern, for what is selected.
-pub(super) fn offer(app: &mut SoundApp, ui: &mut Ui) {
+fn offer(app: &mut SoundApp, ui: &mut Ui) {
     let region = crate::midi_editor::target_clip(app)
         .filter(|id| app.engine.session().find_clip(*id).is_some_and(|(_, c)| matches!(c.content, ClipContent::Midi { .. })));
     let track = selected_midi_track(app);

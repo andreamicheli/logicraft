@@ -629,7 +629,7 @@ fn sound(app: &mut SoundApp, ed: &Editor<'_>, row: &Row, step: &Step) {
     }
     let Some(pitch) = ed.data.pattern.pitch_of(row, step) else { return };
     let Some(track): Option<TrackId> = app.engine.session().find_clip(ClipId(ed.clip)).map(|(t, _)| t) else { return };
-    crate::midi_editor::tap_note(app, track, pitch, step.velocity);
+    crate::midi_editor::preview_tap(app, track, pitch, step.velocity);
 }
 
 /// What a press on `cell` sets: the other state of a switch, or the value a drag starts from.
