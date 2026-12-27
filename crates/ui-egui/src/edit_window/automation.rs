@@ -3,7 +3,23 @@ use super::layout::{sample_at, x_of};
 use super::{Align2, AutoParam, Color32, Pos2, Rect, Samples, Session, Shape, Stroke, Tokens, Track, TrackKind, pos2, regular};
 use soundcraft_model::TrackPlugins;
 
+/// The automation line of `p` with its name at the lane's left.
 pub(super) fn draw_automation(
+    painter: &egui::Painter,
+    s: &Session,
+    track: &Track,
+    p: &AutoParam,
+    tl: Rect,
+    lane: Rect,
+    stroke: Option<&[(Samples, f32)]>,
+) {
+    draw_automation_line(painter, s, track, p, tl, lane, stroke);
+    let ink = Tokens::current().text_dim;
+    painter.text(pos2(lane.min.x + 6.0, lane.min.y + 9.0), Align2::LEFT_CENTER, super::tracks::param_label(track, p), regular(10.0), ink);
+}
+
+/// The line and its breakpoints only, for a header that names the parameter.
+pub(super) fn draw_automation_line(
     painter: &egui::Painter,
     s: &Session,
     track: &Track,
@@ -45,7 +61,6 @@ pub(super) fn draw_automation(
             }
         }
     }
-    painter.text(pos2(lane.min.x + 6.0, lane.min.y + 9.0), Align2::LEFT_CENTER, super::tracks::param_label(track, p), regular(10.0), t.text_dim);
 }
 
 /// Apply the same sorted, retrace-aware stroke and range clearing as the commit path.
@@ -65,6 +80,12 @@ pub(super) fn preview_stroke(track: &Track, param: &AutoParam, points: &[(Sample
         drop(lane.points.splice(from..to, stroke.points));
     }
     lane
+}
+
+/// The value of `p` at `at`: its automation's, or what the control is set to.
+pub(crate) fn value_at(track: &Track, p: &AutoParam, at: Samples) -> f32 {
+    let set = set_value(track, p);
+    track.lane(p).filter(|l| !l.points.is_empty()).map_or(set, |l| l.value_at(at, set))
 }
 
 /// What a control is set to: a lane without automation runs there.
@@ -122,7 +143,7 @@ pub(super) fn auto_value(lane: Rect, (lo, hi): (f32, f32), y: f32) -> f32 {
 }
 
 /// The automation a track's lane draws: its view's, or volume on the tracks that always show it.
-pub(super) fn shown_automation(track: &Track) -> Option<AutoParam> {
+pub(crate) fn shown_automation(track: &Track) -> Option<AutoParam> {
     soundcraft_model::parse_auto_param(&track.view)
         .or_else(|| matches!(track.kind, TrackKind::Master | TrackKind::Aux | TrackKind::Vca).then_some(AutoParam::Volume))
 }

@@ -21,6 +21,7 @@ mod edit;
 mod edit_more;
 mod event;
 pub(crate) mod event_more;
+pub mod extension;
 mod file;
 pub mod folder_block;
 mod health;
@@ -233,6 +234,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(zoom_toggle::specs());
         v.extend(strip_silence::specs());
         v.extend(room_tone::specs());
+        v.extend(extension::specs());
         #[cfg(test)]
         v.extend(panic_probe::specs());
         v

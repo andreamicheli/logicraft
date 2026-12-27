@@ -488,13 +488,18 @@ pub(super) fn draw_clip(cl: &ClipLane<'_>, clip: &Clip, cut: ClipCut, dim: bool)
     let (x0, x1) = (r.min.x, r.max.x);
     let range = super::tracks::shown_selection(app, s, track);
     let selected = s.edit.selected_clips.contains(&clip.id) || range.is_some_and(|sel| sel.start <= clip.start && sel.end >= clip.end());
+    // Under automation, a region of the Studio layout only says where it is: the line is what is edited.
+    let selected = selected && !(dim && crate::studio::on(app));
     let greyed = clip.muted || dim;
     let color = clip.color.unwrap_or(track.color);
+    let studio = crate::studio::on(app);
+    // Regions of the Studio layout keep their own rounded outline where they meet.
+    let cut = if studio { ClipCut::default() } else { cut };
     let paint = |selected: bool| {
-        let (mut body, _, mut wave) = clip_colors(color, selected);
+        let (mut body, _, mut wave) = if studio { crate::studio::regions::colours(color, selected) } else { clip_colors(color, selected) };
         if greyed {
             body = body.gamma_multiply(0.45);
-            wave = Color32::from_rgb(70, 70, 70);
+            wave = if studio { wave.gamma_multiply(0.45) } else { Color32::from_rgb(70, 70, 70) };
         }
         // See-through, a selected body is lifted against the lane under it, so its waveform
         // still reads on what shows.
@@ -506,7 +511,8 @@ pub(super) fn draw_clip(cl: &ClipLane<'_>, clip: &Clip, cut: ClipCut, dim: bool)
         (body, wave)
     };
     // The body is the whole clip: the name is a small pill drawn over it (see `draw_clip_pills`).
-    let body_r = r;
+    // The Studio layout names it on a strip across its top instead, above the waveform.
+    let body_r = if studio { crate::studio::regions::below_name(r) } else { r };
     let vis = body_r.intersect(lane);
     // The waveform and fade curve share the same temporary envelope every frame.
     let (fade_in, fade_out) = clip_preview_fades(clip, app.gesture.as_ref().filter(|_| !dim));
@@ -536,6 +542,9 @@ pub(super) fn draw_clip(cl: &ClipLane<'_>, clip: &Clip, cut: ClipCut, dim: bool)
         _ if selected && !greyed => Some((x0, x1)),
         _ => None,
     };
+    let draw_body = |painter: &egui::Painter, body: Color32| {
+        if studio { crate::studio::regions::draw_body(painter, r, body) } else { draw_clip_body(painter, r, cut, body) }
+    };
     match part {
         Some((a, b)) if b > a => {
             for (from, to, covered) in [(x0, a, false), (a, b, true), (b, x1, false)] {
@@ -545,13 +554,13 @@ pub(super) fn draw_clip(cl: &ClipLane<'_>, clip: &Clip, cut: ClipCut, dim: bool)
                 let seg = Rect::from_x_y_ranges(from..=to, r.y_range());
                 let clipped = painter.with_clip_rect(painter.clip_rect().intersect(seg));
                 let (body, wave) = paint(covered);
-                draw_clip_body(&clipped, r, cut, body);
+                draw_body(&clipped, body);
                 let cl = ClipLane { painter: &clipped, ..*cl };
                 draw_clip_content(&cl, clip, &ClipGeom { vis: vis.intersect(seg), body, wave, selected: covered, ..g });
             }
         }
         _ => {
-            draw_clip_body(painter, r, cut, body);
+            draw_body(painter, body);
             draw_clip_content(cl, clip, &g);
         }
     }
@@ -722,7 +731,11 @@ fn draw_gain_line(cl: &ClipLane<'_>, clip: &Clip, g: &ClipGeom<'_>) {
         }
         g.mark_line(&painter, pts, 1.0, GAIN_LINE_ALPHA);
     }
-    if !dim && let Some((icon, galley, pill)) = gain_pill(painter, s, tl, lane, clip) {
+    // The Studio layout shows the gain in its inspector.
+    if !dim
+        && !crate::studio::on(cl.app)
+        && let Some((icon, galley, pill)) = gain_pill(painter, s, tl, lane, clip)
+    {
         // The icon and its value sit on a pill like the name's, so they read on any body.
         let col = Color32::from_rgba_unmultiplied(255, 255, 255, 200);
         let painter = painter.with_clip_rect(body_r.intersect(painter.clip_rect()));
@@ -798,7 +811,7 @@ fn draw_clip_overlays(cl: &ClipLane<'_>, clip: &Clip, g: &ClipGeom<'_>) {
     }
     // The gain pill drawn at the clip's bottom-left (see `draw_gain_line`), which the other marks
     // there keep clear of.
-    let gain = if dim { None } else { gain_pill(painter, s, tl, lane, clip).map(|(_, _, pill)| pill) };
+    let gain = if dim || crate::studio::on(cl.app) { None } else { gain_pill(painter, s, tl, lane, clip).map(|(_, _, pill)| pill) };
     // The time label and the FX pill share the bottom row with the gain pill, laid out together.
     let fx = (s.edit.flag("view.clip.effects_status") && s.edit.values.keys().any(|k| k.starts_with(&format!("clip_fx.{}.", clip.id.0))))
         .then(|| painter.layout_no_wrap("FX".to_owned(), bold(9.0), FX_MARK).size() + vec2(2.0 * PILL_PAD, 2.0));
@@ -833,7 +846,17 @@ fn draw_clip_overlays(cl: &ClipLane<'_>, clip: &Clip, g: &ClipGeom<'_>) {
         }
     }
     // Video clips get their pills from `video_track::draw_lane`, after their thumbnails.
-    if !clip.is_video() {
+    if crate::studio::on(cl.app) {
+        crate::studio::regions::draw_name(
+            cl.app,
+            painter,
+            r,
+            r.intersect(lane),
+            clip,
+            g.selected,
+            &clip_marks(clip, s.edit.flag("view.clip.rating")),
+        );
+    } else if !clip.is_video() {
         draw_clip_labels(painter, s, tl, lane, clip);
     }
     if cut.left {

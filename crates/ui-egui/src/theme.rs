@@ -259,6 +259,98 @@ pub struct Tokens {
     /// EQ 7-Band's bands, low to high: a band's circle and area on the graph and its knobs are one colour. `text_on`
     /// gives the text on them.
     pub eq_bands: [Color32; 7],
+    /// What only the Studio layout draws.
+    pub studio: StudioColours,
+}
+
+/// The colours of the Studio layout's own parts: the control bar and its display, the cycle strip and the regions.
+/// Everything it shares with the other layout (panels, headers, slots, meters) comes from the fields of [`Tokens`],
+/// which have values of their own there ([`Tokens::STUDIO_DARK`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StudioColours {
+    /// The control bar's gradient, top and bottom.
+    pub bar: [Color32; 2],
+    /// A key of the control bar at rest and its outline.
+    pub key: Color32,
+    pub key_edge: Color32,
+    /// The display: its ground, edge, rules, digits and captions.
+    pub display: Color32,
+    pub display_edge: Color32,
+    pub display_rule: Color32,
+    pub display_text: Color32,
+    pub display_label: Color32,
+    /// Play, Record, Cycle and the metronome while they are on.
+    pub play_on: Color32,
+    pub record_on: Color32,
+    pub cycle_on: Color32,
+    pub click_on: Color32,
+    /// The strip the cycle range lies in, and the range while cycle is off.
+    pub cycle_strip: Color32,
+    pub cycle_off: Color32,
+    /// The local menu row over the tracks and the title of a pane.
+    pub menu_row: Color32,
+    /// The playhead's line and its handle in the ruler.
+    pub playhead: Color32,
+    /// The plate behind a track's icon.
+    pub icon_plate: Color32,
+    /// The outline of a selected region.
+    pub region_edge_on: Color32,
+    /// A group of controls inside a pane, such as the inspector's sections.
+    pub card: Color32,
+}
+
+impl Tokens {
+    /// The near-black or the near-white text, whichever reads better on `fill`.
+    pub fn ink_on(&self, fill: Color32) -> Color32 {
+        let (dark, light) = (self.text_dark, self.on_selection);
+        if contrast_ratio(dark, fill) >= contrast_ratio(light, fill) { dark } else { light }
+    }
+}
+
+impl StudioColours {
+    pub const DARK: StudioColours = StudioColours {
+        bar: [Color32::from_rgb(66, 66, 67), Color32::from_rgb(52, 52, 53)],
+        key: Color32::from_rgb(82, 82, 84),
+        key_edge: Color32::from_rgb(34, 34, 35),
+        display: Color32::from_rgb(28, 29, 31),
+        display_edge: Color32::from_rgb(16, 16, 17),
+        display_rule: Color32::from_rgb(56, 57, 60),
+        display_text: Color32::from_rgb(232, 236, 240),
+        display_label: Color32::from_rgb(150, 154, 160),
+        play_on: Color32::from_rgb(98, 206, 98),
+        record_on: Color32::from_rgb(236, 72, 62),
+        cycle_on: Color32::from_rgb(232, 196, 62),
+        click_on: Color32::from_rgb(166, 134, 240),
+        cycle_strip: Color32::from_rgb(38, 38, 39),
+        cycle_off: Color32::from_rgb(104, 104, 106),
+        menu_row: Color32::from_rgb(50, 50, 51),
+        playhead: Color32::from_rgb(244, 244, 246),
+        icon_plate: Color32::from_rgb(38, 38, 40),
+        region_edge_on: Color32::from_rgb(250, 250, 252),
+        card: Color32::from_rgb(52, 52, 54),
+    };
+
+    pub const LIGHT: StudioColours = StudioColours {
+        bar: [Color32::from_rgb(232, 232, 234), Color32::from_rgb(212, 212, 215)],
+        key: Color32::from_rgb(246, 246, 248),
+        key_edge: Color32::from_rgb(130, 130, 136),
+        display: Color32::from_rgb(246, 247, 249),
+        display_edge: Color32::from_rgb(130, 130, 136),
+        display_rule: Color32::from_rgb(206, 208, 212),
+        display_text: Color32::from_rgb(24, 25, 28),
+        display_label: Color32::from_rgb(84, 87, 94),
+        play_on: Color32::from_rgb(40, 132, 52),
+        record_on: Color32::from_rgb(196, 40, 34),
+        cycle_on: Color32::from_rgb(214, 170, 28),
+        click_on: Color32::from_rgb(112, 72, 196),
+        cycle_strip: Color32::from_rgb(196, 197, 200),
+        cycle_off: Color32::from_rgb(148, 149, 153),
+        menu_row: Color32::from_rgb(220, 220, 223),
+        playhead: Color32::from_rgb(30, 31, 34),
+        icon_plate: Color32::from_rgb(196, 197, 200),
+        region_edge_on: Color32::from_rgb(20, 21, 24),
+        card: Color32::from_rgb(222, 222, 225),
+    };
 }
 
 /// The colours of CleanQ's editor. Its graph and cards keep a look of their own, so they have their
@@ -545,6 +637,7 @@ impl Tokens {
             Color32::from_rgb(247, 127, 99),
             Color32::from_rgb(211, 163, 187),
         ],
+        studio: StudioColours::DARK,
     };
 
     pub const LIGHT: Tokens = Tokens {
@@ -661,11 +754,78 @@ impl Tokens {
             Color32::from_rgb(185, 58, 30),
             Color32::from_rgb(132, 80, 106),
         ],
+        studio: StudioColours::LIGHT,
+    };
+
+    /// The Studio layout's dark palette: neutral greys, blue for what is selected, and mixer slots in blue.
+    pub const STUDIO_DARK: Tokens = Tokens {
+        window_bg: Color32::from_rgb(38, 38, 39),
+        panel_bg: Color32::from_rgb(46, 46, 47),
+        panel_bg2: Color32::from_rgb(58, 58, 59),
+        toolbar_bg: Color32::from_rgb(50, 50, 51),
+        toolbar_group: Color32::from_rgb(40, 40, 41),
+        border: Color32::from_rgb(22, 22, 23),
+        border_light: Color32::from_rgb(84, 84, 86),
+        text: Color32::from_rgb(230, 230, 232),
+        text_dim: Color32::from_rgb(182, 182, 185),
+        header_text: Color32::from_rgb(212, 212, 214),
+        counter_bg: Color32::from_rgb(28, 29, 31),
+        counter_text: Color32::from_rgb(124, 212, 104),
+        accent: Color32::from_rgb(44, 106, 204),
+        accent_dark: Color32::from_rgb(38, 88, 168),
+        on_selection: Color32::from_rgb(255, 255, 255),
+        button: Color32::from_rgb(76, 76, 78),
+        button_hi: Color32::from_rgb(94, 94, 97),
+        button_border: Color32::from_rgb(28, 28, 29),
+        ruler_bg: Color32::from_rgb(52, 52, 53),
+        ruler_label_bg: Color32::from_rgb(52, 52, 53),
+        ruler_text: Color32::from_rgb(196, 196, 199),
+        ruler_tick: Color32::from_rgb(112, 112, 115),
+        marker_ruler: Color32::from_rgb(56, 56, 58),
+        playlist_bg: Color32::from_rgb(44, 44, 45),
+        playlist_alt: Color32::from_rgb(52, 52, 54),
+        playlist_lane: Color32::from_rgb(36, 36, 37),
+        grid_line: Color32::from_rgb(52, 52, 53),
+        bar_line: Color32::from_rgb(68, 68, 70),
+        playback: Color32::from_rgb(236, 236, 238),
+        solo: Color32::from_rgb(236, 206, 62),
+        mute: Color32::from_rgb(82, 170, 226),
+        input: Color32::from_rgb(240, 156, 60),
+        strip_bg: Color32::from_rgb(58, 58, 60),
+        strip_section: Color32::from_rgb(46, 46, 48),
+        strip_selected: Color32::from_rgb(80, 82, 86),
+        header_selected: Color32::from_rgb(84, 86, 91),
+        slot_bg: Color32::from_rgb(34, 34, 35),
+        slot_well: Color32::from_rgb(48, 48, 50),
+        slot_empty: Color32::from_rgb(58, 58, 60),
+        slot_face: [Color32::from_rgb(52, 106, 184), Color32::from_rgb(40, 86, 154)],
+        slot_bypassed: [Color32::from_rgb(76, 80, 88), Color32::from_rgb(64, 68, 76)],
+        slot_mark: Color32::from_rgb(204, 208, 214),
+        menu_bar: Color32::from_rgb(40, 40, 41),
+        row_selected: Color32::from_rgb(44, 92, 170),
+        universe_bg: Color32::from_rgb(30, 30, 31),
+        ..Tokens::DARK
+    };
+
+    /// The Studio layout's light palette.
+    pub const STUDIO_LIGHT: Tokens = Tokens {
+        window_bg: Color32::from_rgb(200, 200, 203),
+        panel_bg: Color32::from_rgb(214, 214, 217),
+        panel_bg2: Color32::from_rgb(226, 226, 229),
+        toolbar_bg: Color32::from_rgb(220, 220, 223),
+        toolbar_group: Color32::from_rgb(208, 208, 211),
+        accent: Color32::from_rgb(34, 98, 196),
+        accent_dark: Color32::from_rgb(28, 78, 156),
+        slot_face: [Color32::from_rgb(198, 216, 244), Color32::from_rgb(176, 200, 236)],
+        playback: Color32::from_rgb(40, 41, 45),
+        playlist_bg: Color32::from_rgb(222, 222, 225),
+        playlist_alt: Color32::from_rgb(210, 212, 217),
+        ..Tokens::LIGHT
     };
 
     /// The active palette, resolved from SoundCraft's craft-theme definition with the user's custom look on top.
     pub fn current() -> Tokens {
-        active().resolved[usize::from(is_light())]
+        active().set().resolved[usize::from(is_light())]
     }
 
     /// Fill of the edit-mode key while `mode` is the active one.
@@ -713,10 +873,15 @@ fn accent_ink(mode: Mode) -> [(ColorToken, Rgba); 2] {
 }
 
 /// The theme in force and both palettes resolved from it: SoundCraft's built-in theme with a custom look's colours
-/// pinned on top. Rebuilt only when the look changes ([`set_custom_look`]), never per frame: `Tokens::current` runs
-/// many times a frame and resolving derives ramps.
+/// pinned on top, once for the Classic layout's colours and once for the Studio layout's. Rebuilt only when the look
+/// changes ([`set_custom_look`]), never per frame: `Tokens::current` runs many times a frame and resolving derives ramps.
 struct Active {
     look: crate::look::CustomLook,
+    classic: PaletteSet,
+    studio: PaletteSet,
+}
+
+struct PaletteSet {
     /// One allocation per look: the craft-ui runtime is handed it ([`shared_theme`]) and its token cache finds the
     /// theme by pointer, so a new look is a new `Arc` and craft-ui resolves again.
     theme: Arc<ThemeDef>,
@@ -728,12 +893,51 @@ struct Active {
 
 impl Active {
     fn of(look: crate::look::CustomLook) -> Self {
-        let theme = Arc::new(crate::look::theme_with(builtin_theme(), &look));
+        let [classic, studio] = [false, true].map(|studio| in_studio(studio, || PaletteSet::of(&look)));
+        Active { look, classic, studio }
+    }
+
+    /// The colours of the layout this thread draws.
+    fn set(&self) -> &PaletteSet {
+        if is_studio() { &self.studio } else { &self.classic }
+    }
+}
+
+impl PaletteSet {
+    fn of(look: &crate::look::CustomLook) -> Self {
+        let theme = Arc::new(crate::look::theme_with(builtin_theme(), look));
         let (dark, dark_warnings) = resolve_palette(&theme, Mode::Dark);
         let (light, light_warnings) = resolve_palette(&theme, Mode::Light);
         let warnings = [crate::look::new_warnings(Mode::Dark, dark_warnings), crate::look::new_warnings(Mode::Light, light_warnings)];
-        Active { look, theme, resolved: [dark, light], warnings }
+        PaletteSet { theme, resolved: [dark, light], warnings }
     }
+}
+
+thread_local! {
+    /// Whether the interface this thread draws is the Studio layout, whose colours are its own.
+    static STUDIO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Draw with the Studio layout's colours (or SoundCraft's Classic ones) from here on. The app says so every frame.
+pub(crate) fn use_studio(on: bool) {
+    STUDIO.with(|s| s.set(on));
+}
+
+fn is_studio() -> bool {
+    STUDIO.with(std::cell::Cell::get)
+}
+
+/// Run `f` with the colours of the one layout or the other.
+fn in_studio<R>(on: bool, f: impl FnOnce() -> R) -> R {
+    let before = STUDIO.with(|s| s.replace(on));
+    let r = f();
+    use_studio(before);
+    r
+}
+
+/// The palette tables of the layout this thread draws: dark and light.
+fn tables() -> (Tokens, Tokens) {
+    if is_studio() { (Tokens::STUDIO_DARK, Tokens::STUDIO_LIGHT) } else { (Tokens::DARK, Tokens::LIGHT) }
 }
 
 static ACTIVE: LazyLock<RwLock<Arc<Active>>> = LazyLock::new(|| RwLock::new(Arc::new(Active::of(crate::look::CustomLook::default()))));
@@ -758,27 +962,31 @@ pub(crate) fn set_custom_look(look: &crate::look::CustomLook) {
 /// SoundCraft's own palette for `mode`, without the custom look: for what must stay readable whatever the look,
 /// such as the warning that a custom pair is hard to read.
 pub(crate) fn builtin_tokens(mode: Mode) -> Tokens {
-    static BUILTIN: LazyLock<[Tokens; 2]> = LazyLock::new(|| {
-        let theme = builtin_theme();
-        [resolve_palette(&theme, Mode::Dark).0, resolve_palette(&theme, Mode::Light).0]
+    static BUILTIN: LazyLock<[[Tokens; 2]; 2]> = LazyLock::new(|| {
+        [false, true].map(|studio| {
+            in_studio(studio, || {
+                let theme = builtin_theme();
+                [resolve_palette(&theme, Mode::Dark).0, resolve_palette(&theme, Mode::Light).0]
+            })
+        })
     });
-    BUILTIN[usize::from(mode == Mode::Light)]
+    BUILTIN[usize::from(is_studio())][usize::from(mode == Mode::Light)]
 }
 
-/// The contrast pairs the look in force makes fail in `mode`; see [`Active::warnings`].
+/// The contrast pairs the look in force makes fail in `mode`; see [`PaletteSet::warnings`].
 pub(crate) fn look_warnings(mode: Mode) -> Vec<craft_theme::ContrastCheck> {
-    active().warnings[usize::from(mode == Mode::Light)].clone()
+    active().set().warnings[usize::from(mode == Mode::Light)].clone()
 }
 
-/// Changes on every new custom look; see [`LOOK_GENERATION`].
+/// Changes on every new custom look (see [`LOOK_GENERATION`]) and with the layout, whose colours differ.
 pub(crate) fn look_generation() -> u64 {
-    LOOK_GENERATION.load(Ordering::Relaxed)
+    LOOK_GENERATION.load(Ordering::Relaxed) * 2 + u64::from(is_studio())
 }
 
 /// SoundCraft's theme for the craft-ui runtime's root (`RootEnv::library_theme`), so craft-ui's own widgets draw with
 /// the colours [`Tokens::current`] gives SoundCraft's, in both modes and with the custom look.
 pub(crate) fn shared_theme() -> Arc<ThemeDef> {
-    Arc::clone(&active().theme)
+    Arc::clone(&active().set().theme)
 }
 
 pub(crate) fn to_rgba(c: Color32) -> Rgba {
@@ -799,7 +1007,7 @@ pub(crate) fn builtin_theme() -> ThemeDef {
             .chain(accent_ink(mode))
             .collect()
     };
-    let (d, l) = (Tokens::DARK, Tokens::LIGHT);
+    let (d, l) = tables();
     let status =
         |t: &Tokens| Status { good: to_rgba(t.meter_green), warn: to_rgba(t.meter_yellow), bad: to_rgba(t.meter_red), info: to_rgba(t.accent) };
     let light_status = status(&l);
@@ -829,7 +1037,8 @@ fn resolve_palette(theme: &ThemeDef, mode: Mode) -> (Tokens, Vec<craft_theme::Co
     let appearance = Appearance { mode, contrast: Contrast::Standard, size: Size::Compact, text_size: TextSize::Small, reduced_motion: false };
     let resolved = craft_theme::resolve(theme, appearance, None);
     let colors: ColorTokens = resolved.tokens.color;
-    let table = if mode == Mode::Light { Tokens::LIGHT } else { Tokens::DARK };
+    let (dark, light) = tables();
+    let table = if mode == Mode::Light { light } else { dark };
     let mut t = table;
     for (token, field) in SEMANTIC {
         let [r, g, b, a] = colors.get(token).0;
@@ -924,6 +1133,32 @@ pub fn clip_colors(rgb: [u8; 3], selected: bool) -> (Color32, Color32, Color32) 
     }
     // A dark body and a light waveform in the clip's own colour.
     (shade(0.34), bar, tint(0.35))
+}
+
+/// The colours of a region in the Studio layout, from its own: a name strip in the colour itself, over a body in a deep
+/// shade of it with a light waveform (the other way round in the light theme). Selected, all of it is brighter.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RegionColours {
+    pub name: Color32,
+    /// Text on the name strip.
+    pub ink: Color32,
+    pub body: Color32,
+    pub wave: Color32,
+}
+
+impl RegionColours {
+    pub fn of(color: [u8; 3], selected: bool) -> Self {
+        // Every region keeps some brightness, so a near-black colour still shows its strip and its waveform.
+        let base = lift_to_luminance(color, 0.16, |c| c);
+        let mix = |to: Color32, k: f32| base.lerp_to_gamma(to, k);
+        let (name, body, wave) = match (is_light(), selected) {
+            (false, false) => (mix(Color32::BLACK, 0.18), mix(Color32::BLACK, 0.58), mix(Color32::WHITE, 0.38)),
+            (false, true) => (mix(Color32::WHITE, 0.55), mix(Color32::BLACK, 0.30), mix(Color32::WHITE, 0.80)),
+            (true, false) => (mix(Color32::WHITE, 0.10), mix(Color32::WHITE, 0.62), mix(Color32::BLACK, 0.55)),
+            (true, true) => (mix(Color32::BLACK, 0.30), mix(Color32::WHITE, 0.30), mix(Color32::BLACK, 0.75)),
+        };
+        Self { name, ink: Tokens::current().ink_on(name), body, wave }
+    }
 }
 
 /// The waveform of the clip a crossfade overlaps, drawn over this clip's body: fainter than the

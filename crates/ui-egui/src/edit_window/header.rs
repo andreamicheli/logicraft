@@ -78,7 +78,7 @@ fn color_strip(app: &mut SoundApp, ui: &mut Ui, id: TrackId, strip: Rect) {
 }
 
 /// Drag the bottom edge of the header to resize the track (snaps to the height presets).
-fn resize_edge(app: &mut SoundApp, ui: &mut Ui, track: &Track, head: Rect) {
+pub(crate) fn resize_edge(app: &mut SoundApp, ui: &mut Ui, track: &Track, head: Rect) {
     let id = track.id;
     let edge = Rect::from_min_max(pos2(head.min.x, head.max.y - 4.0), pos2(head.max.x, head.max.y + 2.0));
     let eresp = ui.interact(edge, ui.scope_id().with(("hedge", id.0)), Sense::DRAG);
@@ -541,7 +541,7 @@ const FOLDER_BUTTON_W: f32 = 17.0;
 /// folder shows its members and shut while it hides them. Like the Tracks list's folder arrow it
 /// is named for what it does, with the folder's name as its description, and reports whether
 /// the folder is expanded.
-fn folder_button(app: &mut SoundApp, ui: &mut Ui, track: &Track, r: Rect, head_bg: Color32) {
+pub(crate) fn folder_button(app: &mut SoundApp, ui: &mut Ui, track: &Track, r: Rect, head_bg: Color32) {
     let t = Tokens::current();
     let open = track.folder_open;
     let resp = ui.interact(r, ui.scope_id().with(("folder_button", track.id.0)), Sense::click());
@@ -1025,7 +1025,7 @@ fn default_pan(track: &Track, index: usize) -> f32 {
 }
 
 /// Put every panner of the track (L and R on a stereo one) back to its default, as one undo step. The merge ends by itself on the next frame.
-fn reset_pan(app: &mut SoundApp, track: &Track) {
+pub(crate) fn reset_pan(app: &mut SoundApp, track: &Track) {
     let key = format!("pan-reset:{}", track.id.0);
     for (i, now) in track.mixer.pan.iter().enumerate().take(2) {
         let to = default_pan(track, i);
