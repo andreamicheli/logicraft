@@ -109,14 +109,14 @@ fn track_section(app: &SoundApp, ui: &mut Ui, s: &Session, track: Option<&Track>
     section(ui, &title, |ui| {
         let Some(track) = track else { return hint(ui, text("Select a track to see it here.")) };
         field(ui, text("Kind"), |ui| shown(ui, text(track.kind.label()).to_owned()));
-        if s.edit.selected_tracks.len() > 1 {
-            let more = s.edit.selected_tracks.len() - 1;
-            hint(ui, &crate::localized_format!("and {n} more selected", n = more));
-        }
         if track.kind.has_playlist() {
             field(ui, text("Input"), |ui| shown(ui, crate::mix_window::input_name(app, track)));
         }
         field(ui, text("Output"), |ui| shown(ui, crate::mix_window::output_name(app, &track.mixer.output)));
+        if s.edit.selected_tracks.len() > 1 {
+            let more = s.edit.selected_tracks.len() - 1;
+            hint(ui, &crate::localized_format!("and {n} more selected", n = more));
+        }
     });
 }
 

@@ -16,9 +16,8 @@ pub enum LayoutStyle {
 impl LayoutStyle {
     pub const ALL: [Self; 2] = [Self::Studio, Self::Classic];
 
-    /// The layout of an app that starts with no saved choice: `UiState::for_app` and settings saved before there was
-    /// a choice. `Default` stays Classic, so a `SoundApp` made without settings (a test, a tool) is explicit about
-    /// what it shows.
+    /// The layout of the desktop app while no choice is saved. `Default` stays Classic, so a `SoundApp` made without
+    /// settings (a test, a tool) is explicit about what it shows.
     pub(crate) const fn for_app() -> Self {
         Self::Studio
     }

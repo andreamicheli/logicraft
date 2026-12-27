@@ -50,13 +50,9 @@ fn the_layout_command_switches_and_the_choice_is_saved() {
     assert!(h.query_by_label("Metronome").is_some());
     run(&mut h, "studio.toggle_pane", json!({"pane": "library", "value": true}));
     let saved = serde_json::to_value(&h.state().ui).unwrap();
-    let back: UiState = serde_json::from_value(saved.clone()).unwrap();
+    let back: UiState = serde_json::from_value(saved).unwrap();
     assert_eq!(back.layout, LayoutStyle::Studio);
     assert!(back.studio.library);
-    // Settings saved before there was a choice open as a first start does; one that was made stays.
-    let mut old = saved;
-    old.as_object_mut().unwrap().remove("layout");
-    assert_eq!(serde_json::from_value::<UiState>(old).unwrap().layout, UiState::for_app().layout);
     run(&mut h, "ui.layout", json!({"layout": "classic"}));
     let classic: UiState = serde_json::from_value(serde_json::to_value(&h.state().ui).unwrap()).unwrap();
     assert_eq!(classic.layout, LayoutStyle::Classic);

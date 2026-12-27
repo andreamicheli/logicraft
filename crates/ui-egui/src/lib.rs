@@ -117,9 +117,8 @@ pub fn build_version() -> &'static str {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct UiState {
-    /// Which interface the main window draws. `Default` is Classic; settings saved before there was a choice, like a
-    /// first start ([`UiState::for_app`]), get Studio.
-    #[serde(default = "studio::LayoutStyle::for_app")]
+    /// Which interface the main window draws. `Default` is Classic, so whoever makes a `SoundApp` without settings
+    /// says when it is to be Studio; the desktop app starts from [`UiState::for_app`].
     pub layout: studio::LayoutStyle,
     /// The Studio layout's panes, sizes and tools.
     pub studio: studio::StudioState,

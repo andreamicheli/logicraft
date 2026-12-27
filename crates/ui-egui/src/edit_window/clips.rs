@@ -497,7 +497,7 @@ pub(super) fn draw_clip(cl: &ClipLane<'_>, clip: &Clip, cut: ClipCut, dim: bool)
         let (mut body, _, mut wave) = if studio { crate::studio::regions::colours(color, selected) } else { clip_colors(color, selected) };
         if greyed {
             body = body.gamma_multiply(0.45);
-            wave = Color32::from_rgb(70, 70, 70);
+            wave = if studio { wave.gamma_multiply(0.45) } else { Color32::from_rgb(70, 70, 70) };
         }
         // See-through, a selected body is lifted against the lane under it, so its waveform
         // still reads on what shows.

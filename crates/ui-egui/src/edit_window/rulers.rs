@@ -611,9 +611,12 @@ pub(crate) fn draw_rulers(app: &mut SoundApp, ui: &mut Ui, area: Rect, tl: Rect,
     ui.painter().rect_filled(area, 0.0, t.ruler_bg);
     let view = Range::new(sample_at(&s, tl, tl.min.x), sample_at(&s, tl, tl.max.x));
     let sr = s.sample_rate;
-    let head_w = track_header_width(&s);
+    let studio = crate::studio::on(app);
+    let head_w = if studio { tl.min.x - area.min.x } else { track_header_width(&s) };
     // The selection is marked in the main timebase ruler, or in the top one when that is hidden.
-    let main = rulers.iter().position(|id| TimeFormat::from_id(id) == Some(s.edit.main_counter)).unwrap_or(0);
+    let main = rulers.iter().position(|id| TimeFormat::from_id(id) == Some(s.edit.main_counter));
+    // The Studio layout shows the cycle range in a strip of its own.
+    let main = main.or((!studio).then_some(0));
     let marker = selection_marker_colour(&t, s.tracks.iter().any(|track| track.mixer.record_arm));
     let mut y0 = area.min.y + 3.0;
     for (i, id) in rulers.iter().enumerate() {
@@ -697,7 +700,7 @@ pub(crate) fn draw_rulers(app: &mut SoundApp, ui: &mut Ui, area: Rect, tl: Rect,
                 }
             }
         }
-        if i == main {
+        if Some(i) == main {
             let sel = timeline_selection(&s);
             let (x0, x1) = (x_of(&s, tl, sel.start), x_of(&s, tl, sel.end));
             // The start's left half reaches out to the left of the timeline when the start is at its
