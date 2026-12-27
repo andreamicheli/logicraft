@@ -23,6 +23,11 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
 
 /// The MIDI editor, as its dock hosts it: where it is tells the keys whether it is drawn.
 fn editors(app: &mut SoundApp, ui: &mut Ui) {
+    // A pattern region opens in the step sequencer.
+    if super::step_sequencer::open_pattern(app).is_some() {
+        return super::step_sequencer::show(app, ui);
+    }
+    super::step_sequencer::offer(app, ui);
     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("soundcraft-midi-body"), ui.max_rect()));
     let least = crate::midi_editor::least_size(app.engine.session());
     crate::docking::minimum_body(ui, least, |ui| crate::midi_editor::show(app, ui));

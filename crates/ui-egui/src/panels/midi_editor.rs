@@ -180,6 +180,11 @@ impl MidiEditorState {
     }
 }
 
+/// Sound `pitch` on `track` for a moment, as a key played from the keyboard does.
+pub(crate) fn tap_note(app: &mut SoundApp, track: soundcraft_model::TrackId, pitch: u8, velocity: u8) {
+    audition::tap(app, track, pitch, velocity);
+}
+
 /// End of a UI pass: release an auditioned note nobody holds any more (see [`audition`]).
 pub(crate) fn settle_audition(app: &mut SoundApp, ctx: &egui::Context) {
     audition::settle(app, ctx);

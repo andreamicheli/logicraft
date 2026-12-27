@@ -40,6 +40,7 @@ mod mix;
 pub(crate) mod more_util;
 mod options;
 mod param_key;
+mod pattern;
 mod plugin_params;
 mod plugin_presets;
 mod plugin_state;
@@ -239,6 +240,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(extension::specs());
         v.extend(region::specs());
         v.extend(midifx::specs());
+        v.extend(pattern::specs());
         #[cfg(test)]
         v.extend(panic_probe::specs());
         v
