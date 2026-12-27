@@ -142,6 +142,7 @@ mod strip_silence_dialog;
 mod strip_silence_rectangles;
 mod strip_silence_rename;
 mod strip_silence_sliders;
+mod studio;
 mod sub_counter;
 mod surround_panner;
 mod toolbar_fit;

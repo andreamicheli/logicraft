@@ -700,6 +700,15 @@ impl StripCtx<'_> {
     }
 }
 
+/// One track's strip on its own, `h` high, for a pane that shows a single channel. It has the mixer's controls.
+pub(crate) fn single_strip(app: &mut SoundApp, ui: &mut Ui, id: TrackId, h: f32) {
+    let s = app.engine.session();
+    let chain = enclosing_folders(s, id);
+    let tracks = s.tracks.iter().map(|t| (t.id, t)).collect();
+    let bands = s.track(id).map(|track| band_colours(&tracks, track, &chain));
+    strip(app, ui, id, StripPlace { chain: &[], frame_sides: (0.0, 0.0), bands }, false, 0.0, h);
+}
+
 /// Where a strip's track sits: the folders round it, outermost first, how far in the frame lines run from its left and
 /// right edges, and, with Track Color shown, its colour bands' rows (see [`band_colours`]), worked out once a redraw
 /// for every strip.

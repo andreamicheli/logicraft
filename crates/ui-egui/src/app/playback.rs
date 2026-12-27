@@ -90,8 +90,12 @@ impl SoundApp {
         (fresh && !self.engine.session().tracks.iter().any(|t| t.mixer.record_arm)).then_some(why)
     }
 
-    /// Current transport position (playhead while playing, else the edit insertion).
+    /// Current transport position (playhead while playing, else the edit insertion). The Studio layout keeps the playhead
+    /// where it is while things are selected.
     pub fn position(&self) -> Samples {
+        if crate::studio::on(self) {
+            return self.engine.transport.position;
+        }
         if self.engine.transport.playing { self.engine.transport.position } else { self.engine.session().edit.selection.start }
     }
 
@@ -1688,7 +1692,19 @@ impl SoundApp {
 
     /// Play from the selection, honouring loop playback and selection end.
     pub fn play_from_selection(&mut self) {
+        if crate::studio::on(self) {
+            return self.play_from_playhead();
+        }
         self.play_range(self.engine.session().edit.selection);
+    }
+
+    /// Play in the Studio layout: on from the playhead, or round the cycle range while cycle is on, whose start a
+    /// playhead outside it goes to. What is selected has no part in it.
+    fn play_from_playhead(&mut self) {
+        let at = self.engine.transport.position.max(0);
+        let cycle = crate::studio::cycle::active(self.engine.session());
+        let from = cycle.filter(|c| !c.contains(at)).map_or(at, |c| c.start);
+        self.start_play(from, None, cycle);
     }
 
     /// Play `sel` in a loop or to its end, or on from an insertion point.
@@ -2094,7 +2110,8 @@ impl SoundApp {
                     } else {
                         let asked = match r {
                             TransportRequest::RecordInto(sel) => Some(sel),
-                            _ => None,
+                            // The Studio layout records from the playhead, whatever is selected.
+                            _ => crate::studio::on(self).then(|| crate::studio::cycle::record_range(self)),
                         };
                         self.start_recording(asked);
                     }
