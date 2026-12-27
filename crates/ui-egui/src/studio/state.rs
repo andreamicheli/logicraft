@@ -45,7 +45,7 @@ impl LayoutStyle {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Bottom {
-    SmartControls,
+    QuickControls,
     Mixer,
     Editors,
 }
@@ -77,7 +77,7 @@ impl Pane {
         Self::Inspector,
         Self::Toolbar,
         Self::GlobalTracks,
-        Self::Bottom(Bottom::SmartControls),
+        Self::Bottom(Bottom::QuickControls),
         Self::Bottom(Bottom::Mixer),
         Self::Bottom(Bottom::Editors),
         Self::Right(Right::ListEditors),
@@ -92,7 +92,7 @@ impl Pane {
             Self::Inspector => "inspector",
             Self::Toolbar => "toolbar",
             Self::GlobalTracks => "global_tracks",
-            Self::Bottom(Bottom::SmartControls) => "smart_controls",
+            Self::Bottom(Bottom::QuickControls) => "quick_controls",
             Self::Bottom(Bottom::Mixer) => "mixer",
             Self::Bottom(Bottom::Editors) => "editors",
             Self::Right(Right::ListEditors) => "list_editors",
@@ -109,7 +109,7 @@ impl Pane {
             Self::Inspector => "Inspector",
             Self::Toolbar => "Toolbar",
             Self::GlobalTracks => "Global Tracks",
-            Self::Bottom(Bottom::SmartControls) => "Smart Controls",
+            Self::Bottom(Bottom::QuickControls) => "Quick Controls",
             Self::Bottom(Bottom::Mixer) => "Mixer",
             Self::Bottom(Bottom::Editors) => "Editors",
             Self::Right(Right::ListEditors) => "List Editors",

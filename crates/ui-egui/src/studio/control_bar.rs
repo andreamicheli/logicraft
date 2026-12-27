@@ -18,7 +18,7 @@ const LEFT: [(Pane, Icon); 6] = [
     (Pane::Library, Icon::Library),
     (Pane::Inspector, Icon::Inspector),
     (Pane::Toolbar, Icon::Toolbar),
-    (Pane::Bottom(Bottom::SmartControls), Icon::SmartControls),
+    (Pane::Bottom(Bottom::QuickControls), Icon::QuickControls),
     (Pane::Bottom(Bottom::Mixer), Icon::Mixer),
     (Pane::Bottom(Bottom::Editors), Icon::Editors),
 ];

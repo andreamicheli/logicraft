@@ -8,7 +8,7 @@ pub(super) enum Icon {
     Library,
     Inspector,
     Toolbar,
-    SmartControls,
+    QuickControls,
     Mixer,
     Editors,
     ListEditors,
@@ -75,7 +75,7 @@ pub(super) fn draw(painter: &Painter, r: Rect, icon: Icon, c: Color32) {
                 painter.circle_filled(at(x, 0.34), r.width() * 0.04, c);
             }
         }
-        Icon::SmartControls => {
+        Icon::QuickControls => {
             for (x, turn) in [(0.3, -0.6_f32), (0.7, 0.7)] {
                 let o = at(x, 0.5);
                 painter.circle_stroke(o, r.width() * 0.17, s);

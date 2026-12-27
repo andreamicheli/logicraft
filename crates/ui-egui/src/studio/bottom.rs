@@ -1,4 +1,4 @@
-//! The area under the tracks: Smart Controls, the mixer or the editors, one at a time.
+//! The area under the tracks: Quick Controls, the mixer or the editors, one at a time.
 
 use super::icons::Icon;
 use super::state::{Bottom, Pane};
@@ -11,10 +11,10 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
     let mut body = ui.new_child(egui::UiBuilder::new().id_salt(("body", Pane::Bottom(shown).id())).max_rect(area));
     body.set_clip_rect(area);
     match shown {
-        Bottom::SmartControls => {
+        Bottom::QuickControls => {
             let text = crate::localization::text;
             let what = text("The main controls of the selected track's instrument and effects will be shown here.");
-            super::not_available(&mut body, area, Icon::SmartControls, text("Not available yet"), what);
+            super::not_available(&mut body, area, Icon::QuickControls, text("Not available yet"), what);
         }
         Bottom::Mixer => crate::mix_window::content(app, &mut body),
         Bottom::Editors => editors(app, &mut body),

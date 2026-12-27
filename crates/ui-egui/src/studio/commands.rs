@@ -14,7 +14,7 @@ pub(crate) fn params_doc(id: &str) -> Option<&'static str> {
     Some(match id {
         "ui.layout" => "{layout?: \"studio\"|\"classic\"} — which interface the main window draws; without `layout` it reads. Reply: {layout}",
         "studio.toggle_pane" => concat!(
-            "{pane: \"library\"|\"inspector\"|\"toolbar\"|\"global_tracks\"|\"smart_controls\"|\"mixer\"|\"editors\"|\"list_editors\"|\"notes\"",
+            "{pane: \"library\"|\"inspector\"|\"toolbar\"|\"global_tracks\"|\"quick_controls\"|\"mixer\"|\"editors\"|\"list_editors\"|\"notes\"",
             "|\"loop_browser\"|\"file_browser\", value?: bool} — toggles without `value`; panes that share an area replace each other. Reply: {pane, value}"
         ),
         "studio.pane_size" => "{pane: \"library\"|\"inspector\"|\"bottom\"|\"right\"|\"headers\", size: points} Reply: {pane, size} as kept in range",

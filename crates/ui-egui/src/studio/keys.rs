@@ -30,7 +30,7 @@ pub const KEYS: &[StudioKey] = &[
     // Panes.
     key("Y", "studio.toggle_pane", r#"{"pane": "library"}"#),
     key("I", "studio.toggle_pane", r#"{"pane": "inspector"}"#),
-    key("B", "studio.toggle_pane", r#"{"pane": "smart_controls"}"#),
+    key("B", "studio.toggle_pane", r#"{"pane": "quick_controls"}"#),
     key("X", "studio.toggle_pane", r#"{"pane": "mixer"}"#),
     key("E", "studio.toggle_pane", r#"{"pane": "editors"}"#),
     key("P", "studio.editor", r#"{"view": "piano_roll"}"#),

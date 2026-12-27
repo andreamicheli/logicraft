@@ -17,7 +17,7 @@ Interface Layout) switches between it and the Edit and Mix windows. Code: `crate
 | How a region is drawn | `studio/regions.rs` |
 | Inspector: region, track, two channel strips | `studio/inspector.rs` |
 | Library | `studio/library.rs` |
-| Smart Controls, Mixer, Editors | `studio/bottom.rs` |
+| Quick Controls, Mixer, Editors | `studio/bottom.rs` |
 | List Editors, Notes, Loop Browser, File Browser | `studio/right.rs` |
 | Keys | `studio/keys.rs` |
 | Shared controls, icons | `studio/controls.rs`, `studio/icons.rs` |
