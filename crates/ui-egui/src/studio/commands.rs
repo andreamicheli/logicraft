@@ -168,7 +168,7 @@ fn shown(app: &SoundApp) -> Vec<&Track> {
 }
 
 /// Whether some track that has regions shows automation in place of its regions.
-pub(super) fn shows_automation(app: &SoundApp) -> bool {
+pub(crate) fn shows_automation(app: &SoundApp) -> bool {
     app.engine.session().tracks.iter().any(|t| t.kind.has_playlist() && soundcraft_model::parse_auto_param(&t.view).is_some())
 }
 

@@ -458,7 +458,9 @@ pub(crate) fn track_row(app: &mut SoundApp, ui: &mut Ui, id: TrackId, row: Rect,
             Some(crate::Gesture::Pencil { track: id, points }) if *id == track.id => Some(points.as_slice()),
             _ => None,
         };
-        let draw = if studio { super::automation::draw_automation_line } else { draw_automation };
+        // The Studio header names the parameter while the tracks show automation.
+        let named = studio && crate::studio::commands::shows_automation(app);
+        let draw = if named { super::automation::draw_automation_line } else { draw_automation };
         draw(&painter, &s, track, &p, tl, lane, stroke);
     }
     // The time selection's edge on this track, over the clips (see `draw_clip` for their colours).
