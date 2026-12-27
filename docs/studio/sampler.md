@@ -40,6 +40,7 @@ session's sources by content; a zone whose audio is not there is left out and th
 
 - Slices do not follow the tempo by time-stretching. `slices_to_region` with `bars` moves the
   notes to fit the session tempo; the audio keeps its own speed.
-- An audio file dropped on the empty tracks area becomes an audio clip. **Convert to Sampler
-  Track** in the clip's menu makes the sampler track from it.
+- A single audio file dropped on the empty tracks area becomes an audio clip. **Convert to Sampler
+  Track** in the clip's menu makes the sampler track from it. Several files, or a loop from the
+  browser, ask: one track each, or one sampler track with a key per file.
 - Several files cannot be dropped on the map at once; use **Map a Folder…** or `sampler.auto_map`.
