@@ -1480,6 +1480,7 @@ impl SoundApp {
                 }
             }
         }
+        points.extend(self.other_points(dragging));
         points
     }
 
@@ -1487,9 +1488,11 @@ impl SoundApp {
     /// `at` (`soundcraft_mix::Late`). What is still on its way after a start or a jump was played
     /// before that, so nothing before it is written.
     fn heard(&self, t: TrackId, param: &str, at: Samples) -> Samples {
-        let late = match soundcraft_model::AutoParam::parse(param) {
+        let late = match soundcraft_model::parse_auto_param(param) {
             Some(soundcraft_model::AutoParam::Volume) => self.fader_late(t),
-            Some(soundcraft_model::AutoParam::SendLevel(slot)) => self.send_late(t, slot.into()),
+            Some(soundcraft_model::AutoParam::SendLevel(slot) | soundcraft_model::AutoParam::SendPan(slot))
+            | Some(soundcraft_model::AutoParam::SendMute(slot)) => self.send_late(t, slot.into()),
+            Some(soundcraft_model::AutoParam::Pan(_) | soundcraft_model::AutoParam::Mute) => self.fader_late(t),
             _ => 0,
         };
         if at == i64::MIN { at } else { at.saturating_sub(late).max(self.write_start.min(at)) }
@@ -1526,7 +1529,7 @@ impl SoundApp {
         if self.write_pass.writing.contains_key(&key) {
             return false;
         }
-        let Some(p) = soundcraft_model::AutoParam::parse(param) else { return false };
+        let Some(p) = soundcraft_model::parse_auto_param(param) else { return false };
         let (lane, cut) = match self.write_pass.returning.iter().position(|r| r.0 == key) {
             Some(i) => {
                 let (_, lane, back) = self.write_pass.returning.remove(i);
@@ -1560,14 +1563,9 @@ impl SoundApp {
         Some(lane.value_at(at, level))
     }
 
-    /// A track's fader or send level now.
+    /// What a lane's control is set to now.
     fn level_now(&self, t: TrackId, param: &str) -> Option<f32> {
-        let mixer = &self.engine.session().track(t)?.mixer;
-        match soundcraft_model::AutoParam::parse(param)? {
-            soundcraft_model::AutoParam::Volume => Some(mixer.volume_db),
-            soundcraft_model::AutoParam::SendLevel(i) => mixer.sends.get(usize::from(i))?.as_ref().map(|s| s.level_db),
-            _ => None,
-        }
+        super::auto_record::value_of(self.engine.session().track(t)?, &soundcraft_model::parse_auto_param(param)?)
     }
 
     /// Writes one point of the pass; with `from`, the points after `from` up to it go first.
@@ -1613,7 +1611,7 @@ impl SoundApp {
     /// `back`, at `step`: see [`Self::cut_glides`]. Returns false if the glide had already ended.
     fn cut_glide(&mut self, t: TrackId, param: &str, lane: &soundcraft_model::AutomationLane, back: Samples, step: Samples) -> bool {
         let last = step.saturating_sub(1);
-        let Some(p) = soundcraft_model::AutoParam::parse(param).filter(|_| back >= step) else { return false };
+        let Some(p) = soundcraft_model::parse_auto_param(param).filter(|_| back >= step) else { return false };
         // Nothing is written for a send that was taken out during the pass: see [`Self::curve_before`].
         let Some(now) = self.level_now(t, param) else { return false };
         let level = self.write_pass.levels.get(&(t, param.to_string())).copied().unwrap_or(now);
@@ -1676,6 +1674,7 @@ impl SoundApp {
         let s = self.engine.session();
         self.touched.retain(|t| mode(s, *t) == Some(M::Write));
         self.touched_sends.retain(|(t, _)| mode(s, *t) == Some(M::Write));
+        self.write_pass.watch.release(|t| mode(s, t) == Some(M::Write));
         self.write_pass.held_over_wrap = self.pointer_down && matches!(self.gesture, Some(Gesture::Fader { .. } | Gesture::SendFader { .. }));
     }
 

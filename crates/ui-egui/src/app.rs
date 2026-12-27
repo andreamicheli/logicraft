@@ -8,6 +8,7 @@ use super::{
 };
 
 mod audio;
+pub(crate) mod auto_record;
 mod commands;
 mod control;
 mod files;
