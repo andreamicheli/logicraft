@@ -2,15 +2,14 @@
 //! they change is rendered after the command, in the same undo step.
 
 use super::{CommandSpec, always, bad, clip_id, midi_roll::SCALES, position_param};
-use crate::tune::{self, Voice, changed, merged};
-use crate::warp::{self, Layout, TRACK_KEY, WarpClip};
+use crate::tune::{Tuned, changed, merged};
+use crate::warp::{self, Layout, TRACK_KEY};
 use crate::{Engine, Result, cmd};
 use serde_json::{Value, json};
 use soundcraft_dsp::tune::Note;
 use soundcraft_midi::Sequence;
 use soundcraft_model::{ChannelFormat, Clip, ClipId, TrackId, TrackKind};
 use soundcraft_time::Samples;
-use std::sync::Arc;
 
 const GET: &str = "tune.get";
 const SET: &str = "tune.set";
@@ -100,15 +99,11 @@ pub fn specs() -> Vec<CommandSpec> {
     ]
 }
 
-/// A region with its notes, and where they play.
+/// A region with its notes, and where it is.
 struct Open {
     clip: Clip,
     track: TrackId,
-    on: bool,
-    data: WarpClip,
-    layout: Layout,
-    voice: Arc<Voice>,
-    notes: Vec<Note>,
+    tuned: Tuned,
 }
 
 impl Open {
@@ -119,23 +114,14 @@ impl Open {
         if !c.is_audio() {
             return Err(bad(cmd, format!("“{}” is not an audio region", c.name)));
         }
-        let data = WarpClip::of_or_new(s, c)
-            .ok_or_else(|| bad(cmd, format!("“{}” can't be tuned: its speed was changed or its audio is missing", c.name)))?;
-        let voice = tune::voice_of(s, data.source).map_err(|why| bad(cmd, why))?;
-        let on = s.track(track).and_then(warp::algorithm).is_some() && !data.off;
-        let notes = merged(&voice.notes, &data.notes);
-        Ok(Open { clip: c.clone(), track, on, layout: Layout::new(s, c, &data), data, voice, notes })
-    }
-
-    /// Which of the notes play in the region.
-    fn shown(&self, n: &Note) -> bool {
-        n.to > self.layout.from && n.from < self.layout.to
+        let tuned = s.track(track).ok_or_else(|| "its track is gone".to_owned()).and_then(|t| Tuned::of(s, t, c)).map_err(|why| bad(cmd, why))?;
+        Ok(Open { clip: c.clone(), track, tuned })
     }
 
     /// The places in `notes` of those `p` names, or of all in the region.
     fn picked(&self, cmd: &str, p: &Value) -> Result<Vec<usize>> {
         let picked = match p.get("notes") {
-            None | Some(Value::Null) => self.notes.iter().enumerate().filter(|(_, n)| self.shown(n)).map(|(i, _)| i).collect(),
+            None | Some(Value::Null) => self.tuned.notes.iter().enumerate().filter(|(_, n)| self.tuned.shown(n)).map(|(i, _)| i).collect(),
             Some(v) => {
                 let list = v.as_array().ok_or_else(|| bad(cmd, "`notes` must be a list of notes as `tune.get` gives them"))?;
                 let mut all = list.iter().map(|v| self.named(cmd, v)).collect::<Result<Vec<usize>>>()?;
@@ -149,7 +135,8 @@ impl Open {
 
     fn named(&self, cmd: &str, v: &Value) -> Result<usize> {
         let want = v.as_f64().ok_or_else(|| bad(cmd, "a note is named by the source sample it begins at"))?;
-        self.notes
+        self.tuned
+            .notes
             .iter()
             .position(|n| (n.from - want).abs() <= 1.0)
             .ok_or_else(|| bad(cmd, format!("no note begins at {want}; `tune.get` lists them")))
@@ -157,7 +144,7 @@ impl Open {
 
     fn change(&mut self, picked: &[usize], f: impl Fn(&mut Note)) {
         for i in picked {
-            if let Some(n) = self.notes.get_mut(*i) {
+            if let Some(n) = self.tuned.notes.get_mut(*i) {
                 f(n);
             }
         }
@@ -165,8 +152,8 @@ impl Open {
 
     /// Keeps what changed with the region, and turns Warp on, without which nothing would be heard of it.
     fn store(mut self, e: &mut Engine) {
-        self.data.notes = changed(&self.voice.notes, &self.notes);
-        self.data.off = false;
+        self.tuned.data.notes = changed(&self.tuned.voice.notes, &self.tuned.notes);
+        self.tuned.data.off = false;
         let s = e.session_mut();
         if let Some(t) = s.track_mut(self.track)
             && warp::algorithm(t).is_none()
@@ -174,24 +161,25 @@ impl Open {
             t.extensions.insert(TRACK_KEY.into(), json!({"algorithm": soundcraft_dsp::warp::Algorithm::Monophonic.id()}));
         }
         if let Some(c) = s.find_clip_mut(self.clip.id) {
-            self.data.write(c);
+            self.tuned.data.write(c);
         }
     }
 }
 
 fn get(e: &mut Engine, p: &Value) -> Result<Value> {
     let o = Open::new(e, GET, p)?;
-    let at = |src: f64| o.layout.time(src).round() as i64;
+    let at = |src: f64| o.tuned.layout.time(src).round() as i64;
     let round = |v: f64| (v * 1000.0).round() / 1000.0;
     let notes: Vec<Value> = o
+        .tuned
         .notes
         .iter()
-        .filter(|n| o.shown(n))
+        .filter(|n| o.tuned.shown(n))
         .map(|n| {
             json!({
                 "note": n.from.round() as i64,
-                "start": at(n.from.max(o.layout.from)),
-                "end": at(n.to.min(o.layout.to)),
+                "start": at(n.from.max(o.tuned.layout.from)),
+                "end": at(n.to.min(o.tuned.layout.to)),
                 "sung": round(n.sung),
                 "pitch": round(n.pitch),
                 "drift_in": round(n.drift_in * 100.0),
@@ -203,7 +191,7 @@ fn get(e: &mut Engine, p: &Value) -> Result<Value> {
             })
         })
         .collect();
-    Ok(json!({"on": o.on, "notes": notes}))
+    Ok(json!({"on": o.tuned.on, "notes": notes}))
 }
 
 /// The number `key`, which must lie in `range`.
@@ -274,19 +262,19 @@ fn shift(e: &mut Engine, p: &Value) -> Result<Value> {
     if start.is_none() && end.is_none() {
         return Err(bad(MOVE, "pass `start`, `end` or both"));
     }
-    let l = &o.layout;
+    let l = &o.tuned.layout;
     let near = |a: f64, b: f64| (a - b).abs() < 1.0;
-    let Some(n) = o.notes.get(i).copied() else { return Err(bad(MOVE, "no such note")) };
+    let Some(n) = o.tuned.notes.get(i).copied() else { return Err(bad(MOVE, "no such note")) };
     let inside = |src: f64| src > l.from + 1.0 && src < l.to - 1.0;
     if start.is_some() && !inside(n.from) || end.is_some() && !inside(n.to) {
         return Err(bad(MOVE, "that edge is the region's own; trim the region instead"));
     }
     // Notes with hardly anything between them share the edge: one gets longer as the other gets shorter.
     let gap = e.session().sample_rate.as_f64() * 0.06;
-    let before = i.checked_sub(1).and_then(|k| o.notes.get(k)).map(|b| if n.from - b.to < gap { b.from } else { b.to });
-    let after = o.notes.get(i + 1).map(|a| if a.from - n.to < gap { a.to } else { a.from });
+    let before = i.checked_sub(1).and_then(|k| o.tuned.notes.get(k)).map(|b| if n.from - b.to < gap { b.from } else { b.to });
+    let after = o.tuned.notes.get(i + 1).map(|a| if a.from - n.to < gap { a.to } else { a.from });
     // What is next to the note stays where it is.
-    let mut data = o.data.clone();
+    let mut data = o.tuned.data.clone();
     for src in [before, Some(n.from), Some(n.to), after].into_iter().flatten().filter(|src| inside(*src)) {
         if !data.markers.iter().any(|m| near(m.src, src)) {
             data.place_marker(l, src, l.time(src), None).map_err(|why| bad(MOVE, why))?;
@@ -304,7 +292,7 @@ fn shift(e: &mut Engine, p: &Value) -> Result<Value> {
     let now = Layout::new(e.session(), &o.clip, &data);
     let at = |src: f64| now.time(src).round() as i64;
     let reply = json!({"start": at(n.from), "end": at(n.to)});
-    o.data = data;
+    o.tuned.data = data;
     o.store(e);
     Ok(reply)
 }
@@ -312,21 +300,21 @@ fn shift(e: &mut Engine, p: &Value) -> Result<Value> {
 fn split(e: &mut Engine, p: &Value) -> Result<Value> {
     let mut o = Open::new(e, SPLIT, p)?;
     let at = position_param(e, SPLIT, p, "at")?.ok_or_else(|| bad(SPLIT, "`at` is required"))?;
-    let src = o.layout.src(at as f64).round();
+    let src = o.tuned.layout.src(at as f64).round();
     let least = e.session().sample_rate.as_f64() * 0.03;
-    let found = o.notes.iter().position(|n| src > n.from + least && src < n.to - least);
+    let found = o.tuned.notes.iter().position(|n| src > n.from + least && src < n.to - least);
     let i = found.ok_or_else(|| bad(SPLIT, "`at` is not inside a note, at least 30 ms from its ends"))?;
-    let Some(n) = o.notes.get(i).copied() else { return Err(bad(SPLIT, "no such note")) };
+    let Some(n) = o.tuned.notes.get(i).copied() else { return Err(bad(SPLIT, "no such note")) };
     // Each part keeps its distance from what was sung there.
     let part = |from: f64, to: f64| {
         let whole = Note { from, to, ..n };
-        let mut heard: Vec<f64> = whole.curve(&o.voice.track).iter().map(|c| c.1).collect();
+        let mut heard: Vec<f64> = whole.curve(&o.tuned.voice.track).iter().map(|c| c.1).collect();
         heard.sort_by(f64::total_cmp);
         let sung = heard.get(heard.len() / 2).copied().unwrap_or(n.sung);
         Note { sung, pitch: sung + (n.pitch - n.sung), ..whole }
     };
     let parts = [part(n.from, src), part(src, n.to)];
-    o.notes.splice(i..=i, parts);
+    o.tuned.notes.splice(i..=i, parts);
     o.store(e);
     Ok(json!({"notes": parts.map(|n| n.from.round() as i64)}))
 }
@@ -338,12 +326,12 @@ fn merge(e: &mut Engine, p: &Value) -> Result<Value> {
     if picked.len() < 2 || last - first + 1 != picked.len() {
         return Err(bad(MERGE, "pass two or more notes that follow each other"));
     }
-    let parts = o.notes.get(first..=last).unwrap_or(&[]).to_vec();
+    let parts = o.tuned.notes.get(first..=last).unwrap_or(&[]).to_vec();
     let (Some(a), Some(b)) = (parts.first().copied(), parts.last().copied()) else { return Err(bad(MERGE, "no such notes")) };
     let length: f64 = parts.iter().map(|n| n.to - n.from).sum();
     let sung = parts.iter().map(|n| n.sung * (n.to - n.from)).sum::<f64>() / length.max(1.0);
     let one = Note { to: b.to, sung, pitch: sung + (a.pitch - a.sung), ..a };
-    o.notes.splice(first..=last, [one]);
+    o.tuned.notes.splice(first..=last, [one]);
     o.store(e);
     Ok(json!({"note": one.from.round() as i64}))
 }
@@ -353,14 +341,14 @@ fn revert(e: &mut Engine, p: &Value) -> Result<Value> {
     let all = p.get("notes").is_none_or(Value::is_null);
     let picked = o.picked(REVERT, p)?;
     if all {
-        o.notes.clone_from(&o.voice.notes);
-        o.data.markers.clear();
-        o.data.ends.clear();
+        o.tuned.notes.clone_from(&o.tuned.voice.notes);
+        o.tuned.data.markers.clear();
+        o.tuned.data.ends.clear();
     } else {
-        let gone: Vec<Note> = picked.iter().filter_map(|i| o.notes.get(*i)).copied().collect();
+        let gone: Vec<Note> = picked.iter().filter_map(|i| o.tuned.notes.get(*i)).copied().collect();
         // One that was split or merged goes back to what was found there.
-        let kept: Vec<Note> = changed(&o.voice.notes, &o.notes).into_iter().filter(|n| !gone.contains(n)).collect();
-        o.notes = merged(&o.voice.notes, &kept);
+        let kept: Vec<Note> = changed(&o.tuned.voice.notes, &o.tuned.notes).into_iter().filter(|n| !gone.contains(n)).collect();
+        o.tuned.notes = merged(&o.tuned.voice.notes, &kept);
     }
     o.store(e);
     Ok(json!({"notes": picked.len()}))
@@ -376,15 +364,16 @@ fn to_midi(e: &mut Engine, p: &Value) -> Result<Value> {
         return Err(bad(TO_MIDI, "`track` must be a MIDI or instrument track"));
     }
     let base = s.tempo.samples_to_ticks(o.clip.start, s.sample_rate);
-    let tick = |src: f64| s.tempo.samples_to_ticks(o.layout.time(src).round() as Samples, s.sample_rate) - base;
-    let hop = o.voice.track.hop.max(1) as f64;
+    let tick = |src: f64| s.tempo.samples_to_ticks(o.tuned.layout.time(src).round() as Samples, s.sample_rate) - base;
+    let hop = o.tuned.voice.track.hop.max(1) as f64;
     let notes: Vec<soundcraft_midi::Note> = o
+        .tuned
         .notes
         .iter()
-        .filter(|n| o.shown(n))
+        .filter(|n| o.tuned.shown(n))
         .map(|n| {
-            let (start, end) = (tick(n.from.max(o.layout.from)).max(0), tick(n.to.min(o.layout.to)));
-            let levels = o.voice.track.level.get((n.from / hop) as usize..(n.to / hop) as usize).unwrap_or(&[]);
+            let (start, end) = (tick(n.from.max(o.tuned.layout.from)).max(0), tick(n.to.min(o.tuned.layout.to)));
+            let levels = o.tuned.voice.track.level.get((n.from / hop) as usize..(n.to / hop) as usize).unwrap_or(&[]);
             let level = f64::from(levels.iter().copied().fold(0.0, f32::max)) * 10f64.powf(n.gain_db / 20.0);
             // From -40 dB up to -6 dB over the velocities from 20 on.
             let velocity = (127.0 + (20.0 * level.max(1e-4).log10() + 6.0) * 107.0 / 34.0).clamp(20.0, 127.0) as u8;

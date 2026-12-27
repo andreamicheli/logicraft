@@ -1,9 +1,10 @@
 //! Tune: the notes of a recording of one voice, as a region has them. Notes that were changed are kept with the region's
 //! Warp data ([`crate::warp::WarpClip::notes`]); the others are found in the audio each time.
 
+use crate::warp::{self, Layout, WarpClip};
 use soundcraft_dsp::pitch_track::PitchTrack;
 use soundcraft_dsp::tune::{Note, notes};
-use soundcraft_model::{Session, SourceAudio, SourceId};
+use soundcraft_model::{Clip, Session, SourceAudio, SourceId, Track};
 use soundcraft_time::SampleRate;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
@@ -20,13 +21,15 @@ const LONGEST_SECONDS: f64 = 600.0;
 static KNOWN: Mutex<Vec<(Weak<SourceAudio>, u32, Arc<Voice>)>> = Mutex::new(Vec::new());
 const KEPT: usize = 8;
 
+fn known(audio: &Arc<SourceAudio>, rate: SampleRate) -> Option<Arc<Voice>> {
+    let mut list = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    list.retain(|(a, ..)| a.strong_count() > 0);
+    list.iter().find(|(a, hz, _)| *hz == rate.hz() && a.as_ptr() == Arc::as_ptr(audio)).map(|(.., v)| Arc::clone(v))
+}
+
 /// The voice in `audio`, or why it can't be had.
 pub(crate) fn voice(audio: &Arc<SourceAudio>, rate: SampleRate) -> Result<Arc<Voice>, String> {
-    let known = |list: &mut Vec<(Weak<SourceAudio>, u32, Arc<Voice>)>| {
-        list.retain(|(a, ..)| a.strong_count() > 0);
-        list.iter().find(|(a, hz, _)| *hz == rate.hz() && a.as_ptr() == Arc::as_ptr(audio)).map(|(.., v)| Arc::clone(v))
-    };
-    if let Some(v) = known(&mut KNOWN.lock().unwrap_or_else(PoisonError::into_inner)) {
+    if let Some(v) = known(audio, rate) {
         return Ok(v);
     }
     let frames = soundcraft_mix::source_frames(audio);
@@ -66,4 +69,40 @@ pub fn merged(found: &[Note], changed: &[Note]) -> Vec<Note> {
 /// The notes to keep with the region when its notes are `all`: those that are not as they were found.
 pub fn changed(found: &[Note], all: &[Note]) -> Vec<Note> {
     all.iter().copied().filter(|n| !found.contains(n)).collect()
+}
+
+/// The notes of a region, and where they play.
+pub struct Tuned {
+    /// Whether Warp is on for the region and its track, without which changed notes aren't heard.
+    pub on: bool,
+    pub data: WarpClip,
+    pub layout: Layout,
+    pub voice: Arc<Voice>,
+    /// All notes of its source, in order.
+    pub notes: Vec<Note>,
+}
+
+impl Tuned {
+    /// `c`, which `t` has, with its notes, or why it has none. Listens to the source first when nothing has yet, which
+    /// can take seconds ([`Self::heard`]).
+    pub fn of(s: &Session, t: &Track, c: &Clip) -> Result<Tuned, String> {
+        if !c.is_audio() {
+            return Err(format!("“{}” is not an audio region", c.name));
+        }
+        let data = WarpClip::of_or_new(s, c).ok_or_else(|| format!("“{}” can't be tuned: its speed was changed or its audio is missing", c.name))?;
+        let voice = voice_of(s, data.source)?;
+        let on = warp::algorithm(t).is_some() && !data.off;
+        Ok(Tuned { on, layout: Layout::new(s, c, &data), notes: merged(&voice.notes, &data.notes), data, voice })
+    }
+
+    /// Whether the notes of `c` are known, so [`Self::of`] takes no time.
+    pub fn heard(s: &Session, c: &Clip) -> bool {
+        let source = WarpClip::of(s, c).map(|w| SourceId(w.source)).or_else(|| c.source());
+        source.and_then(|id| s.pool.get(id)).is_some_and(|a| known(a, s.sample_rate).is_some())
+    }
+
+    /// Whether `n` plays in the region.
+    pub fn shown(&self, n: &Note) -> bool {
+        n.to > self.layout.from && n.from < self.layout.to
+    }
 }

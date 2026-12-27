@@ -128,3 +128,12 @@ fn the_notes_become_a_midi_region_in_the_same_place() {
     let beat = s.tempo.samples_to_ticks(HALF as i64, s.sample_rate);
     assert!(seq.notes.iter().zip(0..).all(|(n, i)| (n.start - i * beat).abs() < beat / 10), "{:?}", seq.notes);
 }
+
+#[test]
+fn a_zero_crossing_is_found_next_to_a_place() {
+    let (mut e, clip) = session(&[69.0]);
+    let found = run(&mut e, "file.zero_crossing", json!({"clip": clip, "at": 5_020}))["at"].as_i64().unwrap() as usize;
+    let x = heard(&e, 1);
+    let loudest = x[4_900..5_100].iter().fold(0.0f32, |m, v| m.max(v.abs()));
+    assert!((4_900..5_100).contains(&found) && x[found].abs() < 0.2 * loudest, "{found}: {} of {loudest}", x[found]);
+}
