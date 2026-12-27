@@ -10,6 +10,8 @@ mod view;
 use super::editors::{RollTool, Snap};
 use super::state::Bottom;
 use crate::SoundApp;
+use crate::keymap::keeps_default;
+use crate::shortcuts::{NoteKey, Press, note_key};
 use crate::theme::Tokens;
 use egui::{Key, Modifiers, Rect, Ui};
 use serde_json::{Value, json};
@@ -75,6 +77,8 @@ pub(super) struct Run {
     pub(super) velocity: Option<u8>,
     /// Keys go to the roll: the last press was in it.
     pub(super) in_hand: bool,
+    /// A key moved the selection: scroll to it.
+    pub(super) reveal: bool,
     /// Where the editors were drawn last.
     pub(super) area: Option<Rect>,
     /// What the pointer is over: pitch and tick from the start of the session.
@@ -185,6 +189,7 @@ pub(super) fn transpose(app: &mut SoundApp, semitones: i64) {
     let Some(clip) = edited(app).filter(|_| !app.midi.selected.is_empty()) else { return };
     let params = json!({"clip": clip.id.0, "indices": app.midi.selected, "semitones": semitones});
     if note_command(app, "midi.notes_move", params).is_some() {
+        run_state(app).reveal = true;
         sound_selected(app);
     }
 }
@@ -201,6 +206,7 @@ fn nudge(app: &mut SoundApp, direction: i64) {
     let Some(clip) = edited(app).filter(|_| !app.midi.selected.is_empty()) else { return };
     let params = json!({"clip": clip.id.0, "indices": app.midi.selected, "ticks": nudge_ticks(app) * direction});
     note_command(app, "midi.notes_move", params);
+    run_state(app).reveal = true;
 }
 
 pub(super) fn delete(app: &mut SoundApp, indices: &[usize]) {
@@ -234,6 +240,7 @@ fn step_selection(app: &mut SoundApp, by: i64, add: bool) {
     } else {
         app.midi.selected = vec![to];
     }
+    run_state(app).reveal = true;
     if let Some(n) = clip.notes.get(to) {
         crate::midi_editor::preview_tap(app, clip.track, n.pitch, n.velocity);
     }
@@ -318,6 +325,75 @@ pub(super) fn focused_keys(app: &mut SoundApp, ui: &Ui, id: egui::Id) {
         if take_key(app, key, mods, mac) {
             ui.input_mut(|i| i.consume_key(mods, key));
         }
+    }
+}
+
+/// Cut, copy, paste, duplicate, split and join of notes. The shortcuts leave these keys to whichever editor shows the
+/// notes; paste and split apply at the pointer (`over`).
+fn clipboard_keys(app: &mut SoundApp, ui: &Ui, v: &view::View, clip: &Edited, grid: &egui::Response) {
+    let held = crate::framework::widget_has_keyboard(ui.ctx()) && !grid.has_focus();
+    if held || run_state(app).drag.is_some() || crate::shortcuts::shortcuts_held(app) || crate::framework::modal_open(ui.ctx()) {
+        return;
+    }
+    let mac = ui.ctx().os() == egui::os::OperatingSystem::Mac;
+    let windows = ui.ctx().os() == egui::os::OperatingSystem::Windows;
+    // The browser reports Cut, Copy and Paste as their own events; the desktop as key presses.
+    let pressed: Vec<NoteKey> = ui.input(|i| {
+        let command = |e: &egui::Event| match e {
+            egui::Event::Cut => keeps_default("edit.cut").then_some(NoteKey::Cut),
+            egui::Event::Copy => keeps_default("edit.copy").then_some(NoteKey::Copy),
+            egui::Event::Paste(_) => keeps_default("edit.paste").then_some(NoteKey::Paste),
+            _ => Press::of(e).filter(|(_, repeat)| !repeat).and_then(|(press, _)| note_key(press, mac, windows)),
+        };
+        i.events.iter().filter_map(command).collect()
+    });
+    let Some(&key) = pressed.first() else { return };
+    let over = ui.input(|i| i.pointer.hover_pos()).filter(|p| v.grid.contains(*p));
+    let tempo = &app.engine.session().tempo;
+    let at = over.map(|p| {
+        let tick = v.tick(p.x);
+        let by = snap_step(app.ui.studio.editor.snap, tempo, tick, v.px);
+        (snap_to(tempo, tick, by, true) - v.base).max(0)
+    });
+    let indices = app.midi.selected.clone();
+    let id = clip.id.0;
+    if key == NoteKey::Paste {
+        if let Some(at) = at.filter(|_| !app.engine.note_clipboard.is_empty()) {
+            note_command(app, "midi.notes_paste", json!({"clip": id, "at_ticks": at}));
+        }
+        return;
+    }
+    if indices.is_empty() {
+        return;
+    }
+    let chosen = || indices.iter().filter_map(|&i| clip.notes.get(i));
+    match key {
+        NoteKey::Cut => {
+            note_command(app, "midi.notes_cut", json!({"clip": id, "indices": indices}));
+            app.midi.selected.clear();
+        }
+        NoteKey::Copy => {
+            if let Err(e) = app.run("midi.notes_copy", json!({"clip": id, "indices": indices})) {
+                app.ui.say(e);
+            }
+        }
+        NoteKey::Duplicate => {
+            // Right after the selection, on the grid.
+            let start = chosen().map(|n| n.start).min().unwrap_or(0);
+            let end = chosen().map(|n| n.start.saturating_add(n.length)).max().unwrap_or(start);
+            let by = snap_step(app.ui.studio.editor.snap, &app.engine.session().tempo, v.base + start, v.px);
+            let ticks = (end - start + by - 1).div_euclid(by) * by;
+            note_command(app, "midi.notes_duplicate", json!({"clip": id, "indices": indices, "ticks": ticks}));
+        }
+        NoteKey::Split => {
+            if let Some(at) = at {
+                note_command(app, "midi.notes_split", json!({"clip": id, "indices": indices, "at_ticks": at}));
+            }
+        }
+        NoteKey::Join => {
+            note_command(app, "midi.notes_join", json!({"clip": id, "indices": indices}));
+        }
+        NoteKey::Paste => {}
     }
 }
 

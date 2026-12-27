@@ -34,7 +34,7 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, v: &View, r: Rect, clip: &Ed
     let painter = ui.painter().with_clip_rect(body);
     match lane {
         Lane::Velocity => velocity(app, ui, v, &resp, &painter, inner, clip),
-        _ => controller(app, ui, v, &resp, &painter, inner, clip, lane),
+        _ => controller(app, ui, v, &resp, inner, clip, lane),
     }
     show_focus(ui.painter(), body, &resp);
 }
@@ -161,9 +161,9 @@ fn events(app: &SoundApp, clip: ClipId, kind: CtrlKind) -> Vec<CtrlEvent> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn controller(app: &mut SoundApp, ui: &Ui, v: &View, resp: &egui::Response, p: &egui::Painter, r: Rect, clip: &Edited, lane: Lane) {
+fn controller(app: &mut SoundApp, ui: &Ui, v: &View, resp: &egui::Response, r: Rect, clip: &Edited, lane: Lane) {
     let t = Tokens::current();
+    let p = &ui.painter().with_clip_rect(resp.rect);
     let Some((kind, range)) = kind_of(lane) else { return };
     let (lo, hi) = (*range.start(), *range.end());
     let y_of = |value: i32| r.max.y - r.height() * (value - lo) as f32 / (hi - lo).max(1) as f32;

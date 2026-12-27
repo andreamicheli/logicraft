@@ -55,7 +55,12 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, body: Rect) {
     if resp.has_focus() {
         super::focused_keys(app, ui, id);
     }
+    // Paste and split apply at the pointer while it is over the roll (see the shortcuts).
+    ui.data_mut(|d| d.insert_temp(egui::Id::unique("soundcraft-midi-roll"), grid));
     pointer(app, ui, &view, &resp, &clip);
+    if let Some(clip) = edited(app) {
+        super::clipboard_keys(app, ui, &view, &clip, &resp);
+    }
     // A command from the pointer may have changed the notes: draw what is there now.
     let Some(clip) = edited(app) else { return };
     notes(app, &painter, &view, &clip);
@@ -99,6 +104,19 @@ fn view_of(app: &mut SoundApp, s: &Session, id: ClipId, grid: Rect) -> Option<Vi
         ed.run.top = middle * ed.zoom_y - grid.height() * 0.5;
     }
     let px = ed.zoom_x / TICKS_PER_QUARTER as f32;
+    // A note picked or moved with the keys comes into view.
+    if std::mem::take(&mut ed.run.reveal)
+        && let Some(n) = app.midi.selected.first().and_then(|&i| sequence.notes.get(i))
+    {
+        let (from, to) = ((base + n.start) as f32, (base + n.start + n.length) as f32);
+        if from < ed.run.left || to > ed.run.left + grid.width() / px {
+            ed.run.left = from - grid.width() * 0.25 / px;
+        }
+        let y = (127 - i32::from(n.pitch)) as f32 * ed.zoom_y;
+        if y < ed.run.top || y + ed.zoom_y > ed.run.top + grid.height() {
+            ed.run.top = y - grid.height() * 0.5;
+        }
+    }
     ed.run.top = ed.run.top.clamp(0.0, (128.0 * ed.zoom_y - grid.height()).max(0.0));
     ed.run.left = ed.run.left.clamp(0.0, (base + len) as f32);
     Some(View { grid, px, row: ed.zoom_y, left: ed.run.left, top: ed.run.top, base, len })
@@ -312,8 +330,9 @@ fn pointer(app: &mut SoundApp, ui: &Ui, v: &View, resp: &egui::Response, clip: &
     app.ui.studio.editor.run.pointer = resp.hover_pos().or(resp.interact_pointer_pos()).map(|p| (v.pitch(p.y), v.tick(p.x).max(0)));
     let tool = if mods.command { app.ui.studio.editor.command_tool } else { app.ui.studio.editor.tool };
     let press_id = resp.id.with("press");
+    // A tap quicker than a frame is pressed and clicked in the same one.
     if pressed
-        && resp.is_pointer_button_down_on()
+        && (resp.is_pointer_button_down_on() || resp.clicked())
         && let Some(p) = origin
     {
         let note = v.hit(&clip.notes, p).map(|h| h.0);
@@ -342,17 +361,7 @@ fn pointer(app: &mut SoundApp, ui: &Ui, v: &View, resp: &egui::Response, clip: &
     }
     let press = ui.data(|d| d.get_temp::<Press>(press_id));
     let tool = press.map_or(tool, |p| p.tool);
-    let step = |app: &SoundApp, tick: i64| {
-        let snap = if fine { Snap::Off } else { app.ui.studio.editor.snap };
-        (snap_step(snap, &s.tempo, tick, v.px), matches!(snap, Snap::Off | Snap::Ticks))
-    };
-    // Where a note starts for a press at `tick`, counted from the clip.
-    let start_at = |app: &SoundApp, tick: i64| {
-        let (by, free) = step(app, tick);
-        let at = if free { tick } else { snap_to(&s.tempo, tick, by, true) };
-        (at - v.base).clamp(0, (v.len - 1).max(0))
-    };
-
+    let snapping = Snapping { s: &s, view: *v, fine };
     if resp.drag_started_by(egui::PointerButton::Primary)
         && let (Some(o), Some(press)) = (origin, press)
     {
@@ -367,8 +376,8 @@ fn pointer(app: &mut SoundApp, ui: &Ui, v: &View, resp: &egui::Response, clip: &
             (note, RollTool::Eraser) => Some(Drag::Erase { marked: note.into_iter().collect() }),
             (None, RollTool::Pointer | RollTool::Velocity) => Some(Drag::Band { from: o, to: o, add: mods.shift }),
             (None, RollTool::Pencil) => {
-                let start = start_at(app, v.tick(o.x));
-                Some(Drag::Create { pitch: v.pitch(o.y), start, length: step(app, v.tick(o.x)).0 })
+                let start = snapping.start_at(app, v.tick(o.x));
+                Some(Drag::Create { pitch: v.pitch(o.y), start, length: snapping.step(app, v.tick(o.x)).0 })
             }
             _ => None,
         };
@@ -386,7 +395,7 @@ fn pointer(app: &mut SoundApp, ui: &Ui, v: &View, resp: &egui::Response, clip: &
         && let Some((_, _, mut drag)) = app.ui.studio.editor.run.drag.clone()
     {
         let raw = ((p.x - o.x) / v.px) as i64;
-        let (by, free) = step(app, v.tick(p.x));
+        let (by, free) = snapping.step(app, v.tick(p.x));
         let snapped = |d: i64| if free { d } else { (d + by / 2).div_euclid(by) * by };
         match &mut drag {
             Drag::Move { ticks, semitones, copy, .. } => {
@@ -456,22 +465,36 @@ fn pointer(app: &mut SoundApp, ui: &Ui, v: &View, resp: &egui::Response, clip: &
     {
         // A click focuses nothing: the keys reach the roll through the pane.
         resp.surrender_focus();
-        click(app, ui, v, resp, clip, press, start_at, step);
+        click(app, ui, resp, clip, press, &snapping);
     }
     cursor(app, ui, v, resp, clip, tool);
 }
 
-#[allow(clippy::too_many_arguments)]
-fn click(
-    app: &mut SoundApp,
-    ui: &Ui,
-    v: &View,
-    resp: &egui::Response,
-    clip: &Edited,
-    press: Press,
-    start_at: impl Fn(&SoundApp, i64) -> i64,
-    step: impl Fn(&SoundApp, i64) -> (i64, bool),
-) {
+/// How the pointer's ticks become a note's, this frame.
+struct Snapping<'a> {
+    s: &'a Session,
+    view: View,
+    /// Control is held: no grid at all.
+    fine: bool,
+}
+
+impl Snapping<'_> {
+    /// The grid's spacing at `tick`, and whether positions are free of it.
+    fn step(&self, app: &SoundApp, tick: i64) -> (i64, bool) {
+        let snap = if self.fine { Snap::Off } else { app.ui.studio.editor.snap };
+        (snap_step(snap, &self.s.tempo, tick, self.view.px), matches!(snap, Snap::Off | Snap::Ticks))
+    }
+
+    /// Where a note starts for a press at `tick`, counted from the clip.
+    fn start_at(&self, app: &SoundApp, tick: i64) -> i64 {
+        let (by, free) = self.step(app, tick);
+        let at = if free { tick } else { snap_to(&self.s.tempo, tick, by, true) };
+        (at - self.view.base).clamp(0, (self.view.len - 1).max(0))
+    }
+}
+
+fn click(app: &mut SoundApp, ui: &Ui, resp: &egui::Response, clip: &Edited, press: Press, snapping: &Snapping) {
+    let v = &snapping.view;
     let mods = ui.input(|i| i.modifiers);
     let Some(p) = resp.interact_pointer_pos() else { return };
     let double = resp.double_clicked();
@@ -481,7 +504,8 @@ fn click(
         let length = run.length.unwrap_or(TICKS_PER_QUARTER / 4).max(1);
         let velocity = run.velocity.unwrap_or(90);
         let pitch = v.pitch(p.y);
-        let params = json!({"clip": clip.id.0, "pitch": pitch, "start_ticks": start_at(app, tick), "length_ticks": length, "velocity": velocity});
+        let params =
+            json!({"clip": clip.id.0, "pitch": pitch, "start_ticks": snapping.start_at(app, tick), "length_ticks": length, "velocity": velocity});
         if note_command(app, "midi.note_add", params).is_some() {
             crate::midi_editor::preview_tap(app, clip.track, pitch, velocity);
         }
@@ -509,7 +533,7 @@ fn click(
         }
         RollTool::Scissors => {
             let Some((i, n)) = press.note.and_then(|i| clip.notes.get(i).map(|n| (i, *n))) else { return };
-            let (by, free) = step(app, tick);
+            let (by, free) = snapping.step(app, tick);
             let mut cut = if free { tick } else { snap_to(&app.engine.session().tempo, tick, by, false) } - v.base;
             // A grid line outside the note is not where the person pointed.
             if cut <= n.start || cut >= n.start + n.length {
