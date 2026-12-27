@@ -232,3 +232,13 @@ fn double_clicking_a_region_in_the_tracks_opens_its_notes() {
     double_click(&mut h, at);
     assert!(h.query_by_label_contains("Notes of").is_some());
 }
+
+#[test]
+fn an_audio_region_shows_its_own_tab() {
+    let mut h = harness();
+    let id = h.state().engine.session().track_by_name("Bass").unwrap().clips()[0].id.0;
+    h.state_mut().run("edit.select", json!({"clips": [id]})).unwrap();
+    h.run_steps(3);
+    assert_eq!(roll(&mut h, json!({}))["tab"], "audio_track");
+    assert!(h.query_by_label_contains("waveform only").is_some());
+}

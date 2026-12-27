@@ -369,7 +369,9 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
     match shown {
         Tab::PianoRoll => piano_roll::show(app, &mut child),
         Tab::StepSequencer => super::step_sequencer::show(app, &mut child),
-        Tab::Score => crate::score_editor::content(app, &mut child),
+        Tab::Score => {
+            egui::Frame::NONE.inner_margin(egui::Margin::symmetric(10, 4)).show(&mut child, |ui| crate::score_editor::content(app, ui));
+        }
         Tab::AudioTrack => audio_track(app, &mut child),
     }
 }
