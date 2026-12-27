@@ -280,6 +280,8 @@ pub(crate) struct Strip {
     pub(crate) sample: Option<Arc<SourceAudio>>,
     /// What the instrument plays it from, held here too so that it is not freed when the instrument lets go of it.
     pub(crate) sample_source: Option<Arc<dyn SampleSource>>,
+    /// The zones and slices that went with it ([`super::sampler::key`]).
+    pub(crate) sample_program: u64,
     /// MIDI notes currently sounding on the instrument (pitch), for note-offs at stops/seek. Room
     /// for [`HELD_NOTES`] from the start, so the audio thread never grows it.
     pub(crate) held: Vec<u8>,
@@ -610,6 +612,7 @@ impl Strip {
             instrument: None,
             sample: None,
             sample_source: None,
+            sample_program: 0,
             held: Vec::with_capacity(HELD_NOTES),
             live: LiveNotes::default(),
             fx: None,

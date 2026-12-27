@@ -1,19 +1,13 @@
-//! The Sampler in its instrument window: a sample strip (the waveform with its start and loop
-//! markers, which drag), Load Sample and Clear, and audio files dropped onto the window or onto
-//! an instrument track. Markers and every other control go through `mix.instrument_param`, so
-//! they undo and script like any edit.
+//! Audio files dropped onto the Sampler's window or onto an instrument track, and how its values
+//! read. The window's contents are [`super::sampler_editor`].
 
 use crate::SoundApp;
-use crate::theme::{Tokens, mono, regular};
-use egui::{Align2, Color32, CursorIcon, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
-use serde_json::json;
-use soundcraft_model::{Insert, TrackId};
+use crate::theme::Tokens;
+use egui::{Color32, Rect, Stroke, StrokeKind, pos2};
+use soundcraft_model::TrackId;
 
 /// The built-in Sampler's plugin id.
 pub const SAMPLER: &str = "sampler";
-
-/// Markers on the sample strip: the parameter each one sets, and whether it needs a loop.
-const MARKERS: [(&str, bool); 3] = [("start", false), ("loop_start", true), ("loop_end", true)];
 
 /// Whether a file name looks like audio the sampler can load.
 pub fn is_audio_name(name: impl AsRef<std::path::Path>) -> bool {
@@ -39,11 +33,6 @@ pub fn format_param(plugin: &str, p: &soundcraft_dsp::ParamInfo, value: f32) -> 
         return format!("{:.0}", value.round());
     }
     p.format(value)
-}
-
-fn param(ins: &Insert, id: &str) -> f32 {
-    let default = soundcraft_dsp::plugin_info(SAMPLER).and_then(|i| i.param(id)).map_or(0.0, |p| p.default);
-    ins.params.get(id).copied().unwrap_or(default)
 }
 
 /// How far to the front `layer` is drawn: of two drop targets under the pointer, the one in
@@ -139,149 +128,6 @@ impl SoundApp {
             }
             Err(e) => self.ui.say(format!("{}: {}", what, crate::localization::error_text(&e.to_string()))),
         }
-    }
-}
-
-/// The sample strip and its buttons, shown above the Sampler's parameters.
-pub fn sample_strip(app: &mut SoundApp, ui: &mut Ui, tid: TrackId, ins: &Insert) {
-    let t = Tokens::current();
-    let s = app.engine.session();
-    let source = ins.sample.and_then(|id| s.source(id)).cloned();
-    let audio = ins.sample.and_then(|id| s.pool.get(id)).cloned();
-    ui.horizontal(|ui| {
-        let can_pick = app.services.pick_open.is_some();
-        let load = ui.add_enabled(can_pick, egui::Button::new(crate::localization::text("Load Sample…")));
-        let load = if can_pick { load } else { load.on_disabled_hover_text(crate::localization::text("Drop an audio file on this window")) };
-        if load.clicked()
-            && let Some(pick) = &app.services.pick_open
-            && let Some(path) = pick("mix.sampler_load", craft_audio::DECODE_EXTENSIONS)
-        {
-            match crate::dialogs::unicode(&path) {
-                Ok(path) => {
-                    let _ = app.run("mix.sampler_load", json!({"track": tid.0, "path": path}));
-                }
-                Err(e) => app.ui.say(crate::localization::error_text(&e.to_string())),
-            }
-        }
-        if ins.sample.is_some() && ui.button(crate::localization::text("Clear")).clicked() {
-            let _ = app.run("mix.sampler_clear", json!({"track": tid.0}));
-        }
-    });
-    let info = match (&source, &audio) {
-        (Some(src), Some(a)) => {
-            let rate = a.buffer.sample_rate.max(1);
-            let secs = a.frames() as f64 / f64::from(rate);
-            let width = match a.buffer.num_channels() {
-                1 => "mono".to_string(),
-                2 => "stereo".to_string(),
-                n => format!("{n} ch"),
-            };
-            format!("{} · {secs:.2} s · {width} · {:.1} kHz", src.name, f64::from(rate) / 1000.0)
-        }
-        (Some(src), None) => format!("{}: missing", src.name),
-        _ => "No sample".to_string(),
-    };
-    ui.label(egui::RichText::new(info).font(mono(11.0)).color(t.text_dim));
-    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width().max(300.0), 96.0), Sense::click_and_drag());
-    let p = ui.painter_at(r);
-    p.rect_filled(r, 4.0, t.playlist_bg);
-    p.rect_stroke(r, 4.0, Stroke::new(1.0, t.border), StrokeKind::Inside);
-    let grab_id = ui.scope_id().with(("sample_marker", tid.0));
-    // Where the primary button went down: `press_origin` is that of the latest press of any button.
-    // Recorded on an empty strip too: a sample can load while the button is down.
-    let press_id = grab_id.with("press");
-    let pressed = ui.input(|i| {
-        i.events.iter().rev().find_map(|e| match e {
-            egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, .. } => Some(*pos),
-            _ => None,
-        })
-    });
-    if let Some(pos) = pressed {
-        ui.ctx().data_mut(|d| d.insert_temp(press_id, pos));
-    }
-    let Some(audio) = audio else {
-        // An empty strip has no marker: forget one grabbed before the sample went away.
-        ui.ctx().data_mut(|d| d.remove::<Option<String>>(grab_id));
-        p.text(r.center(), Align2::CENTER_CENTER, crate::localization::text("Drop an audio file here"), regular(12.0), t.text_dim);
-        return;
-    };
-    let frames = audio.frames().max(1);
-    let x_of = |pct: f32| r.min.x + r.width() * (pct / 100.0).clamp(0.0, 1.0);
-    // Loop region under the waveform.
-    let looping = param(ins, "loop_mode") >= 0.5;
-    let (ls, le) = {
-        let (a, b) = (param(ins, "loop_start"), param(ins, "loop_end"));
-        (a.min(b), a.max(b))
-    };
-    if looping {
-        p.rect_filled(Rect::from_x_y_ranges(x_of(ls)..=x_of(le), r.y_range()), 0.0, t.accent.gamma_multiply(0.18));
-    }
-    waveform(&p, r, &audio, frames, t.text.gamma_multiply(0.8));
-    // Markers: S (sample start), L and E (loop start and end, when looping).
-    let shown: Vec<(&str, f32, Color32, &str)> = MARKERS
-        .iter()
-        .filter(|(_, needs_loop)| !needs_loop || looping)
-        .map(|(id, _)| {
-            let (col, tag) = match *id {
-                "start" => (t.playhead, "S"),
-                "loop_start" => (t.accent, "L"),
-                _ => (t.accent, "E"),
-            };
-            (*id, param(ins, id), col, tag)
-        })
-        .collect();
-    let flag_of = |pct: f32| Rect::from_min_size(pos2(x_of(pct), r.min.y), vec2(12.0, 12.0));
-    for (_, pct, col, tag) in &shown {
-        let x = x_of(*pct);
-        p.line_segment([pos2(x, r.min.y), pos2(x, r.max.y)], Stroke::new(1.5, *col));
-        let flag = flag_of(*pct);
-        p.rect_filled(flag, 1.0, *col);
-        p.text(flag.center(), Align2::CENTER_CENTER, *tag, regular(9.0), t.text_dark);
-    }
-    // Dragging a marker by its flag, or the nearest one by its line, sets its parameter.
-    let marker_at = |at: egui::Pos2| {
-        // Of several in one place, the one drawn last, on top of the others.
-        let flag = shown.iter().rev().find(|(_, pct, ..)| flag_of(*pct).contains(at)).map(|(id, ..)| *id);
-        flag.or_else(|| {
-            shown
-                .iter()
-                .rev()
-                .map(|(id, pct, ..)| (*id, (x_of(*pct) - at.x).abs()))
-                .filter(|(_, d)| *d <= 10.0)
-                .min_by(|a, b| a.1.total_cmp(&b.1))
-                .map(|(id, _)| id)
-        })
-    };
-    if let Some(h) = resp.hover_pos()
-        && marker_at(h).is_some()
-    {
-        ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
-    }
-    // The marker that was pressed on: a quick drag is past it before it counts as one.
-    if resp.drag_started()
-        && let Some(pos) = ui
-            .input(|i| i.pointer.primary_down())
-            .then(|| ui.ctx().data(|d| d.get_temp::<egui::Pos2>(press_id)))
-            .flatten()
-            .or_else(|| ui.input(|i| i.pointer.press_origin()))
-            .or(resp.interact_pointer_pos())
-    {
-        let grabbed = marker_at(pos).map(str::to_string);
-        ui.ctx().data_mut(|d| d.insert_temp(grab_id, grabbed));
-    }
-    let grabbed = ui.ctx().data(|d| d.get_temp::<Option<String>>(grab_id)).flatten();
-    if resp.dragged()
-        && let (Some(id), Some(pos)) = (grabbed.as_deref(), resp.interact_pointer_pos())
-    {
-        let pct = ((pos.x - r.min.x) / r.width().max(1.0) * 100.0).clamp(0.0, 100.0);
-        let _ = app.engine.execute_merged(
-            "mix.instrument_param",
-            &json!({"track": tid.0, "param": id, "value": pct}),
-            &format!("instrument_param:{}:{id}", tid.0),
-        );
-    }
-    if resp.drag_stopped() {
-        ui.ctx().data_mut(|d| d.remove::<Option<String>>(grab_id));
     }
 }
 

@@ -75,6 +75,7 @@ pub(super) fn plugin_windows(app: &mut SoundApp, ctx: &egui::Context) {
         let width = match info.view() {
             Some(soundcraft_dsp::PluginView::CleanQ) => super::cleanq_editor::SIZE.x + 20.0,
             Some(_) => 560.0,
+            None if instrument && ins.plugin == crate::sampler_window::SAMPLER => super::sampler_editor::WIDTH + 20.0,
             None => 340.0,
         };
         let eq = !instrument && ins.plugin == super::eq_panel::PLUGIN;
@@ -90,6 +91,9 @@ pub(super) fn plugin_windows(app: &mut SoundApp, ctx: &egui::Context) {
         if eq {
             let room = ctx.content_rect().size() - egui::vec2(24.0, 60.0);
             window = window.min_width(super::eq_panel::WINDOW.x.min(room.x)).default_height(super::eq_panel::WINDOW.y.min(room.y));
+        } else if instrument && ins.plugin == crate::sampler_window::SAMPLER {
+            // The whole editor, as far as the screen has room; the editor scrolls the rest.
+            window = window.default_height(ctx.content_rect().height() - 60.0);
         }
         // A window that just opened keeps clear of the Insert Plugin panel for its first passes, in which it grows to its
         // contents. Later it stays where the user puts it. The reusable window now showing another plugin starts out
@@ -208,8 +212,8 @@ pub(super) fn plugin_windows(app: &mut SoundApp, ctx: &egui::Context) {
                 return;
             }
             if instrument && ins.plugin == crate::sampler_window::SAMPLER {
-                crate::sampler_window::sample_strip(app, ui, tid, &ins);
-                ui.add_space(4.0);
+                super::sampler_editor::show(app, ui, tid, &ins);
+                return;
             }
             if !instrument && ins.plugin == super::impulse_window::REVERB {
                 super::impulse_window::impulse_strip(app, ui, tid, slot, &ins);

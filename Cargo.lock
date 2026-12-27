@@ -6889,6 +6889,8 @@ name = "soundcraft-model"
 version = "0.21.0"
 dependencies = [
  "craft-scraft-format",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

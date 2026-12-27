@@ -194,6 +194,9 @@ pub(crate) fn preview_tap(app: &mut SoundApp, track: TrackId, pitch: u8, velocit
     audition::tap(app, track, pitch, velocity);
 }
 
+/// A key the Sampler's keyboard holds sounds like one of the piano roll's.
+pub(crate) use audition::hold as audition_hold;
+
 /// End of a UI pass: release an auditioned note nobody holds any more (see [`audition`]).
 pub(crate) fn settle_audition(app: &mut SoundApp, ctx: &egui::Context) {
     audition::settle(app, ctx);

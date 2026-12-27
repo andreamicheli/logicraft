@@ -539,6 +539,7 @@ fn strip_to_template(s: &mut Session) {
         for plugin in crate::track_plugins_mut(t) {
             plugin.sample = None;
         }
+        t.extensions.remove(soundcraft_model::SAMPLER_KEY);
     }
     s.sources.clear();
     s.videos.clear();
