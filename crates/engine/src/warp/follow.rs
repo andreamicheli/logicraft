@@ -1,0 +1,278 @@
+//! Keeps warped regions in step with every edit.
+
+use super::render::{Job, detect};
+use super::{Clock, KEY, Layout, Place, Rendered, SAME, TRACK_KEY, TRANSIENTS_KEY, WarpClip, algorithm, set_transients, transients};
+use soundcraft_dsp::warp::{Algorithm, Pin, WarpMap};
+use soundcraft_model::{Clip, ClipContent, ClipId, FileFormat, Session, SourceId, Track};
+use soundcraft_time::Samples;
+use std::collections::{BTreeSet, HashMap};
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
+
+/// Files longer than this are rendered around the region only.
+const WHOLE_SECONDS: f64 = 600.0;
+/// How much of the file before and after the region is rendered then, to trim into.
+const HANDLE_SECONDS: f64 = 30.0;
+
+/// Brings the warped regions of `doc` up to date after the edit that made it from `before`, in that same document.
+/// Returns what the user should know: regions that could not be made.
+pub(crate) fn follow(before: &Session, doc: &mut Arc<Session>) -> Vec<String> {
+    let concerned = |s: &Session| {
+        s.tracks
+            .iter()
+            .any(|t| t.extensions.contains_key(TRACK_KEY) || t.playlists.iter().flat_map(|p| &p.clips).any(|c| c.extensions.contains_key(KEY)))
+    };
+    if !concerned(doc) {
+        return Vec::new();
+    }
+    let edit = Edit::new(before, doc);
+    let todo: Vec<(usize, usize, usize)> = edit.stale(doc);
+    let mut problems = Vec::new();
+    if !todo.is_empty() {
+        let s = Arc::make_mut(doc);
+        let mut done: Vec<ClipId> = Vec::new();
+        for (t, p, i) in todo {
+            let Some((track, c)) = at(s, (t, p, i)).map(|(t, c)| (algorithm(t), c.clone())) else { continue };
+            match edit.updated(s, &c, track) {
+                Ok(Some(new)) => {
+                    if let Some(c) = clip_at(s, (t, p, i)) {
+                        done.push(c.id);
+                        *c = new;
+                    }
+                }
+                Ok(None) => {}
+                Err(why) => problems.push(format!("“{}” plays without Warp's latest changes: {why}", c.name)),
+            }
+        }
+        edit.settle(s, &done);
+    }
+    forget_unused(before, doc);
+    problems
+}
+
+fn at(s: &Session, (t, p, i): (usize, usize, usize)) -> Option<(&Track, &Clip)> {
+    let t = s.tracks.get(t)?;
+    Some((t, t.playlists.get(p)?.clips.get(i)?))
+}
+
+fn clip_at(s: &mut Session, (t, p, i): (usize, usize, usize)) -> Option<&mut Clip> {
+    s.tracks.get_mut(t)?.playlists.get_mut(p)?.clips.get_mut(i)
+}
+
+struct Edit {
+    /// The clips before the edit, and whether their track warps them, with what.
+    was: HashMap<ClipId, (Clip, Option<Algorithm>)>,
+    old: Clock,
+    now: Clock,
+    retimed: bool,
+    transients_changed: bool,
+}
+
+impl Edit {
+    fn new(before: &Session, doc: &Session) -> Edit {
+        let was = before.tracks.iter().flat_map(|t| t.playlists.iter().flat_map(|p| &p.clips).map(|c| (c.id, (c.clone(), algorithm(t))))).collect();
+        Edit {
+            was,
+            old: Clock::new(before),
+            now: Clock::new(doc),
+            retimed: before.tempo.tempos() != doc.tempo.tempos() || before.sample_rate != doc.sample_rate,
+            transients_changed: before.extensions.get(TRANSIENTS_KEY) != doc.extensions.get(TRANSIENTS_KEY),
+        }
+    }
+
+    /// The clips that the edit may have left out of step: track, playlist and place on it.
+    fn stale(&self, s: &Session) -> Vec<(usize, usize, usize)> {
+        let ids: BTreeSet<ClipId> = s.all_clips().map(|c| c.id).collect();
+        let mut out = Vec::new();
+        for (t, track) in s.tracks.iter().enumerate() {
+            let now = algorithm(track);
+            for (p, pl) in track.playlists.iter().enumerate() {
+                for (i, c) in pl.clips.iter().enumerate() {
+                    if !c.is_audio() || now.is_none() && !c.extensions.contains_key(KEY) {
+                        continue;
+                    }
+                    // The repeats of a loop are made anew from the region that loops.
+                    if crate::live_loop::repeats(c).is_some_and(|id| ids.contains(&id)) {
+                        continue;
+                    }
+                    let same = self.was.get(&c.id).is_some_and(|(was, alg)| was == c && *alg == now);
+                    if !same || self.retimed || self.transients_changed {
+                        out.push((t, p, i));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// `c` as it should be, `None` when it is.
+    fn updated(&self, s: &mut Session, c: &Clip, track: Option<Algorithm>) -> Result<Option<Clip>, String> {
+        let mut new = c.clone();
+        if let (true, Some(_), Some((was, _))) = (self.retimed, track, self.was.get(&c.id))
+            && was.start == c.start
+        {
+            new.start = self.now.sample_at(self.old.tick_at(c.start as f64)).round() as Samples;
+        }
+        let kept = WarpClip::of(s, c);
+        if kept.is_none() {
+            // Another process replaced the audio: what the markers were on is gone.
+            new.extensions.remove(KEY);
+        }
+        let Some(mut w) = kept.or_else(|| track.and_then(|_| WarpClip::new(s, &new, &self.now))) else {
+            return Ok((new != *c).then_some(new));
+        };
+        let source = SourceId(w.source);
+        let wanted = track.filter(|_| !w.off);
+        if wanted.is_some() && transients(s, w.source).is_none() {
+            let found = detect(s, source, 0.5).ok_or("its audio file is missing")?;
+            set_transients(s, w.source, Some(found));
+        }
+        let (from, to) = w.shown(c);
+        let layout = Layout::with(s, &new, &w, self.now.clone(), (from, to));
+        let plain = |w: &mut WarpClip| {
+            w.render = None;
+            let offset = from.round().max(0.0) as Samples;
+            (source, offset, (to.round() as Samples - offset).max(1), None)
+        };
+        let (plays, offset, length, map) = match wanted {
+            None => plain(&mut w),
+            Some(algorithm) => {
+                let frames = w.frames as f64;
+                let sr = s.sample_rate.as_f64();
+                let span = if frames <= WHOLE_SECONDS * sr {
+                    (0.0, frames)
+                } else {
+                    ((from - HANDLE_SECONDS * sr).max(0.0).floor(), (to + HANDLE_SECONDS * sr).min(frames).ceil())
+                };
+                let map = layout.map(span.0, span.1, new.start as f64);
+                if layout.plain(&map) {
+                    plain(&mut w)
+                } else {
+                    let algorithm = Known { algorithm, attacks: digest(&transients(s, w.source).unwrap_or_default()) };
+                    let rendered = self.rendered(s, &c.name, &mut w, algorithm, &map)?;
+                    let map = rendered.map();
+                    let offset = map.out_at(from).round().max(0.0) as Samples;
+                    (SourceId(rendered.source), offset, (map.out_at(to).round() as Samples - offset).max(1), Some(map))
+                }
+            }
+        };
+        // What is set at a place in the region stays with the audio there.
+        let was = WarpClip::of(s, c);
+        let before = was.as_ref().and_then(|w| w.render.as_ref()).filter(|r| c.source() == Some(SourceId(r.source))).map(Rendered::map);
+        let old_offset = c.source_offset();
+        let place = |rel: Samples| {
+            let x = old_offset.saturating_add(rel) as f64;
+            let src = before.as_ref().map_or(x, |m| m.src_at(x));
+            (map.as_ref().map_or(src, |m| m.out_at(src)) - offset as f64).round() as Samples
+        };
+        if before != map {
+            new.gain_env.iter_mut().for_each(|p| p.0 = place(p.0));
+            if c.sync_point != 0 {
+                new.sync_point = place(c.sync_point);
+            }
+        }
+        new.content = ClipContent::Audio { source: plays, offset };
+        new.length = length;
+        new.clamp_fades();
+        w.place = Some(Place { offset, length, from, to });
+        w.write(&mut new);
+        // Where only the note of what is shown would differ, both halves of a split keep the same data: they can be
+        // healed.
+        let mut same = new.clone();
+        same.extensions.clone_from(&c.extensions);
+        if same == *c && was.is_some_and(|was| WarpClip { place: None, ..was } == WarpClip { place: None, ..w }) {
+            return Ok(None);
+        }
+        Ok((new != *c).then_some(new))
+    }
+
+    /// The file that plays `map`: the one there is when it does, or a new one.
+    fn rendered(&self, s: &mut Session, name: &str, w: &mut WarpClip, now: Known, map: &WarpMap) -> Result<Rendered, String> {
+        if let Some(r) = &w.render
+            && (r.algorithm, r.attacks) == (now.algorithm, now.attacks)
+            && s.source(SourceId(r.source)).is_some()
+            && alike(&r.map(), map)
+        {
+            return Ok(r.clone());
+        }
+        let shift = map.pins().first().map_or(0.0, |p| (-p.out).round());
+        let map = WarpMap::new(map.pins().iter().map(|p| Pin { src: p.src, out: p.out + shift }));
+        let end = map.pins().last().map_or(0.0, |p| p.out);
+        let job = Job { source: SourceId(w.source), algorithm: now.algorithm, len: end.round().max(1.0) as usize, map };
+        let audio = job.run(s)?;
+        let source = crate::io::add_source(s, &format!("{name}-Warp"), audio, None, FileFormat::Wav);
+        let r = Rendered {
+            source: source.0,
+            algorithm: now.algorithm,
+            attacks: now.attacks,
+            map: job.map.pins().iter().map(|p| (p.src, p.out)).collect(),
+        };
+        w.render = Some(r.clone());
+        Ok(r)
+    }
+
+    /// Puts the clips in order again. One that became longer and would now cover its neighbour ends where that begins.
+    fn settle(&self, s: &mut Session, changed: &[ClipId]) {
+        for pl in s.tracks.iter_mut().flat_map(|t| &mut t.playlists) {
+            if !pl.clips.iter().any(|c| changed.contains(&c.id)) {
+                continue;
+            }
+            pl.sort();
+            let starts: Vec<(ClipId, Samples)> = pl.clips.iter().map(|c| (c.id, c.start)).collect();
+            for c in pl.clips.iter_mut().filter(|c| changed.contains(&c.id)) {
+                let next = starts.iter().filter(|(id, at)| *id != c.id && *at > c.start && *at < c.end()).min_by_key(|(_, at)| *at);
+                let Some((id, at)) = next else { continue };
+                let apart = |(a, _): &(Clip, _), (b, _): &(Clip, _)| a.end() <= b.start;
+                if self.was.get(&c.id).zip(self.was.get(id)).is_none_or(|(a, b)| apart(a, b)) {
+                    c.trim_end_to(*at);
+                }
+            }
+        }
+    }
+}
+
+/// What a rendered file was made with, besides its map.
+struct Known {
+    algorithm: Algorithm,
+    attacks: u64,
+}
+
+fn digest(list: &[usize]) -> u64 {
+    let mut h = std::hash::DefaultHasher::new();
+    list.hash(&mut h);
+    // JSON readers may hold numbers as doubles.
+    h.finish() >> 12
+}
+
+/// Whether two maps play the same, one maybe shifted against the other.
+fn alike(a: &WarpMap, b: &WarpMap) -> bool {
+    let (Some(a0), Some(b0), Some(a1), Some(b1)) = (a.pins().first(), b.pins().first(), a.pins().last(), b.pins().last()) else { return false };
+    let shift = b0.out - a0.out;
+    (a0.src - b0.src).abs() < 0.5
+        && (a1.src - b1.src).abs() < 0.5
+        && a.pins().iter().all(|p| (b.out_at(p.src) - p.out - shift).abs() < SAME)
+        && b.pins().iter().all(|p| (a.out_at(p.src) + shift - p.out).abs() < SAME)
+}
+
+/// Lets go of rendered files that no region plays any more, and of the transients of files that are gone. Undo has them.
+fn forget_unused(before: &Session, doc: &mut Arc<Session>) {
+    let made = |s: &Session| -> BTreeSet<SourceId> {
+        s.all_clips().filter_map(|c| c.extensions.get(KEY)?.get("render")?.get("source")?.as_u64()).map(SourceId).collect()
+    };
+    let used: BTreeSet<SourceId> = doc.all_clips().filter_map(Clip::source).chain(made(doc)).collect();
+    let gone: Vec<SourceId> = made(before).into_iter().filter(|id| !used.contains(id) && doc.source(*id).is_some()).collect();
+    let stray = doc.extensions.get(TRANSIENTS_KEY).and_then(|v| v.as_object()).into_iter().flatten();
+    let stray: Vec<u64> = stray.filter_map(|(k, _)| k.parse().ok()).filter(|id| doc.source(SourceId(*id)).is_none()).collect();
+    if gone.is_empty() && stray.is_empty() {
+        return;
+    }
+    let s = Arc::make_mut(doc);
+    for id in &gone {
+        s.pool.discard(*id);
+    }
+    s.sources.retain(|src| !gone.contains(&src.id));
+    s.edit.selected_sources.retain(|id| !gone.contains(id));
+    for id in stray {
+        set_transients(s, id, None);
+    }
+}

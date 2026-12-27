@@ -37,6 +37,7 @@ pub mod recovery;
 pub mod score;
 mod selection_repeat;
 mod undo_options;
+pub mod warp;
 
 use serde_json::{Value, json};
 use soundcraft_model::{Clip, ClipId, Session, SourceId, Track, TrackHeight, TrackId, ZoomState};
@@ -2195,6 +2196,10 @@ impl Engine {
                     // Pattern regions keep their notes in step, or detach, within the same undo step.
                     if pattern::follow(&before, &mut self.doc) {
                         self.message(pattern::DETACHED_MESSAGE);
+                    }
+                    // Warped regions are rendered anew where the edit calls for it, in the same step too.
+                    for why in warp::follow(&before, &mut self.doc) {
+                        self.message(why);
                     }
                     let label = self.undo_name.take().unwrap_or(spec.label);
                     self.push_history(label, before, gens);

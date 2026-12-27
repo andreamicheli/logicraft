@@ -20,11 +20,13 @@ mod osc;
 pub mod pan;
 mod params;
 pub mod pitch_detect;
+pub mod pitch_track;
 pub mod plugin_activity;
 pub mod plugins;
 pub mod spectrum;
 mod util;
 pub mod view;
+pub mod warp;
 
 pub use offline::FadeShape;
 pub use osc::Waveform;

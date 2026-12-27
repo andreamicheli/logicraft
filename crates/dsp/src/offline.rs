@@ -176,13 +176,13 @@ const SINC_ZC: f64 = 32.0;
 const SINC_RES: usize = 512;
 
 /// Precomputed one-sided windowed-sinc kernel for a given cutoff (fraction of input Nyquist).
-struct SincTable {
+pub(crate) struct SincTable {
     table: Vec<f32>,
     half_width: f64,
 }
 
 impl SincTable {
-    fn new(cutoff: f64) -> Self {
+    pub(crate) fn new(cutoff: f64) -> Self {
         let cutoff = cutoff.clamp(0.01, 1.0);
         let half_width = SINC_ZC / cutoff;
         let n = (half_width * SINC_RES as f64).ceil() as usize + 2;
@@ -214,6 +214,15 @@ impl SincTable {
             (Some(a), None) => *a,
             _ => 0.0,
         }
+    }
+
+    /// The value of `x` at `t`, which may lie between samples; silence outside.
+    pub(crate) fn read(&self, x: &[f32], t: f64) -> f32 {
+        let (lo, hi) = ((t - self.half_width).ceil().max(0.0) as usize, (t + self.half_width).floor());
+        if hi < 0.0 {
+            return 0.0;
+        }
+        x.get(lo..x.len().min(hi as usize + 1)).unwrap_or(&[]).iter().enumerate().map(|(k, v)| v * self.at(t - (lo + k) as f64)).sum()
     }
 }
 
@@ -610,7 +619,7 @@ fn fit(x: &[f32], frames: usize) -> Vec<f32> {
 
 /// Start position in the guide signal whose `hop` samples best match the natural continuation at
 /// `natural`, searched within `tol` of `nominal` (coarse stride 4, then refined +-3).
-fn best_start(g: &impl Fn(i64) -> f32, nominal: i64, natural: i64, tol: i64, hop: usize) -> i64 {
+pub(crate) fn best_start(g: &impl Fn(i64) -> f32, nominal: i64, natural: i64, tol: i64, hop: usize) -> i64 {
     // Similarity of candidate start `p` with the natural continuation (stride 2).
     let score = |p: i64| -> f32 {
         let (mut xy, mut yy) = (0.0f32, 1e-9f32);
