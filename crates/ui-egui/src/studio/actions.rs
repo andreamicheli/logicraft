@@ -96,7 +96,9 @@ pub(super) fn params_doc(id: &str) -> Option<&'static str> {
         "studio.nudge_length" => "{direction: 1|-1} — makes the selected regions longer or shorter by a step of the grid",
         "studio.zoom_fit" => "{} — fits what is selected, or everything, into the window; run again it goes back to the zoom before",
         "studio.tracks_step" => "{by: whole number} — makes every track shown taller or lower by that many steps",
-        "studio.new_track" => "{kind: \"audio\"|\"instrument\"|\"midi\"} — a new empty track below the selected one, selected",
+        "studio.new_track" => {
+            "{kind?: \"audio\"|\"instrument\"|\"midi\"} — a new empty track below the selected one, selected; of its kind without `kind`"
+        }
         "studio.copy_track" => "{content?: bool} — a track set up like the selected one below it, with its regions and automation when `content`",
         "studio.delete_unused_tracks" => "{} — deletes the audio, MIDI and instrument tracks without a region. Reply: {deleted}",
         "studio.rename_track" => "{} — opens the name of the selected track for typing",
@@ -243,7 +245,12 @@ fn beside(s: &Session) -> Option<&Track> {
 }
 
 fn new_track(app: &mut SoundApp, p: &Value) -> Result<Value, String> {
-    let kind = p.get("kind").and_then(Value::as_str).unwrap_or("audio");
+    let like = match beside(app.engine.session()).map(|t| t.kind) {
+        Some(TrackKind::Instrument) => "instrument",
+        Some(TrackKind::Midi) => "midi",
+        _ => "audio",
+    };
+    let kind = p.get("kind").and_then(Value::as_str).unwrap_or(like);
     if !matches!(kind, "audio" | "instrument" | "midi") {
         return Err("`kind` must be audio, instrument or midi".into());
     }

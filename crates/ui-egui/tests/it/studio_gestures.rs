@@ -428,3 +428,48 @@ fn a_header_click_takes_the_tracks_regions_and_a_drag_over_the_mute_buttons_mute
     assert!(u.track("Kick").mixer.mute && u.track("Snare").mixer.mute);
     assert_eq!(u.undo_steps(), steps + 1);
 }
+
+/// A double-click under the headers makes another track like the selected one, below it.
+#[test]
+fn a_double_click_under_the_headers_adds_a_track_below_the_selected_one() {
+    let mut hand = Hand::new();
+    let names: Vec<u64> = hand.session().tracks.iter().filter(|t| t.name != "Kick" && t.name != "Keys").map(|t| t.id.0).collect();
+    hand.run("track.delete", json!({"tracks": names}));
+    let keys = hand.track("Keys").id;
+    // Keys goes first, so that below it isn't also last.
+    hand.run("track.move", json!({"track": keys.0, "to": 0}));
+    hand.run("edit.select", json!({"tracks": [keys.0]}));
+    let app = hand.h.state();
+    let tl = rect(app.edit_layout.timeline);
+    let under = pos2(tl.min.x - 60.0, rect(app.edit_layout.rows.last().unwrap().1).max.y + 80.0);
+    let steps = hand.undo_steps();
+    for pressed in [true, false, true, false] {
+        hand.button(under, pressed, Modifiers::NONE);
+    }
+    hand.h.run_steps(3);
+    let s = hand.session();
+    assert_eq!(s.tracks.len(), 3);
+    assert_eq!((s.tracks[0].id, s.tracks[1].kind), (keys, hand.track("Keys").kind), "the new one is under the selected one, of its kind");
+    assert_eq!(s.edit.selected_tracks, [s.tracks[1].id]);
+    assert_eq!(hand.undo_steps(), steps + 1);
+}
+
+/// The menu of a region that isn't selected is for that region, not for what was selected before.
+#[test]
+fn the_menu_of_a_region_selects_it() {
+    let mut hand = Hand::new();
+    let kick = hand.track("Kick").clone();
+    let clip = kick.clips()[0].clone();
+    let other = hand.track("Bass").clips()[0].id;
+    hand.run("edit.select", json!({"clips": [other.0]}));
+    let at = hand.point(kick.id, clip.start + clip.length / 2, 0.6);
+    for pressed in [true, false] {
+        hand.h.event(Event::PointerMoved(at));
+        hand.h.event(Event::PointerButton { pos: at, button: PointerButton::Secondary, pressed, modifiers: Modifiers::NONE });
+        hand.h.run_steps(2);
+    }
+    assert_eq!(hand.selected(), [clip.id]);
+    hand.h.get_by_label_contains("Mute/Unmute").click();
+    hand.h.run_steps(3);
+    assert!(hand.clip(clip.id).muted && !hand.clip(other).muted);
+}

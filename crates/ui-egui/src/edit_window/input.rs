@@ -158,6 +158,13 @@ fn lane_menu_and_drops(app: &mut SoundApp, ui: &mut Ui, track: &Track, lane: Rec
             let s = app.engine.session();
             clip_at(track, sample_at(s, tl, p.x).max(0)).map(|c| c.id)
         });
+        // The Studio layout's menu is for the selection, so a clip outside it becomes the selection.
+        if crate::studio::on(app)
+            && let Some(c) = clip
+            && !clip_in_selection(app.engine.session(), c)
+        {
+            let _ = app.run("edit.select", json!({"clips": [c.0]}));
+        }
         ui.ctx().data_mut(|d| d.insert_temp(menu_clip_id, clip));
     }
     // The clip may have been removed or moved since the right-click; only use it if it still exists.
@@ -731,6 +738,15 @@ fn clip_context_menu(app: &mut SoundApp, ui: &mut Ui, clip: Option<ClipId>) {
         }
         return;
     };
+    if crate::studio::on(app) {
+        crate::studio::arrange::region_menu(app, ui);
+        ui.menu_button(crate::localization::text("More"), |ui| clip_items(app, ui, c));
+    } else {
+        clip_items(app, ui, c);
+    }
+}
+
+fn clip_items(app: &mut SoundApp, ui: &mut Ui, c: ClipId) {
     if crate::dialogs::audio_clip(app.engine.session(), c).is_some()
         && ui.button(crate::localization::text(crate::menus::CLIP_GAIN_DIALOG_LABEL)).clicked()
     {

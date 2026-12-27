@@ -5,7 +5,7 @@
 //! what and how to add a pane, a command or a key.
 
 pub(crate) mod actions;
-mod arrange;
+pub(crate) mod arrange;
 mod automation;
 mod bottom;
 pub(crate) mod commands;

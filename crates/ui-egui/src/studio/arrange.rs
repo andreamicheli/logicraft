@@ -102,7 +102,8 @@ fn ruler(app: &mut SoundApp, ui: &mut Ui, tl: Rect, r: Rect) {
     // A press or a drag in the bars moves the playhead, and leaves what is selected.
     let resp = ui.interact(bars, ui.scope_id().with("studio_ruler"), Sense::DRAG | Sense::CLICK);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ScrollBar, true, crate::localization::text("Bar ruler: click to move the playhead")));
-    if (resp.is_pointer_button_down_on() || resp.dragged())
+    if ui.input(|i| i.pointer.primary_down())
+        && (resp.is_pointer_button_down_on() || resp.dragged())
         && let Some(p) = resp.interact_pointer_pos()
     {
         let at = snapped(app, ui, sample_at(&s, tl, p.x.clamp(tl.min.x, tl.max.x)));
@@ -113,6 +114,17 @@ fn ruler(app: &mut SoundApp, ui: &mut Ui, tl: Rect, r: Rect) {
     if resp.double_clicked() {
         let _ = app.run("transport.toggle", json!({}));
     }
+    let place = resp.id.with("menu_at");
+    if resp.secondary_clicked()
+        && let Some(p) = resp.interact_pointer_pos()
+    {
+        let at = snapped(app, ui, sample_at(&s, tl, p.x));
+        ui.data_mut(|d| d.insert_temp(place, at));
+    }
+    resp.context_menu(|ui| {
+        let at = ui.data(|d| d.get_temp(place)).unwrap_or_default();
+        ruler_menu(app, ui, at);
+    });
 }
 
 /// Bar numbers with beat ticks between them, further apart the more is in view.
@@ -269,22 +281,116 @@ const EDIT: Items = &[
     ("Paste", "edit.paste", "{}"),
     ("Delete", "edit.clear", "{}"),
     ("", "", ""),
-    ("Select All", "edit.select_all", "{}"),
     ("Split at Playhead", "studio.split", "{}"),
-    ("Join", "edit.heal", "{}"),
-    ("Repeat", "edit.repeat", r#"{"count": 1}"#),
+    ("Join", "arrange.join", "{}"),
+    ("Repeat Once", "studio.repeat", "{}"),
+    ("Repeat...", "edit.repeat", "{}"),
+];
+
+/// Edit › Select.
+const SELECT: Items = &[
+    ("All", "edit.select_all", "{}"),
+    ("None", "arrange.select", r#"{"what": "none"}"#),
+    ("Invert", "studio.select_invert", "{}"),
+    ("", "", ""),
+    ("All Following", "studio.select_following", "{}"),
+    ("Following on the Same Track", "studio.select_following_on_track", "{}"),
+    ("In the Cycle", "studio.select_in_cycle", "{}"),
+    ("", "", ""),
+    ("Muted", "studio.select_muted", "{}"),
+    ("Overlapped", "studio.select_overlapped", "{}"),
+    ("Empty", "studio.select_empty", "{}"),
+    ("Same Color", "studio.select_same_colour", "{}"),
+];
+
+/// Edit › Move.
+const MOVE: Items = &[
+    ("Left by a Grid Step", "studio.nudge_left", "{}"),
+    ("Right by a Grid Step", "studio.nudge_right", "{}"),
+    ("Left by a Beat", "studio.nudge_beat_left", "{}"),
+    ("Right by a Beat", "studio.nudge_beat_right", "{}"),
+    ("Left by a Bar", "studio.nudge_bar_left", "{}"),
+    ("Right by a Bar", "studio.nudge_bar_right", "{}"),
 ];
 
 const FUNCTIONS: Items = &[
     ("Loop", "studio.loop_regions", "{}"),
+    ("Mute/Unmute", "edit.mute_clips", "{}"),
+    ("Rename...", "clip.rename", "{}"),
+    ("Color Palette", "window.color_palette", "{}"),
+    ("", "", ""),
+    ("Shorten by a Grid Step", "studio.shorten", "{}"),
+    ("Lengthen by a Grid Step", "studio.lengthen", "{}"),
+    ("Remove Overlaps", "arrange.remove_overlaps", "{}"),
+    ("Close Gaps", "arrange.close_gaps", "{}"),
     ("Consolidate", "edit.consolidate", "{}"),
     ("Quantize to Grid", "clip.quantize_to_grid", "{}"),
-    ("Mute", "edit.mute_clips", "{}"),
+    ("", "", ""),
+    ("Transpose Up a Semitone", "studio.transpose_up", "{}"),
+    ("Transpose Down a Semitone", "studio.transpose_down", "{}"),
+    ("", "", ""),
     ("Group", "clip.group", "{}"),
     ("Ungroup", "clip.ungroup", "{}"),
     ("", "", ""),
     ("Set Cycle to Selection", "studio.cycle_selection", "{}"),
 ];
+
+/// The context menu of a region, for the selected regions.
+const REGION: Items = &[
+    ("Cut", "edit.cut", "{}"),
+    ("Copy", "edit.copy", "{}"),
+    ("Paste", "edit.paste", "{}"),
+    ("Delete", "edit.clear", "{}"),
+    ("", "", ""),
+    ("Rename...", "clip.rename", "{}"),
+    ("Color Palette", "window.color_palette", "{}"),
+    ("Mute/Unmute", "edit.mute_clips", "{}"),
+    ("Loop", "studio.loop_regions", "{}"),
+    ("", "", ""),
+    ("Split at Playhead", "studio.split", "{}"),
+    ("Join", "arrange.join", "{}"),
+    ("Repeat Once", "studio.repeat", "{}"),
+    ("Remove Overlaps", "arrange.remove_overlaps", "{}"),
+    ("Close Gaps", "arrange.close_gaps", "{}"),
+    ("Set Cycle to Selection", "studio.cycle_selection", "{}"),
+];
+
+/// Edit, with the automation switch as an item that is on or off.
+fn edit_items(app: &mut SoundApp, ui: &mut Ui) {
+    items(app, ui, EDIT);
+    ui.menu_button(crate::localization::text("Select"), |ui| items(app, ui, SELECT));
+    ui.menu_button(crate::localization::text("Move"), |ui| items(app, ui, MOVE));
+    ui.separator();
+    let follows = app.engine.session().edit.automation_follows_edit;
+    if ui.selectable_label(follows, crate::localization::text("Move Automation with Regions")).clicked() {
+        let _ = app.run("options.automation_follows_edit", json!({}));
+        ui.close();
+    }
+}
+
+/// The items for the regions selected; the caller has the clicked one among them.
+pub(crate) fn region_menu(app: &mut SoundApp, ui: &mut Ui) {
+    items(app, ui, REGION);
+    ui.menu_button(crate::localization::text("Select"), |ui| items(app, ui, SELECT));
+    ui.separator();
+}
+
+/// The bar ruler's own menu, for the place `at` that was clicked.
+fn ruler_menu(app: &mut SoundApp, ui: &mut Ui, at: Samples) {
+    command_item(app, ui, "Create Marker Here", "markers.add", json!({"at": at}));
+    command_item(app, ui, "Previous Marker", "markers.previous", json!({}));
+    command_item(app, ui, "Next Marker", "markers.next", json!({}));
+    ui.separator();
+    if ui.selectable_label(cycle::active(app.engine.session()).is_some(), crate::localization::text("Cycle")).clicked() {
+        if let Err(e) = app.run("studio.cycle", json!({})) {
+            app.ui.say(e);
+        }
+        ui.close();
+    }
+    command_item(app, ui, "Set Cycle to Selection", "studio.cycle_selection", json!({}));
+    ui.separator();
+    command_item(app, ui, "Zoom to Fit", "studio.zoom_fit", json!({}));
+}
 
 fn items(app: &mut SoundApp, ui: &mut Ui, list: Items) {
     for (label, id, params) in list {
@@ -368,7 +474,7 @@ fn menu_row(app: &mut SoundApp, ui: &mut Ui, r: Rect) {
     left.set_clip_rect(r);
     left.spacing_mut().item_spacing.x = 2.0;
     let text = crate::localization::text;
-    menu_button(&mut left, text("Edit"), text("Edit menu of the tracks area"), |ui| items(app, ui, EDIT));
+    menu_button(&mut left, text("Edit"), text("Edit menu of the tracks area"), |ui| edit_items(app, ui));
     menu_button(&mut left, text("Functions"), text("Functions menu"), |ui| items(app, ui, FUNCTIONS));
     menu_button(&mut left, text("View"), text("View menu of the tracks area"), |ui| view_items(app, ui));
     left.add_space(6.0);

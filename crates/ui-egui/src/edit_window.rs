@@ -348,8 +348,14 @@ pub(crate) fn timeline(app: &mut SoundApp, ui: &mut Ui, area: &TimelineArea<'_>,
     let empty = Rect::from_min_max(pos2(full.min.x, y.max(tl.min.y)), tl.max);
     if empty.height() > 4.0 {
         let resp = ui.interact(empty, ui.scope_id().with("empty"), Sense::CLICK);
-        if resp.double_clicked() {
+        let under_headers = resp.interact_pointer_pos().is_some_and(|p| p.x < tl.min.x);
+        if resp.double_clicked() && under_headers && crate::studio::on(app) {
+            let _ = app.run("studio.new_track", json!({}));
+        } else if resp.double_clicked() {
             let _ = crate::dialogs::open_or_refuse(app, "track.new");
+        } else if resp.clicked() && under_headers && crate::studio::on(app) {
+            // The track stays selected: a second click makes another like it.
+            let _ = app.run("arrange.select", json!({"what": "none"}));
         } else if resp.clicked() {
             let _ = app.run("edit.select_none", json!({}));
         }

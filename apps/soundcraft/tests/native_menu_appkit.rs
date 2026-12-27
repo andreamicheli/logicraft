@@ -48,6 +48,8 @@ fn main() {
     // their commands from it.
     soundcraft_ui_egui::framework::install_headless(&ctx);
     let mut app = SoundApp::new(soundcraft_engine::demo::demo_engine(), None, soundcraft_ui_egui::Services::default());
+    // The keys pressed below are the classic layout's.
+    app.ui.layout = soundcraft_ui_egui::studio::LayoutStyle::Classic;
     // No other window here: the main window has the keyboard, so no key waits for one.
     let mut menu = NativeMenu::new(&app, &ctx, std::sync::Arc::default()).expect("the menu bar installed");
     let bar = nsapp.mainMenu().expect("a main menu");
@@ -141,10 +143,10 @@ fn main() {
         }
     }
     /// Every menu of the bar, checked as [`check`] does; how many items show a shortcut.
-    fn check_bar(bar: &NSMenu) -> usize {
+    fn check_bar(bar: &NSMenu, app: &SoundApp) -> usize {
         let aliases = menus::ui_aliases();
         let mut shown = 0;
-        for (i, root) in menus::tree().iter().enumerate() {
+        for (i, root) in menus::tree_of(app).iter().enumerate() {
             let item = bar.itemAtIndex(i as isize + 1).expect("a menu per root");
             check(&item.submenu().expect("a submenu"), root, &aliases, &mut shown);
         }
@@ -540,12 +542,12 @@ fn main() {
         };
         let press = |chars: &str, code: u16, flags| bar.performKeyEquivalent(&dequeue(nsapp, &key_down(chars, code, flags, false)));
         let (cmd, alt) = (NSEventModifierFlags::Command, NSEventModifierFlags::Option);
-        let before = check_bar(&bar);
+        let before = check_bar(&bar, &app);
 
         // ⌘1 goes from Window › Transport to Setup › Keyboard Shortcuts, which has none by default.
         give(app, "window.shortcuts", Some("Cmd+1"));
         settle(app, menu);
-        assert_eq!(check_bar(&bar), before, "one item lost its key and one got it");
+        assert_eq!(check_bar(&bar, &app), before, "one item lost its key and one got it");
         let transport = app.ui.show_transport;
         assert!(press("1", 18, cmd), "⌘1 is Keyboard Shortcuts' key equivalent now");
         frame(app, menu);
@@ -557,7 +559,7 @@ fn main() {
         // Another key in its place: ⌘1 is free again, and AppKit takes it for no item.
         give(app, "window.shortcuts", Some("Cmd+Alt+K"));
         settle(app, menu);
-        check_bar(&bar);
+        check_bar(&bar, &app);
         assert!(!press("1", 18, cmd), "no item has ⌘1");
         assert!(press("k", 40, cmd | alt), "⌥⌘K is Keyboard Shortcuts' key equivalent");
         frame(app, menu);
@@ -576,13 +578,13 @@ fn main() {
         for shortcut in [Some("Shift+K"), None] {
             give(app, "window.shortcuts", shortcut);
             settle(app, menu);
-            check_bar(&bar);
+            check_bar(&bar, &app);
             assert!(!press("k", 40, cmd | alt), "no item has ⌥⌘K");
         }
 
         app.run("ui.shortcut", json!({"reset": true})).expect("the defaults");
         settle(app, menu);
-        assert_eq!(check_bar(&bar), before, "every item has its default key again");
+        assert_eq!(check_bar(&bar, &app), before, "every item has its default key again");
         assert!(press("1", 18, cmd), "⌘1 is Transport's again");
         frame(app, menu);
         assert_eq!(app.ui.show_transport, !transport, "⌘1 toggled Transport");
@@ -650,7 +652,7 @@ fn main() {
         assert_eq!(frame(app, menu, vec![]), ["Take 7"], "a click on Copy copies the label's text");
     }
 
-    let shown = check_bar(&bar);
+    let shown = check_bar(&bar, &app);
     assert!(shown > 50, "only {shown} items show a shortcut");
 
     let submenu = |menu: &NSMenu, title: &str| -> Retained<NSMenu> {
@@ -768,6 +770,17 @@ fn main() {
     clip_keys(&nsapp, &mut app, &mut menu, &edit, &frame);
     text_field_keys(&nsapp, &ctx, &mut app, &mut menu, &edit);
     label_text_copy(&nsapp, &ctx, &mut app, &mut menu, &edit);
+
+    // The other layout's menus take the place of these, and these come back.
+    let classic = bar.numberOfItems();
+    for layout in [soundcraft_ui_egui::studio::LayoutStyle::Studio, soundcraft_ui_egui::studio::LayoutStyle::Classic] {
+        app.ui.layout = layout;
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        frame(&mut app, &mut menu);
+        frame(&mut app, &mut menu);
+        assert!(check_bar(&bar, &app) > 50, "{layout:?}");
+    }
+    assert_eq!(bar.numberOfItems(), classic);
 
     println!("native_menu_appkit: ok");
 }
