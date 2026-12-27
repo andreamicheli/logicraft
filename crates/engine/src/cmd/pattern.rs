@@ -5,7 +5,7 @@ use super::{CommandSpec, always, bad, clip_id, str_param, track_param};
 use crate::pattern::{
     self, MAX_ROWS, MAX_STEPS, Mode, Param, Pattern, PatternClip, Rate, Row, Scale, Step, Target, clip_ticks, from_sequence, target_name,
 };
-use crate::{Engine, EngineError, Result, cmd, file_access, io};
+use crate::{Engine, Result, cmd, file_access, io};
 use serde_json::{Map, Value, json};
 use soundcraft_midi::{Sequence, XorShift};
 use soundcraft_model::{Clip, ClipContent, ClipId, TRACK_COLORS};
@@ -659,8 +659,7 @@ fn save(e: &mut Engine, p: &Value) -> Result<Value> {
     }
     let (data, _) = read(e, CMD, clip_id(p, CMD)?)?;
     let dir = folder(e, CMD)?;
-    file_access::check_write(&dir).map_err(EngineError::Io)?;
-    std::fs::create_dir_all(&dir).map_err(|err| EngineError::Io(format!("{}: {err}", dir.display())))?;
+    io::make_dir(&dir)?;
     let bytes = serde_json::to_vec_pretty(&Template { version: 1, pattern: data.pattern }).map_err(|err| bad(CMD, err.to_string()))?;
     let file = dir.join(format!("{name}.json"));
     io::write_file_replacing(&file.to_string_lossy(), &bytes)?;
@@ -669,12 +668,13 @@ fn save(e: &mut Engine, p: &Value) -> Result<Value> {
 
 fn user_template(e: &Engine, cmd: &str, name: &str) -> Result<Pattern> {
     let file = folder(e, cmd)?.join(format!("{name}.json"));
-    file_access::check_read(&file).map_err(EngineError::Io)?;
-    let size = std::fs::metadata(&file).map_err(|_| bad(cmd, format!("no pattern named `{name}`")))?.len();
-    if size > MAX_TEMPLATE_BYTES {
+    if !io::file_found(&file) {
+        return Err(bad(cmd, format!("no pattern named `{name}`")));
+    }
+    let bytes = io::read_file_capped(&file, MAX_TEMPLATE_BYTES)?;
+    if bytes.len() as u64 > MAX_TEMPLATE_BYTES {
         return Err(bad(cmd, "that pattern file is too large"));
     }
-    let bytes = std::fs::read(&file).map_err(|err| EngineError::Io(format!("{}: {err}", file.display())))?;
     let mut t: Template = serde_json::from_slice(&bytes).map_err(|err| bad(cmd, format!("`{name}` isn't a pattern: {err}")))?;
     t.pattern.sanitize();
     Ok(t.pattern)
@@ -695,12 +695,13 @@ fn load(e: &mut Engine, p: &Value) -> Result<Value> {
 
 fn list(e: &mut Engine, _: &Value) -> Result<Value> {
     let mut out: Vec<Value> = STARTERS.iter().map(|n| json!({"name": n, "source": "starter"})).collect();
-    let dir = e.settings_dir.as_ref().map(|d| d.join(TEMPLATE_FOLDER)).filter(|d| file_access::check_read(d).is_ok());
+    // A folder that isn't there yet, or may not be read, holds no patterns of the user's.
+    let dir = e.settings_dir.as_ref().map(|d| d.join(TEMPLATE_FOLDER));
     let mut names: Vec<String> = dir
-        .and_then(|d| std::fs::read_dir(d).ok())
+        .and_then(|d| io::folder_files(&d).ok())
         .into_iter()
         .flatten()
-        .filter_map(|f| f.ok()?.file_name().to_str()?.strip_suffix(".json").map(str::to_string))
+        .filter_map(|f| f.file_name()?.to_str()?.strip_suffix(".json").map(str::to_string))
         .take(1000)
         .collect();
     names.sort();
