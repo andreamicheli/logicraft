@@ -181,9 +181,19 @@ pub(super) fn begin(s: &Session, line: &Line, grab: &Grab, tool: ArrangeTool) ->
     })
 }
 
+/// Where a click fell and what was held with it.
+pub(super) struct Click {
+    pub at: Samples,
+    pub p: Pos2,
+    pub tool: ArrangeTool,
+    pub double: bool,
+    pub alt: bool,
+}
+
 /// A click: on the line it adds a point, on a point Option deletes it and a double-click asks for its value, and beside
 /// the line a double-click (or the Pencil) adds one.
-pub(super) fn click(app: &mut SoundApp, line: &Line, grab: &Grab, area: Rect, at: Samples, p: Pos2, tool: ArrangeTool, double: bool, alt: bool) {
+pub(super) fn click(app: &mut SoundApp, line: &Line, grab: &Grab, area: Rect, click: &Click) {
+    let Click { at, p, tool, double, alt } = *click;
     let s = app.engine.session_arc();
     let Some(track) = s.track(line.track) else { return };
     let param = automation_id(&line.param);

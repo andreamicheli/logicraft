@@ -51,7 +51,7 @@ pub(crate) fn show(app: &mut SoundApp, ui: &mut Ui, s: &Session, track: &Track, 
         draw_automation_line(&painter, s, track, &param, tl, area, None);
         let resp = ui.interact(area, ui.scope_id().with(("automation_lane", track.id.0, i)), Sense::CLICK | Sense::DRAG);
         let line = Line { track: track.id, param };
-        super::gestures::automation_lane(app, ui, &resp, track, line, i, area, tl);
+        super::gestures::automation_lane(app, ui, &resp, track, (i, line), area, tl);
     }
 }
 

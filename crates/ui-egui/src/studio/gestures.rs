@@ -302,8 +302,9 @@ const fn edits_automation(tool: ArrangeTool) -> bool {
     matches!(tool, ArrangeTool::Pointer | ArrangeTool::Pencil | ArrangeTool::AutomationCurve)
 }
 
-/// Run an extra automation lane, `index` in its track's order.
-pub(super) fn automation_lane(app: &mut SoundApp, ui: &mut Ui, resp: &egui::Response, track: &Track, line: Line, index: usize, area: Rect, tl: Rect) {
+/// Run an extra automation lane: `extra` is its place in its track's order and its line.
+pub(super) fn automation_lane(app: &mut SoundApp, ui: &mut Ui, resp: &egui::Response, track: &Track, extra: (usize, Line), area: Rect, tl: Rect) {
+    let (index, line) = extra;
     if matches!(app.gesture, Some(Gesture::Studio(_))) {
         return;
     }
@@ -323,7 +324,13 @@ pub(super) fn automation_lane(app: &mut SoundApp, ui: &mut Ui, resp: &egui::Resp
             hold(app, ui, Kind::Automation { line, extra: Some(index), edit, change: None }, p, here.sample());
         }
     } else if resp.clicked() {
-        automation::click(app, &line, &grab, area, here.sample(), p, tool, resp.double_clicked(), m.alt);
+        automation::click(
+            app,
+            &line,
+            &grab,
+            area,
+            &automation::Click { at: here.sample(), p: here.p, tool, double: resp.double_clicked(), alt: m.alt },
+        );
     }
 }
 
@@ -487,7 +494,7 @@ fn clicked(app: &mut SoundApp, here: &At<'_>, double: bool) {
     let s = app.engine.session_arc();
     let (track, at) = (here.track, here.sample());
     if let Some((line, grab, area)) = &here.line {
-        automation::click(app, line, grab, *area, at, here.p, here.tool, double, here.m.alt);
+        automation::click(app, line, grab, *area, &automation::Click { at, p: here.p, tool: here.tool, double, alt: here.m.alt });
         return;
     }
     let clip = here.zone.clip();
