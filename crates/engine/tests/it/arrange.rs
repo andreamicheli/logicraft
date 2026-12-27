@@ -122,6 +122,11 @@ fn a_loop_stops_at_the_next_region_and_comes_off_when_dragged_back() {
     run(&mut e, "arrange.loop", json!({"clip": ids[0].0, "until": 9_000}));
     let last = e.session().track(t).unwrap().clips().iter().filter(|c| c.id != ids[1]).map(Clip::end).max().unwrap();
     assert_eq!(last, 2_500);
+    // Dragged back by its last repeat, the loop gets shorter and stays.
+    let repeat = e.session().track(t).unwrap().clips().iter().find(|c| c.end() == 2_500).unwrap().id;
+    run(&mut e, "arrange.loop", json!({"clip": repeat.0, "until": 1_500}));
+    let last = e.session().track(t).unwrap().clips().iter().filter(|c| c.id != ids[1]).map(Clip::end).max().unwrap();
+    assert_eq!(last, 1_500);
     run(&mut e, "arrange.loop", json!({"clip": ids[0].0, "until": 900}));
     assert_eq!(e.session().track(t).unwrap().clips().len(), 2);
 }

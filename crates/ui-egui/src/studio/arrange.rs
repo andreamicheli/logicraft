@@ -315,6 +315,7 @@ const MOVE: Items = &[
 
 const FUNCTIONS: Items = &[
     ("Loop", "studio.loop_regions", "{}"),
+    ("Convert Loops to Regions", "region.loop_to_copies", "{}"),
     ("Mute/Unmute", "edit.mute_clips", "{}"),
     ("Rename...", "clip.rename", "{}"),
     ("Color Palette", "window.color_palette", "{}"),

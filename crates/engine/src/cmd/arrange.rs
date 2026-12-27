@@ -1,10 +1,7 @@
 //! Commands of the tracks area: what its gestures and keys do to regions. See [`crate::arrange`].
 use super::edit::{consolidate, heal, select_clip_ids};
 use super::mix::{check_instrument_lane, parsed_lane, resolve_automation_lanes, validate_automation_lanes};
-use super::{
-    CommandSpec, always, bad, bool_or, clip, clip_ids_param, clip_more, find_command, flag_param, position_param, str_param, track_param,
-    tracks_required,
-};
+use super::{CommandSpec, always, bad, bool_or, clip_ids_param, flag_param, position_param, str_param, track_param, tracks_required};
 use crate::arrange::{self as ops, DragMode, Move, Pick, Resize};
 use crate::{Engine, Result, cmd};
 use serde_json::{Value, json};
@@ -381,51 +378,28 @@ fn crossfade(e: &mut Engine, p: &Value) -> Result<Value> {
 fn loop_regions(e: &mut Engine, p: &Value) -> Result<Value> {
     const ID: &str = "arrange.loop";
     let ids = targets(e, p, ID)?;
-    let until = position_param(e, ID, p, "until")?;
-    // Where regions can keep a loop as one of their parameters, it is one.
-    if let Some(spec) = find_command("region.loop") {
-        let ends = ids.iter().filter_map(|id| e.session().find_clip(*id)).map(|(_, c)| c.end()).max().unwrap_or(0);
-        let mut params = json!({"clips": ids});
-        if let Some(until) = until {
-            params["on"] = json!(until > ends);
-            if until > ends {
-                params["until"] = json!(until);
-            }
-        }
-        return (spec.run)(e, &params);
-    }
-    let mut chains: Vec<Vec<ClipId>> = Vec::new();
-    for id in ids {
-        if chains.iter().any(|c| c.contains(&id)) {
-            continue;
-        }
-        let s = e.session();
-        if let Some((t, _)) = s.find_clip(id) {
-            chains.push(clip_more::loop_chain(s, t, id));
-        }
-    }
-    let looped = chains.iter().any(|c| c.len() > 1);
-    let mut loops = 0;
-    for chain in chains {
-        let Some(source) = chain.first().copied() else { continue };
-        if chain.len() > 1 {
-            clip_more::unloop(e, &json!({"clip": source.0}))?;
-        }
-        if until.is_none() && looped {
-            continue;
-        }
-        let s = e.session();
-        let Some((t, c)) = s.find_clip(source) else { continue };
-        let next = s.track(t).and_then(|t| t.clips().iter().filter(|o| o.id != source && o.start >= c.end()).map(|o| o.start).min());
-        let end = until.map_or(next, |u| Some(next.map_or(u, |n| n.min(u))));
-        let params = match end {
-            Some(end) if end <= c.end() => continue,
-            Some(end) => json!({"clip": source.0, "length": end.saturating_sub(c.start)}),
-            None => json!({"clip": source.0, "fill": true}),
+    let mut params = json!({"clips": ids});
+    if let Some(until) = position_param(e, ID, p, "until")? {
+        // A repeat stands for the region it repeats, whose own end is where the loops go away.
+        let own = |id: &ClipId| {
+            let s = e.session();
+            let (_, c) = s.find_clip(*id)?;
+            let source = crate::live_loop::repeats(c).and_then(|source| s.find_clip(source));
+            Some(source.map_or(c, |(_, c)| c).end())
         };
-        loops += clip::loop_clips(e, &params)?.get("loops").and_then(Value::as_u64).unwrap_or(0);
+        let on = ids.iter().filter_map(own).max().is_some_and(|end| until > end);
+        params["on"] = json!(on);
+        if on {
+            params["until"] = json!(until);
+        }
+    } else if ids
+        .iter()
+        .filter_map(|id| e.session().find_clip(*id))
+        .any(|(_, c)| crate::live_loop::loops(c) || crate::live_loop::repeats(c).is_some())
+    {
+        params["on"] = json!(false);
     }
-    Ok(json!({"loops": loops}))
+    super::region::set_loop(e, &params)
 }
 
 fn select(e: &mut Engine, p: &Value) -> Result<Value> {

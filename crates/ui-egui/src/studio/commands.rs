@@ -168,8 +168,9 @@ fn loop_regions(app: &mut SoundApp) -> Result<Value, String> {
     if looped {
         return app.run("clip.unloop", json!({"clips": ids}));
     }
-    let made = app.run("clip.loop", json!({"clips": ids, "fill": true}))?;
-    if made.get("loops").and_then(Value::as_u64) == Some(0) {
+    let made = app.run("arrange.loop", json!({"clips": ids}))?;
+    let repeats = |r: &Value| r.get("repeats").and_then(Value::as_u64).unwrap_or(0);
+    if made.get("regions").and_then(Value::as_array).is_some_and(|r| r.iter().map(repeats).sum::<u64>() == 0) {
         app.ui.say(crate::localization::text("Nothing to loop up to: another region follows, or the session ends here").to_owned());
     }
     Ok(made)

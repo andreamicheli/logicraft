@@ -42,7 +42,6 @@ const AGENT_ONLY: &[&str] = &[
     "midifx.remove",
     "midifx.set_params",
     "region.loop",
-    "region.loop_to_copies",
     "region.normalize_params",
     "region.set_params",
 ];
