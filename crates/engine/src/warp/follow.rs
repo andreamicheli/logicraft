@@ -1,10 +1,11 @@
 //! Keeps warped regions in step with every edit.
 
-use super::render::{Job, detect};
+use super::render::Job;
+use super::stock::{Made, Missing, Stock, Task};
 use super::{Clock, KEY, Layout, Place, Rendered, SAME, TRACK_KEY, TRANSIENTS_KEY, WarpClip, algorithm, set_transients, transients};
 use soundcraft_dsp::tune::Note;
 use soundcraft_dsp::warp::{Algorithm, Pin, WarpMap};
-use soundcraft_model::{Clip, ClipContent, ClipId, FileFormat, Session, SourceId, Track};
+use soundcraft_model::{Clip, ClipContent, ClipId, FileFormat, Session, SourceAudio, SourceId, Track};
 use soundcraft_time::Samples;
 use std::collections::{BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
@@ -16,8 +17,9 @@ const WHOLE_SECONDS: f64 = 600.0;
 const HANDLE_SECONDS: f64 = 30.0;
 
 /// Brings the warped regions of `doc` up to date after the edit that made it from `before`, in that same document.
-/// Returns what the user should know: regions that could not be made.
-pub(crate) fn follow(before: &Session, doc: &mut Arc<Session>) -> Vec<String> {
+/// Returns what the user should know: regions that could not be made. Where `stock` came to want anything, `doc` is not
+/// up to date and this is to be done over when that is made.
+pub(crate) fn follow(before: &Session, doc: &mut Arc<Session>, stock: &mut Stock) -> Vec<String> {
     let concerned = |s: &Session| {
         s.tracks
             .iter()
@@ -34,7 +36,7 @@ pub(crate) fn follow(before: &Session, doc: &mut Arc<Session>) -> Vec<String> {
         let mut done: Vec<ClipId> = Vec::new();
         for (t, p, i) in todo {
             let Some((track, c)) = at(s, (t, p, i)).map(|(t, c)| (algorithm(t), c.clone())) else { continue };
-            match edit.updated(s, &c, track) {
+            match edit.updated(s, &c, track, stock) {
                 Ok(Some(new)) => {
                     if let Some(c) = clip_at(s, (t, p, i)) {
                         done.push(c.id);
@@ -42,7 +44,8 @@ pub(crate) fn follow(before: &Session, doc: &mut Arc<Session>) -> Vec<String> {
                     }
                 }
                 Ok(None) => {}
-                Err(why) => problems.push(format!("“{}” plays without Warp's latest changes: {why}", c.name)),
+                Err(Missing::Listed) => {}
+                Err(Missing::Failed(why)) => problems.push(format!("“{}” plays without Warp's latest changes: {why}", c.name)),
             }
         }
         edit.settle(s, &done);
@@ -107,7 +110,7 @@ impl Edit {
     }
 
     /// `c` as it should be, `None` when it is.
-    fn updated(&self, s: &mut Session, c: &Clip, track: Option<Algorithm>) -> Result<Option<Clip>, String> {
+    fn updated(&self, s: &mut Session, c: &Clip, track: Option<Algorithm>, stock: &mut Stock) -> Result<Option<Clip>, Missing> {
         let mut new = c.clone();
         let carried = self.retimed && track.is_some() && self.was.get(&c.id).is_some_and(|(was, _)| was.start == c.start);
         if carried {
@@ -124,8 +127,10 @@ impl Edit {
         let source = SourceId(w.source);
         let wanted = track.filter(|_| !w.off);
         if wanted.is_some() && transients(s, w.source).is_none() {
-            let found = detect(s, source, 0.5).ok_or("its audio file is missing")?;
-            set_transients(s, w.source, Some(found));
+            let audio = audio_of(s, source)?;
+            if let Made::Transients(found) = stock.get(Task::Transients { audio, rate: s.sample_rate })? {
+                set_transients(s, w.source, Some(found));
+            }
         }
         let (from, to) = w.shown(c);
         let clock = if carried { &self.old } else { &self.now };
@@ -157,7 +162,7 @@ impl Edit {
                         attacks: digest(&transients(s, w.source).unwrap_or_default()),
                         notes: if tuned { stamp(&w.notes) } else { 0 },
                     };
-                    let rendered = self.rendered(s, &c.name, &mut w, algorithm, &map)?;
+                    let rendered = rendered(s, &c.name, &mut w, (algorithm, &map), stock)?;
                     let map = rendered.map();
                     let offset = map.out_at(from).round().max(0.0) as Samples;
                     (SourceId(rendered.source), offset, (map.out_at(to).round() as Samples - offset).max(1), Some(map))
@@ -194,38 +199,6 @@ impl Edit {
         Ok((new != *c).then_some(new))
     }
 
-    /// The file that plays `map`: the one there is when it does, or a new one.
-    fn rendered(&self, s: &mut Session, name: &str, w: &mut WarpClip, now: Known, map: &WarpMap) -> Result<Rendered, String> {
-        if let Some(r) = &w.render
-            && (r.algorithm, r.attacks, r.notes) == (now.algorithm, now.attacks, now.notes)
-            && s.source(SourceId(r.source)).is_some()
-            && alike(&r.map(), map)
-        {
-            return Ok(r.clone());
-        }
-        let shift = map.pins().first().map_or(0.0, |p| (-p.out).round());
-        let map = WarpMap::new(map.pins().iter().map(|p| Pin { src: p.src, out: p.out + shift }));
-        let end = map.pins().last().map_or(0.0, |p| p.out);
-        let job = Job {
-            source: SourceId(w.source),
-            algorithm: now.algorithm,
-            notes: if now.notes == 0 { Vec::new() } else { w.notes.clone() },
-            len: end.round().max(1.0) as usize,
-            map,
-        };
-        let audio = job.run(s)?;
-        let source = crate::io::add_source(s, &format!("{name}-Warp"), audio, None, FileFormat::Wav);
-        let r = Rendered {
-            source: source.0,
-            algorithm: now.algorithm,
-            attacks: now.attacks,
-            notes: now.notes,
-            map: job.map.pins().iter().map(|p| (p.src, p.out)).collect(),
-        };
-        w.render = Some(r.clone());
-        Ok(r)
-    }
-
     /// Puts the clips in order again. One that became longer and would now cover its neighbour ends where that begins.
     fn settle(&self, s: &mut Session, changed: &[ClipId]) {
         for pl in s.tracks.iter_mut().flat_map(|t| &mut t.playlists) {
@@ -244,6 +217,39 @@ impl Edit {
             }
         }
     }
+}
+
+fn audio_of(s: &Session, source: SourceId) -> Result<Arc<SourceAudio>, Missing> {
+    s.pool.get(source).cloned().ok_or_else(|| Missing::Failed("its audio file is missing".into()))
+}
+
+/// The file that plays `map`: the one there is when it does, or a new one.
+fn rendered(s: &mut Session, name: &str, w: &mut WarpClip, (now, map): (Known, &WarpMap), stock: &mut Stock) -> Result<Rendered, Missing> {
+    if let Some(r) = &w.render
+        && (r.algorithm, r.attacks, r.notes) == (now.algorithm, now.attacks, now.notes)
+        && s.source(SourceId(r.source)).is_some()
+        && alike(&r.map(), map)
+    {
+        return Ok(r.clone());
+    }
+    let shift = map.pins().first().map_or(0.0, |p| (-p.out).round());
+    let map = WarpMap::new(map.pins().iter().map(|p| Pin { src: p.src, out: p.out + shift }));
+    let end = map.pins().last().map_or(0.0, |p| p.out);
+    let job = Job {
+        audio: audio_of(s, SourceId(w.source))?,
+        rate: s.sample_rate,
+        attacks: transients(s, w.source).unwrap_or_default(),
+        algorithm: now.algorithm,
+        notes: if now.notes == 0 { Vec::new() } else { w.notes.clone() },
+        len: end.round().max(1.0) as usize,
+        map,
+    };
+    let pins = job.map.pins().iter().map(|p| (p.src, p.out)).collect();
+    let Made::Audio(audio) = stock.get(Task::Render(job))? else { return Err(Missing::Failed("it could not be rendered".into())) };
+    let source = crate::io::add_source(s, &format!("{name}-Warp"), audio, None, FileFormat::Wav);
+    let r = Rendered { source: source.0, algorithm: now.algorithm, attacks: now.attacks, notes: now.notes, map: pins };
+    w.render = Some(r.clone());
+    Ok(r)
 }
 
 /// What a rendered file was made with, besides its map.

@@ -28,6 +28,7 @@ pub mod tune;
 mod util;
 pub mod view;
 pub mod warp;
+pub mod watch;
 
 pub use offline::FadeShape;
 pub use osc::Waveform;

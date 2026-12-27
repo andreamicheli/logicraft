@@ -198,7 +198,7 @@ fn view(app: &SoundApp, ui: &Ui) -> Arc<((u64, u64), Session)> {
         let slot = d.get_temp_mut_or_default::<View>(key);
         slot.take()
     });
-    let mut view = known.filter(|v| v.0 == stamp).unwrap_or_else(|| Arc::new((stamp, app.engine.session().clone())));
+    let mut view = known.filter(|v| v.0 == stamp).unwrap_or_else(|| Arc::new((stamp, crate::studio::gestures::shown(app).as_ref().clone())));
     let run = app.ui.studio.editor.audio.view();
     if let Some((_, s)) = Arc::get_mut(&mut view) {
         s.edit.zoom.scroll = run.left.round() as Samples;
@@ -212,7 +212,7 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, id: ClipId) {
     let t = Tokens::current();
     let area = ui.max_rect();
     ui.painter().rect_filled(area, 0.0, t.studio.roll_row);
-    let s = app.engine.session_arc();
+    let s = crate::studio::gestures::shown(app);
     let Some((track, clip)) = s.find_clip(id).and_then(|(tid, c)| s.track(tid).map(|t| (t, c))) else { return };
     let (menu, mut rest) = area.split_top_bottom_at_y(area.min.y + MENU_H);
     menu_row(app, ui, menu, track, clip);

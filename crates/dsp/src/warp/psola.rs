@@ -32,6 +32,7 @@ pub fn shape(ch: &[Vec<f32>], s: &Shaping<'_>, sample_rate: f32, out_len: usize)
     let len = ch.iter().map(Vec::len).max().unwrap_or(0) as i64;
     let margin = margin(sample_rate);
     let span = (s.map.src_at(0.0) as i64 - margin).max(0)..(s.map.src_at(out_len as f64) as i64 + margin).min(len);
+    crate::watch::expect(usize::try_from(span.end - span.start).unwrap_or(0) + out_len);
     let marks = marks(ch, &span, s.track, sample_rate);
     lay(ch, &marks, s, out_len, at)
 }
@@ -111,6 +112,9 @@ fn lay(ch: &[Vec<f32>], marks: &[Mark], s: &Shaping<'_>, out_len: usize, read: i
         used = Some(i);
         let step = if m.voiced { (after - m.at) / pitch } else { after - m.at };
         to += step.max(8.0);
+        if !crate::watch::on(step.max(8.0) as usize) {
+            break;
+        }
         if i + 1 >= marks.len() && s.map.src_at(to) > after + 4.0 * (after - m.at) {
             break;
         }
@@ -146,6 +150,9 @@ fn marks(ch: &[Vec<f32>], span: &Range<i64>, track: &PitchTrack, sample_rate: f3
             (_, None) => (t, false),
         };
         out.push(Mark { at: next, voiced });
+        if !crate::watch::on(last.map_or(0.0, |l| next - l.at).max(0.0) as usize) {
+            break;
+        }
         t = next + period(next).filter(|_| voiced).unwrap_or(plain);
         // The voice ended: from its last period on in even steps.
         if voiced && period(t).is_none() {

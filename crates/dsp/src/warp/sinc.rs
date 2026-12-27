@@ -20,10 +20,12 @@ pub(super) fn along(ch: &[Vec<f32>], map: &WarpMap, out_len: usize) -> Vec<Vec<f
         }
         tables.get(&step(map.stretch_at(t))).map_or(0.0, |table| table.read(x, t))
     };
+    let part = |x: &[f32], from: usize| -> Vec<f32> {
+        let to = if crate::watch::on(PART) { out_len.min(from + PART) } else { from };
+        (from..to).map(|n| sample(x, n)).collect()
+    };
     let starts: Vec<usize> = (0..out_len).step_by(PART).collect();
-    ch.iter()
-        .map(|x| super::in_parallel(&starts, |_, from| (*from..out_len.min(from + PART)).map(|n| sample(x, n)).collect::<Vec<f32>>()).concat())
-        .collect()
+    ch.iter().map(|x| super::in_parallel(&starts, |_, from| part(x, *from)).concat()).collect()
 }
 
 /// How many samples a thread makes at a time.

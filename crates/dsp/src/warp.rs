@@ -22,6 +22,7 @@ pub use psola::{Shaping, shape};
 use crate::offline::MAX_OFFLINE_SAMPLES;
 use crate::pitch_track::PitchTrack;
 use crate::util::sane_sr;
+use crate::watch;
 use std::ops::Range;
 
 /// How audio is fitted to a [`WarpMap`].
@@ -107,6 +108,12 @@ pub fn render(ch: &[Vec<f32>], map: &WarpMap, attacks: &[usize], algorithm: Algo
     if ch.is_empty() || out_len == 0 {
         return ch.iter().map(|_| vec![0.0; out_len]).collect();
     }
+    // One voice is gone through twice: once for its periods.
+    watch::expect(match algorithm {
+        Algorithm::Speed => out_len * ch.len(),
+        Algorithm::Monophonic => 2 * out_len,
+        _ => out_len,
+    });
     if algorithm == Algorithm::Speed {
         return sinc::along(ch, map, out_len);
     }
@@ -139,12 +146,13 @@ fn mono_track(ch: &[Vec<f32>], sample_rate: f32) -> PitchTrack {
 }
 
 /// Runs `f` on every item, on several threads where there are any.
-pub(crate) fn in_parallel<T: Sync, R: Send>(items: &[T], f: impl Fn(usize, &T) -> R + Sync) -> Vec<R> {
+pub fn in_parallel<T: Sync, R: Send>(items: &[T], f: impl Fn(usize, &T) -> R + Sync) -> Vec<R> {
     let threads = if cfg!(target_arch = "wasm32") { 1 } else { std::thread::available_parallelism().map_or(1, usize::from).min(8) };
     if threads < 2 || items.len() < 2 {
         return items.iter().enumerate().map(|(i, x)| f(i, x)).collect();
     }
     let next = std::sync::atomic::AtomicUsize::new(0);
+    let watch = watch::here();
     let work = || {
         let mut done = Vec::new();
         loop {
@@ -154,7 +162,7 @@ pub(crate) fn in_parallel<T: Sync, R: Send>(items: &[T], f: impl Fn(usize, &T) -
         }
     };
     let mut done: Vec<(usize, R)> = std::thread::scope(|s| {
-        let others: Vec<_> = (1..threads.min(items.len())).map(|_| s.spawn(work)).collect();
+        let others: Vec<_> = (1..threads.min(items.len())).map(|_| s.spawn(|| watch::within(watch.clone(), work))).collect();
         let mut done = work();
         for t in others {
             match t.join() {
@@ -226,6 +234,7 @@ fn make(ch: &[Vec<f32>], piece: &Piece, algorithm: Algorithm, track: Option<&Pit
     let len = (piece.out.end - piece.out.start).max(0);
     let total = usize::try_from(len + lead).unwrap_or(0);
     if piece.plain() || algorithm == Algorithm::Slicing {
+        watch::on(total);
         return slice(ch, piece, total, lead, sample_rate);
     }
     match (algorithm, track) {

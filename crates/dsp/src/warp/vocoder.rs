@@ -35,7 +35,7 @@ pub(super) fn stretch(ch: &[Vec<f32>], src: Range<i64>, map: &WarpMap, sample_ra
     let mut buf = vec![Complex::new(0.0f32, 0.0); n];
     let mut last: Option<i64> = None;
     let mut centre = -half;
-    while centre - half < total as i64 {
+    while centre - half < total as i64 && crate::watch::on(hop) {
         let from = map.src_at((centre - lead) as f64).round() as i64;
         for (x, b) in ch.iter().zip(&mut now) {
             spectrum(x, from, b);

@@ -635,7 +635,13 @@ fn handle(app: &mut SoundApp, ctx: &egui::Context, req: &ControlRequest) -> Opti
             if id == soundcraft_engine::io::BOUNCE_STEMS_ID {
                 return crate::bounce::start_stems(app, &params, req.reply.clone()).err().map(err);
             }
+            let waited = crate::rendering::newest(app);
             match app.run(id, params.clone()) {
+                // The edit is made when its audio is rendered: the answer comes then.
+                Ok(_) if let Some(ticket) = crate::rendering::newest(app).filter(|t| Some(*t) > waited) => {
+                    crate::rendering::answer_later(app, ticket, req.reply.clone());
+                    return None;
+                }
                 Ok(v) if id == "app.quit" => ok(quit_unasked(app, &params, v)),
                 Ok(v) => ok(v),
                 Err(e) => err(e),

@@ -137,6 +137,7 @@ impl SoundApp {
             "position": self.position(),
             "dialog": self.dialogs.open_name(),
             "opening": self.opening.inspect(),
+            "rendering": crate::rendering::inspect(self),
             "frame_ms": self.frame_ms,
             "audio_device": self.player.as_ref().map(|p| p.device_name.clone()),
             "midi_inputs": self.midi_inputs.as_ref().map(|m| m.ports().iter().map(|p| json!({"name": p.name, "enabled": p.enabled, "open": p.open})).collect::<Vec<_>>()),

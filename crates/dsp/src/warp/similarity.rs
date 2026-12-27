@@ -23,7 +23,7 @@ pub(super) fn stretch(ch: &[Vec<f32>], src: Range<i64>, map: &WarpMap, sample_ra
     // Frames start a hop early, so that every sample is under two of them, whose windows add up to 1.
     let mut at = -(hop as i64);
     let mut last: Option<i64> = None;
-    while at < total as i64 {
+    while at < total as i64 && crate::watch::on(hop) {
         let centre = map.src_at((at - lead + hop as i64) as f64);
         let nominal = (centre.round() as i64 - hop as i64 + src.start - base).max(0);
         let from = match last.map(|l| l + hop as i64) {

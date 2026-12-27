@@ -49,6 +49,7 @@ pub mod plugin_manager;
 pub mod plugin_slot;
 pub mod plugin_windows;
 pub mod preferences;
+pub mod rendering;
 pub mod shortcuts;
 pub mod studio;
 pub mod theme;
@@ -1117,6 +1118,8 @@ pub struct SoundApp {
     pub imports: import::Imports,
     /// The session being read in the background, to open next.
     pub opening: opening::Opening,
+    /// Edits whose audio is being rendered.
+    pub rendering: rendering::Rendering,
     #[cfg(any(unix, windows))]
     pub media: media_catalog::MediaCatalog,
     /// Test-only: owns the process-wide palette lock while this app exists, so frames painted

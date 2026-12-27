@@ -66,7 +66,7 @@ fn heard(app: &SoundApp, ctx: &egui::Context, track: &Track, clip: &Clip) -> Hea
     if let Some((_, r)) = known {
         return r.map_or_else(Heard::Failed, Heard::Ready);
     }
-    let s = app.engine.session_arc();
+    let s = crate::studio::gestures::shown(app);
     if cfg!(target_arch = "wasm32") || Tuned::heard(&s, clip) {
         let r = Tuned::of(&s, track, clip).map(Arc::new);
         ctx.data_mut(|d| d.insert_temp::<Cached>(key, Some((stamp, r.clone()))));
@@ -98,7 +98,7 @@ fn heard(app: &SoundApp, ctx: &egui::Context, track: &Track, clip: &Clip) -> Hea
 
 /// The selected notes that are there, or all of them: the first one, how many, and whether that is all.
 pub(super) fn chosen(app: &SoundApp, ui: &Ui, clip: &Clip) -> Option<(Note, usize, bool)> {
-    let s = app.engine.session();
+    let s = crate::studio::gestures::shown(app);
     let track = s.find_clip(clip.id).and_then(|(t, _)| s.track(t))?;
     let Heard::Ready(tuned) = heard(app, ui.ctx(), track, clip) else { return None };
     let selected = &app.ui.studio.editor.audio.run.notes.selected;
@@ -771,7 +771,10 @@ fn keyed(app: &mut SoundApp, ui: &Ui, g: &Grid<'_>, id: egui::Id) {
     if slide != 0 {
         let by = f64::from(slide) * 0.01 * app.engine.session().sample_rate.as_f64();
         let at = |src: f64| (g.tuned.layout.time(src) + by).round() as Samples;
-        run(app, "tune.move", &json!({"clip": clip.id.0, "note": name(n), "start": at(n.from), "end": at(n.to)}));
+        let params = json!({"clip": clip.id.0, "note": name(n), "start": at(n.from), "end": at(n.to)});
+        if let Err(e) = app.engine.execute_merged("tune.move", &params, "studio:tune_slide") {
+            app.ui.say(crate::localization::error_text(&e.to_string()));
+        }
     }
     if pressed(Modifiers::NONE, Key::Q) {
         quantize(app, clip);

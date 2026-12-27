@@ -119,7 +119,8 @@ pub(crate) fn shown(app: &SoundApp) -> Arc<Session> {
             Some(s) if s.edit.zoom == now.edit.zoom => Arc::clone(s),
             _ => now,
         },
-        _ => now,
+        // An edit whose audio is still being rendered shows as it will be.
+        _ => app.engine.promised().cloned().unwrap_or(now),
     }
 }
 

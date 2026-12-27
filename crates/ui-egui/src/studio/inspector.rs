@@ -9,7 +9,7 @@ use soundcraft_model::{Route, Session, Track, TrackId, TrackKind};
 
 pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
     let area = super::pane_title(app, ui, Pane::Inspector);
-    let s = app.engine.session_arc();
+    let s = super::gestures::shown(app);
     let track = s.edit.selected_tracks.first().and_then(|id| s.track(*id));
     let shown = track.map(|t| [Some(t.id), output_of(&s, t)]);
     let rows = super::strip::Rows::of(shown.iter().flatten().flatten().filter_map(|id| s.track(*id)));

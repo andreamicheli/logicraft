@@ -40,9 +40,20 @@ fn app(show: &str) -> Harness<'static, SoundApp> {
 }
 
 fn run(h: &mut Harness<SoundApp>, id: &str, params: Value) -> Value {
+    settle(h);
     let r = h.state_mut().run(id, params).unwrap();
-    h.run_steps(3);
+    settle(h);
     r
+}
+
+/// Goes on until no edit waits for its audio.
+fn settle(h: &mut Harness<SoundApp>) {
+    h.run_steps(3);
+    while h.state().engine.pending_render().is_some() {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        h.run_steps(1);
+    }
+    h.run_steps(2);
 }
 
 fn clip(h: &Harness<SoundApp>) -> Clip {

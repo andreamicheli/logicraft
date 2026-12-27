@@ -103,6 +103,8 @@ struct Drag {
     revision: u64,
     grab: Grab,
     to: Samples,
+    /// Let go of, and shown until its audio is rendered.
+    over: bool,
 }
 
 /// Draws Warp on `clip`, which `track` has, and lets it be edited. `id` tells the places that show the region apart.
@@ -209,9 +211,12 @@ fn drag(app: &mut SoundApp, ui: &Ui, resp: &egui::Response, shown: &Shown, clip:
         && let Some(grab) = grab(shown, place, o, ui.input(|i| i.modifiers.alt))
     {
         let to = sample_at(place.view, place.tl, o.x);
-        ui.data_mut(|d| d.insert_temp(key, Some(Drag { revision: app.engine.revision, grab, to })));
+        ui.data_mut(|d| d.insert_temp(key, Some(Drag { revision: app.engine.revision, grab, to, over: false })));
     }
     let mut now = ui.data(|d| d.get_temp::<Option<Drag>>(key))??;
+    if now.over && now.revision == app.engine.revision && app.engine.pending_render().is_some() {
+        return Some(now);
+    }
     let over = resp.drag_stopped();
     let lost = !over && !resp.dragged() || now.revision != app.engine.revision;
     if lost || crate::framework::take_escape(ui.ctx()) {
@@ -230,6 +235,10 @@ fn drag(app: &mut SoundApp, ui: &Ui, resp: &egui::Response, shown: &Shown, clip:
     }
     ui.data_mut(|d| d.insert_temp(key, None::<Drag>));
     commit(app, clip.id, now.grab, now.to);
+    if app.engine.pending_render().is_some() {
+        now = Drag { over: true, revision: app.engine.revision, ..now };
+        ui.data_mut(|d| d.insert_temp(key, Some(now)));
+    }
     // The region is drawn as it is from the next frame on.
     ui.ctx().request_repaint();
     Some(now)

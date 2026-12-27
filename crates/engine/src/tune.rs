@@ -41,6 +41,9 @@ pub(crate) fn voice(audio: &Arc<SourceAudio>, rate: SampleRate) -> Result<Arc<Vo
     let mono: Vec<f32> = (0..frames).map(|i| ch.iter().filter_map(|c| c.get(i)).sum::<f32>() / ch.len().max(1) as f32).collect();
     let track = soundcraft_dsp::pitch_track::track(&mono, sr);
     let attacks = soundcraft_dsp::warp::attacks(&ch, sr, 0.5);
+    if soundcraft_dsp::watch::stopped() {
+        return Err("it was stopped".into());
+    }
     let v = Arc::new(Voice { notes: notes(&track, &attacks), track });
     let mut list = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
     if list.len() >= KEPT {

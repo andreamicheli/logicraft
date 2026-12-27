@@ -6,9 +6,13 @@ use egui_kittest::kittest::Queryable;
 use serde_json::{Value, json};
 use soundcraft_model::{ChannelFormat, Clip, FileFormat, Session, TrackKind};
 use soundcraft_ui_egui::studio::LayoutStyle;
-use soundcraft_ui_egui::{Services, SoundApp};
+use soundcraft_ui_egui::{ControlRequest, Services, SoundApp};
 
 fn app() -> Harness<'static, SoundApp> {
+    app_controlled(std::sync::mpsc::channel().1)
+}
+
+fn app_controlled(control: std::sync::mpsc::Receiver<ControlRequest>) -> Harness<'static, SoundApp> {
     let mut s = Session::default();
     let t = s.add_track(TrackKind::Audio, ChannelFormat::Mono, Some("Drums"));
     let mut x = vec![0.0f32; 192_000];
@@ -19,7 +23,7 @@ fn app() -> Harness<'static, SoundApp> {
     let src = soundcraft_engine::io::add_source(&mut s, "drums", audio, None, FileFormat::Wav);
     let id = s.new_clip_id();
     s.track_mut(t).unwrap().playlist_mut().unwrap().clips.push(Clip::audio(id, "Drums", src, 0, 0, 192_000));
-    let mut app = SoundApp::new(soundcraft_engine::Engine::new(s), None, Services::default());
+    let mut app = SoundApp::new(soundcraft_engine::Engine::new(s), None, Services::default()).with_control(control);
     app.ui.layout = LayoutStyle::Studio;
     let mut h = Harness::builder().with_context_setup(soundcraft_ui_egui::framework::install_headless).with_size(vec2(1500.0, 950.0)).build_ui_state(
         |ui, app: &mut SoundApp| {
@@ -36,9 +40,20 @@ fn app() -> Harness<'static, SoundApp> {
 }
 
 fn run(h: &mut Harness<SoundApp>, id: &str, params: Value) -> Value {
+    settle(h);
     let r = h.state_mut().run(id, params).unwrap();
-    h.run_steps(3);
+    settle(h);
     r
+}
+
+/// Goes on until no edit waits for its audio.
+fn settle(h: &mut Harness<SoundApp>) {
+    h.run_steps(3);
+    while h.state().engine.pending_render().is_some() {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        h.run_steps(1);
+    }
+    h.run_steps(2);
 }
 
 /// Source sample and time of each line of `kind`.
@@ -129,4 +144,31 @@ fn quantize_in_the_inspector_is_for_audio_with_warp_on() {
     h.get_by_label("Follow bars").click();
     h.run_steps(3);
     assert!(!shown(&h));
+}
+
+#[test]
+fn an_edit_is_rendered_beside_the_window_and_can_be_cancelled() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut h = app_controlled(rx);
+    let clip = h.state().engine.session().all_clips().next().unwrap().clone();
+    let steps = h.state().engine.undo_history().len();
+    let edit = json!({"clip": clip.id.0, "marker": 72_000, "to": 84_000});
+    h.state_mut().run("warp.marker_move", edit.clone()).unwrap();
+    assert!(h.state().engine.pending_render().is_some(), "the command returns before the audio is there");
+    h.state_mut().run("render.cancel", json!({})).unwrap();
+    settle(&mut h);
+    assert_eq!(h.state().engine.session().all_clips().next().unwrap(), &clip);
+    // A request from outside is answered when the edit is made.
+    let (request, reply) = ControlRequest::new("engine.execute", json!({"id": "warp.marker_move", "params": edit}));
+    tx.send(request).unwrap();
+    let answer = loop {
+        h.run_steps(1);
+        if let Ok(answer) = reply.try_recv() {
+            break answer;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    };
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_ne!(h.state().engine.session().all_clips().next().unwrap(), &clip);
+    assert_eq!(h.state().engine.undo_history().len(), steps + 1);
 }

@@ -10,10 +10,12 @@
 mod clock;
 mod follow;
 mod render;
+mod stock;
 
 pub use clock::Clock;
 pub(crate) use follow::follow;
 pub(crate) use render::detect;
+pub(crate) use stock::{Made, Stock, Task};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

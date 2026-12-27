@@ -71,11 +71,15 @@ pub fn track(x: &[f32], sample_rate: f32) -> PitchTrack {
     let (forward, back) = (planner.plan_fft_forward(n), planner.plan_fft_inverse(n));
     let count = x.len().div_ceil(hop);
     // The candidates of a run of frames: runs don't depend on each other.
+    crate::watch::expect(x.len());
     let run = |first: usize| {
         let mut buf = vec![Complex::new(0.0f32, 0.0); n];
         let mut frame = vec![0.0f32; w + longest];
         let mut diff = vec![1.0f32; longest];
         let mut found = Vec::with_capacity(RUN);
+        if !crate::watch::on(RUN * hop) {
+            return found;
+        }
         for i in first..count.min(first + RUN) {
             let from = (i * hop) as i64 - (frame.len() / 2) as i64;
             for (k, f) in frame.iter_mut().enumerate() {

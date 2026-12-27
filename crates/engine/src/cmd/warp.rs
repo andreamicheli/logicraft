@@ -224,7 +224,11 @@ fn detect(e: &mut Engine, p: &Value) -> Result<Value> {
     sources.dedup();
     let mut found = Vec::new();
     for source in sources {
-        let list = warp::detect(e.session(), SourceId(source), sensitivity).ok_or_else(|| bad(DETECT, "the audio file is missing"))?;
+        let list = {
+            let s = e.session();
+            let audio = s.pool.get(SourceId(source)).ok_or_else(|| bad(DETECT, "the audio file is missing"))?;
+            warp::detect(audio, s.sample_rate, sensitivity).map_err(|why| bad(DETECT, &why))?
+        };
         found.push((source, list));
     }
     let files: Vec<Value> = found.iter().map(|(source, list)| json!({"source": source, "transients": list.len()})).collect();

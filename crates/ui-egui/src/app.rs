@@ -40,6 +40,7 @@ impl SoundApp {
         let engine = {
             let mut engine = engine;
             engine.defer_catalog = true;
+            engine.defer_renders(true);
             engine
         };
         let mut app = SoundApp {
@@ -235,6 +236,7 @@ impl SoundApp {
             stems: None,
             imports: import::Imports::default(),
             opening: opening::Opening::default(),
+            rendering: Default::default(),
             #[cfg(any(unix, windows))]
             media: Default::default(),
             #[cfg(test)]
@@ -418,6 +420,7 @@ impl SoundApp {
         if ctx.current_pass_index() == 0 {
             bounce::step(self, ctx);
             opening::step(self);
+            crate::rendering::step(self, ctx);
             import::step(self, ctx);
             #[cfg(any(unix, windows))]
             crate::media_catalog::step(self, ctx);
@@ -675,6 +678,7 @@ impl SoundApp {
         dialogs::show(self, ui);
         aaf_import::show(self, &ctx);
         opening::show(self, &ctx, window_open);
+        crate::rendering::show(self, &ctx);
         updates_ui::show(self, &ctx);
         self.run_framework_dialogs(ui);
         mix_window::announce_send_pre_fader_changes(self, &ctx);

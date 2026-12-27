@@ -18,6 +18,7 @@ mod commit_multichannel;
 mod consolidate_selection;
 mod crossfade_handles;
 mod current_feet_frames_position;
+mod deferred;
 mod edit_modes;
 mod fader_merge_full_history;
 mod float_source_preservation;
