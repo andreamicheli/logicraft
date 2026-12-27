@@ -206,3 +206,58 @@ fn packing_and_unpacking_regions() {
     assert_eq!(made, 2);
     let _ = std::fs::remove_dir_all(d);
 }
+
+#[test]
+fn splitting_a_folder_makes_two_and_deleting_takes_it_whole() {
+    let d = dir("split");
+    let (mut e, t) = session();
+    record(&mut e, t, 0, take_file(&d, "one", 0.2, 48_000));
+    record(&mut e, t, 0, take_file(&d, "two", 0.6, 48_000));
+    let c = clip(&mut e);
+    e.execute("comp.set", &json!({"clip": c, "take": 1, "from": 10_000, "to": 20_000})).unwrap();
+    let c = clip(&mut e);
+    e.execute("arrange.split", &json!({"clips": [c], "at": 15_000})).unwrap();
+    let two = takes::instances(e.session(), t);
+    assert_eq!(two.iter().map(|i| (i.range.start, i.range.end)).collect::<Vec<_>>(), [(0, 15_000), (15_000, 48_000)]);
+    // Swiping the right one leaves the left one as it was.
+    e.execute("comp.use", &json!({"clip": two[1].parts[0].0, "take": 1})).unwrap();
+    assert_eq!(heard(&e, t, &[100, 12_000, 30_000]), [0.6, 0.2, 0.2]);
+    let left = takes::instances(e.session(), t)[0].parts[0].0;
+    e.execute("arrange.delete", &json!({"clips": [left]})).unwrap();
+    assert_eq!(heard(&e, t, &[100, 12_000, 30_000]), [0.0, 0.0, 0.2]);
+    let _ = std::fs::remove_dir_all(d);
+}
+
+#[test]
+fn midi_over_midi_can_stack_merge_or_go_to_a_new_track() {
+    use crate::io::{MidiTakeEvent, add_midi_recording};
+    use soundcraft_model::ClipContent;
+    let play = |e: &mut Engine, pitch: u8| {
+        let ev = |at, status, velocity| MidiTakeEvent { at, device: 0, status, data1: pitch, data2: velocity };
+        add_midi_recording(e, Range::new(0, 48_000), &[ev(1_000, 0x90, 100), ev(2_000, 0x80, 0)], &["Keys".into()], false);
+    };
+    let notes = |e: &Engine, t: TrackId| -> Vec<u8> {
+        let clips = e.session().track(t).unwrap().clips();
+        let mut all: Vec<u8> = clips
+            .iter()
+            .filter(|c| !c.muted)
+            .flat_map(|c| match &c.content {
+                ClipContent::Midi { sequence } => sequence.notes.iter().map(|n| n.pitch).collect::<Vec<_>>(),
+                _ => Vec::new(),
+            })
+            .collect();
+        all.sort_unstable();
+        all
+    };
+    for (mode, heard_after, tracks) in [("folder", vec![62], 1), ("merge", vec![60, 62], 1), ("new_track", vec![60], 2), ("replace", vec![62], 1)] {
+        let mut e = Engine::default();
+        let t = e.execute("track.new", &json!({"name": "Keys", "kind": "instrument"})).unwrap()["tracks"][0].as_u64().unwrap();
+        e.execute("mix.record_arm", &json!({"tracks": [t], "value": true})).unwrap();
+        e.execute("take.preferences", &json!({"midi": mode})).unwrap();
+        play(&mut e, 60);
+        play(&mut e, 62);
+        assert_eq!(notes(&e, TrackId(t)), heard_after, "{mode}");
+        assert_eq!(e.session().tracks.len(), tracks, "{mode}");
+        assert_eq!(takes::instances(e.session(), TrackId(t)).len(), usize::from(mode == "folder"), "{mode}");
+    }
+}

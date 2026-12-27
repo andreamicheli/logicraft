@@ -87,6 +87,12 @@ fn name_param<'a>(cmd: &str, p: &'a Value, key: &str) -> Result<&'a str> {
     Ok(name)
 }
 
+/// The folder's own span in folder time, within which it is comped: after a split, say, a take
+/// reaching past it does not spread the folder back over its neighbour.
+fn window(inst: &Instance) -> Range {
+    Range::new(inst.range.start.saturating_sub(inst.origin), inst.range.end.saturating_sub(inst.origin))
+}
+
 /// Re-makes the folder's parts for `comp`.
 fn apply(e: &mut Engine, cmd: &str, inst: &Instance, folder: &Folder, comp: &[Segment]) -> Result<Value> {
     let parts = takes::apply(e.session_mut(), inst, folder, comp).map_err(|m| bad(cmd, m))?;
@@ -137,7 +143,8 @@ fn set(e: &mut Engine, p: &Value) -> Result<Value> {
     let rel = |at: Option<Samples>, or: Samples| at.map_or(or, |a| a.saturating_sub(inst.origin));
     let from = rel(position_param(e, C, p, "from")?, span.start);
     let to = rel(position_param(e, C, p, "to")?, span.end);
-    let (from, to) = (from.min(to).max(span.start), from.max(to).min(span.end));
+    let window = window(&inst);
+    let (from, to) = (from.min(to).max(span.start).max(window.start), from.max(to).min(span.end).min(window.end));
     if to <= from {
         return Err(bad(C, "the take has nothing in that range"));
     }
@@ -152,7 +159,8 @@ fn use_take(e: &mut Engine, p: &Value) -> Result<Value> {
     let take = take_id(C, p, &folder)?;
     let span = folder.take(take).and_then(takes::Take::span).ok_or_else(|| bad(C, "the take is empty"))?;
     // What the folder covers outside the take stays as it was.
-    let comp = takes::paint(&takes::segments(e.session(), &inst), span.start, span.end, Some(take));
+    let window = window(&inst);
+    let comp = takes::paint(&takes::segments(e.session(), &inst), span.start.max(window.start), span.end.min(window.end), Some(take));
     folder.comp.clear();
     apply(e, C, &inst, &folder, &comp)
 }

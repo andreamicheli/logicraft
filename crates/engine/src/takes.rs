@@ -293,6 +293,26 @@ pub fn with_folders(s: &Session, ids: &[ClipId]) -> Vec<ClipId> {
     out
 }
 
+/// Makes two folders of each of `folders` (as they were before) that was cut at one of `points`.
+pub fn split_folders(s: &mut Session, folders: &[Instance], points: &[Samples]) {
+    let mut points = points.to_vec();
+    points.sort_unstable();
+    let mut piece = s.all_clips().filter_map(tag).map(|t| t.piece).max().unwrap_or(0);
+    for inst in folders {
+        let inside = points.iter().filter(|p| inst.range.start < **p && **p < inst.range.end);
+        for at in inside {
+            piece = piece.saturating_add(1);
+            let Some(pl) = s.track_mut(inst.track).and_then(|t| t.playlist_mut()) else { continue };
+            // Everything of the folder from the cut on, the new right halves included.
+            for c in pl.clips.iter_mut().filter(|c| c.start >= *at && c.start < inst.range.end) {
+                let Some(mut t) = tag(c).filter(|t| t.folder == inst.folder) else { continue };
+                t.piece = piece;
+                set_tag(c, t);
+            }
+        }
+    }
+}
+
 /// The comp the parts of `inst` play now.
 pub fn segments(s: &Session, inst: &Instance) -> Vec<Segment> {
     let Some(t) = s.track(inst.track) else { return Vec::new() };
@@ -520,7 +540,9 @@ pub(crate) fn follow(before: &Session, doc: &mut Arc<Session>) {
             // The back half of a split.
             None => was
                 .values()
-                .find(|o| tag(o) == Some(now) && o.start < c.start && o.end() == c.end() && same_material(o, c))
+                .find(|o| {
+                    tag(o).is_some_and(|t| Tag { piece: now.piece, ..t } == now) && o.start < c.start && o.end() == c.end() && same_material(o, c)
+                })
                 .map(|o| c.start - o.start),
         };
         if let Some(by) = moved.filter(|by| *by != 0) {

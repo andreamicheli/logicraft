@@ -198,7 +198,8 @@ fn choose(e: &mut Engine, ids: Vec<ClipId>) {
 
 fn move_regions(e: &mut Engine, p: &Value) -> Result<Value> {
     const ID: &str = "arrange.move";
-    let mut clips = targets(e, p, ID)?;
+    // A take folder moves as one region.
+    let mut clips = crate::takes::with_folders(e.session(), &targets(e, p, ID)?);
     let by = required(e, p, ID, "by")?;
     let copy = flag_param(p, ID, "copy")?;
     let mode = mode_param(e, p, ID)?;
@@ -220,7 +221,7 @@ fn move_regions(e: &mut Engine, p: &Value) -> Result<Value> {
 
 fn nudge(e: &mut Engine, p: &Value) -> Result<Value> {
     const ID: &str = "arrange.nudge";
-    let clips = targets(e, p, ID)?;
+    let clips = crate::takes::with_folders(e.session(), &targets(e, p, ID)?);
     let forward = super::i64_or(p, "direction", 1) >= 0;
     let s = e.session();
     let start = clips.iter().filter_map(|id| s.find_clip(*id)).map(|(_, c)| c.start).min().unwrap_or(0);
@@ -275,20 +276,22 @@ fn junction(e: &mut Engine, p: &Value) -> Result<Value> {
 
 fn split(e: &mut Engine, p: &Value) -> Result<Value> {
     const ID: &str = "arrange.split";
-    let ids = targets(e, p, ID)?;
+    let ids = crate::takes::with_folders(e.session(), &targets(e, p, ID)?);
     let at = position_param(e, ID, p, "at")?.unwrap_or(e.session().edit.selection.start);
     let mut points = ops::split_points(e.session(), &ids, at, flag_param(p, ID, "repeat")?);
     points.extend(position_param(e, ID, p, "end")?);
+    let folders: Vec<_> = e.session().tracks.iter().flat_map(|t| crate::takes::instances(e.session(), t.id)).collect();
     let n = ops::split(e.session_mut(), &ids, &points);
     if n == 0 {
         return Err(bad(ID, "no region to split there, or it is locked"));
     }
+    crate::takes::split_folders(e.session_mut(), &folders, &points);
     Ok(json!({"splits": n}))
 }
 
 fn delete(e: &mut Engine, p: &Value) -> Result<Value> {
     const ID: &str = "arrange.delete";
-    let ids = targets(e, p, ID)?;
+    let ids = crate::takes::with_folders(e.session(), &targets(e, p, ID)?);
     let mode = mode_param(e, p, ID)?;
     Ok(json!({"removed": ops::delete(e.session_mut(), &ids, mode)}))
 }
