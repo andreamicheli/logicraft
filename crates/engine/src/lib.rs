@@ -27,6 +27,7 @@ mod live;
 #[cfg(any(unix, windows))]
 pub use io::managed;
 pub mod no_input;
+pub mod pattern;
 pub mod plugin_catalog;
 pub mod plugin_scan;
 pub mod record_safe;
@@ -2157,6 +2158,10 @@ impl Engine {
                     self.zoom_fit.forget_gone(&before, &self.doc);
                 }
                 if spec.undoable && !Arc::ptr_eq(&before, &self.doc) {
+                    // Pattern regions keep their notes in step, or detach, within the same undo step.
+                    if pattern::follow(&before, &mut self.doc) {
+                        self.message(pattern::DETACHED_MESSAGE);
+                    }
                     let label = self.undo_name.take().unwrap_or(spec.label);
                     self.push_history(label, before, gens);
                 }
