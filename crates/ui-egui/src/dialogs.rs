@@ -761,6 +761,7 @@ impl Dialogs {
                 (self.link_audio, self.import_folder) = (false, None);
                 Dialog::PathPrompt { cmd: id.into(), title: "Import Audio".into(), path: home, key: "path".into() }
             }
+            "track.load_preset" => Dialog::PathPrompt { cmd: id.into(), title: "Load Track Preset".into(), path: home, key: "path".into() },
             "file.import_midi" => Dialog::PathPrompt { cmd: id.into(), title: "Import MIDI".into(), path: home, key: "path".into() },
             "session.open" => Dialog::PathPrompt { cmd: id.into(), title: "Open Session".into(), path: home, key: "path".into() },
             "session.save" if e.path.is_some() => return false,

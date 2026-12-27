@@ -26,7 +26,6 @@ const KNOWN_UNREACHED: &[&str] = &[
     "options.post_roll",
     "options.pre_roll",
     "setup.reset_edit_state",
-    "track.load_preset",
     "track.pin",
     "track.trim_automation_write",
     "transport.pause",
@@ -37,16 +36,9 @@ const KNOWN_UNREACHED: &[&str] = &[
 /// Plumbing with no control of its own: the features that keep data through it have theirs.
 const AGENT_ONLY: &[&str] = &[
     "extension.set",
-    // The engine side of the Studio layout's region and MIDI effect panes, which will take these out.
-    "midifx.add",
-    "midifx.bypass",
-    "midifx.move",
-    "midifx.remove",
-    "midifx.set_params",
-    "region.loop",
+    // Region commands with no pane control yet.
     "region.loop_to_copies",
     "region.normalize_params",
-    "region.set_params",
 ];
 
 fn ui_source() -> String {

@@ -30,6 +30,7 @@ pub(crate) fn params_doc(id: &str) -> Option<&'static str> {
         "studio.automation_view" => "{value?: bool} — every track shows its volume automation, or its regions; toggles without `value`",
         "studio.track_zoom" => "{height: points} — of every track shown",
         "studio.editor" => "{view?: \"piano_roll\"|\"step_grid\"|\"fretboard\"} — opens the editors on that view, or closes them when they show it",
+        "studio.midifx_window" => "{track, id, open?: true} — the editor window of a MIDI effect",
         "studio.cycle_selection" | "studio.tool_menu" | "studio.split" | "studio.loop_regions" => "{}",
         _ => return None,
     })
@@ -54,6 +55,7 @@ pub(crate) fn run(app: &mut SoundApp, id: &str, p: &Value) -> Option<Result<Valu
         "studio.loop_regions" => loop_regions(app),
         "studio.automation_view" => automation_view(app, p),
         "studio.track_zoom" => track_zoom(app, p),
+        "studio.midifx_window" => midifx_window(app, p),
         "studio.editor" => editor(app, p),
         _ => return None,
     })
@@ -159,6 +161,17 @@ fn loop_regions(app: &mut SoundApp) -> Result<Value, String> {
         app.ui.say(crate::localization::text("Nothing to loop up to: another region follows, or the session ends here").to_owned());
     }
     Ok(made)
+}
+
+fn midifx_window(app: &mut SoundApp, p: &Value) -> Result<Value, String> {
+    let track = p.get("track").and_then(Value::as_u64).map(soundcraft_model::TrackId).ok_or("`track` must be a track id")?;
+    let id = p.get("id").and_then(Value::as_u64).ok_or("`id` of an effect is required")?;
+    let open = p.get("open").and_then(Value::as_bool).unwrap_or(true);
+    app.ui.studio.fx_open.retain(|w| *w != (track, id));
+    if open {
+        app.ui.studio.fx_open.push((track, id));
+    }
+    Ok(json!({"open": open}))
 }
 
 /// The tracks the arrange pane shows.

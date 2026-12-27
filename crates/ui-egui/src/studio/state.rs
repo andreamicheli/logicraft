@@ -197,6 +197,9 @@ pub struct StudioState {
     pub list_tab: usize,
     /// Which tab the File Browser shows.
     pub browser_tab: usize,
+    /// The MIDI effect editor windows that are open, by track and effect.
+    #[serde(skip)]
+    pub fx_open: Vec<(soundcraft_model::TrackId, u64)>,
     /// The document and its Edit tool when the shell last looked, so a tool chosen elsewhere is told from the one a
     /// document was saved with.
     #[serde(skip)]
@@ -230,6 +233,7 @@ impl Default for StudioState {
             command_tool: Tool::Selector,
             list_tab: 0,
             browser_tab: 0,
+            fx_open: Vec::new(),
             tool_seen: None,
             tool_menu: false,
             midi_seen: false,

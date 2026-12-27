@@ -54,6 +54,7 @@ mod strip_silence;
 mod surround;
 mod tab;
 pub(crate) mod track;
+pub mod track_icon;
 pub(crate) mod track_more;
 mod track_paths;
 mod track_rename;
@@ -239,6 +240,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(extension::specs());
         v.extend(region::specs());
         v.extend(midifx::specs());
+        v.extend(track_icon::specs());
         #[cfg(test)]
         v.extend(panic_probe::specs());
         v

@@ -202,7 +202,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Create...",
             ["Edit", "Fades"],
             Some("Cmd+F"),
-            "{shape?: linear|equal power|s-curve|exponential|logarithmic, tracks?, start?, end?} or {clip: id, side: in|out, length: samples, shape?, curvature?: -1..1}",
+            "{shape?: linear|equal power|s-curve|exponential|logarithmic, tracks?, start?, end?} or {clip: id, side: in|out, length: samples (0 removes it), shape?, curvature?: -1..1}",
             has_range,
             fades_create
         ),
@@ -1276,8 +1276,8 @@ fn fades_create(e: &mut Engine, p: &Value) -> Result<Value> {
         let length = p
             .get("length")
             .and_then(Value::as_i64)
-            .filter(|len| *len > 0)
-            .ok_or_else(|| bad("edit.fades_create", "length must be a positive sample count"))?;
+            .filter(|len| *len >= 0)
+            .ok_or_else(|| bad("edit.fades_create", "length must be a sample count, 0 for no fade"))?;
         let (_, clip) = e.session().find_clip(id).ok_or_else(|| bad("edit.fades_create", "clip not found"))?;
         let available = clip.length.min(clip.end().saturating_sub(clip.start));
         if available <= 0 {

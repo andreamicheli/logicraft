@@ -14,10 +14,16 @@ mod icons;
 mod inspector;
 pub mod keys;
 mod library;
+mod midifx_ui;
+mod region_inspector;
 pub(crate) mod regions;
 mod right;
 mod state;
+mod strip;
 pub(crate) mod track_header;
+mod track_icons;
+mod track_inspector;
+mod value;
 
 pub use state::{Bottom, Edge, LayoutStyle, Pane, Right, StudioState};
 
@@ -102,6 +108,7 @@ pub(crate) fn show(app: &mut SoundApp, ui: &mut Ui) {
             .show(ui, |ui| control_bar::toolbar(app, ui));
     }
     crate::edit_window::status_bar(app, ui);
+    midifx_ui::windows(app, ui.ctx());
     let full = ui.available_rect_before_wrap();
     ui.painter().rect_filled(full, 0.0, t.border);
     let p = Places::of(app, full);
