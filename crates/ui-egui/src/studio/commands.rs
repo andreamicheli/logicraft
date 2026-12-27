@@ -32,7 +32,7 @@ pub(crate) fn params_doc(id: &str) -> Option<&'static str> {
         "studio.track_zoom" => "{height: points} — of every track shown",
         "studio.editor" => "{view?: \"piano_roll\"|\"step_grid\"|\"fretboard\"} — opens the editors on that view, or closes them when they show it",
         "studio.cycle_selection" | "studio.tool_menu" | "studio.split" | "studio.loop_regions" => "{}",
-        _ => return None,
+        _ => return super::actions::params_doc(id),
     })
 }
 
@@ -56,7 +56,7 @@ pub(crate) fn run(app: &mut SoundApp, id: &str, p: &Value) -> Option<Result<Valu
         "studio.automation_view" => automation_view(app, p),
         "studio.track_zoom" => track_zoom(app, p),
         "studio.editor" => editor(app, p),
-        _ => return None,
+        _ => return super::actions::run(app, id, p),
     })
 }
 

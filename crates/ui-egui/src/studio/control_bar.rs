@@ -52,7 +52,7 @@ impl Run<'_> {
     fn show(self, app: &mut SoundApp, ui: &mut Ui, r: Rect) {
         let chord = keys::chord_of(self.command, &self.params);
         let name = crate::localization::text(self.name);
-        if key(ui, r, &self.face, self.on, self.lit, name, chord).clicked()
+        if key(ui, r, &self.face, self.on, self.lit, name, chord.as_deref()).clicked()
             && let Err(e) = app.run(self.command, self.params)
         {
             app.ui.say(e);

@@ -310,8 +310,11 @@ fn tool_menu(app: &mut SoundApp, ui: &mut Ui, r: Rect, alternate: bool) {
     crate::widgets::show_focus(ui.painter(), r, &resp);
     let mut popup = egui::Popup::menu(&resp);
     // T opens it under the pointer.
-    if !alternate && std::mem::take(&mut app.ui.studio.tool_menu) {
-        ui.data_mut(|d| d.insert_temp(resp.id.with("at"), ui.input(|i| i.pointer.hover_pos())));
+    let opened = !alternate && std::mem::take(&mut app.ui.studio.tool_menu);
+    if opened {
+        // Read first: the same lock guards both.
+        let at = ui.input(|i| i.pointer.hover_pos());
+        ui.data_mut(|d| d.insert_temp(resp.id.with("at"), at));
         egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&resp));
     }
     if resp.clicked() {
@@ -320,13 +323,20 @@ fn tool_menu(app: &mut SoundApp, ui: &mut Ui, r: Rect, alternate: bool) {
     if let Some(at) = ui.data(|d| d.get_temp::<Option<egui::Pos2>>(resp.id.with("at"))).flatten() {
         popup = popup.at_position(at);
     }
-    popup.show(|ui| {
+    let open = popup.show(|ui| {
+        // T again goes back to the Pointer; the letter beside a tool chooses it.
+        let pressed = |k: egui::Key| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
+        let typed = ArrangeTool::ALL.into_iter().filter(|t| !opened && t.refusal().is_none()).find(|t| pressed(t.key()));
+        if let Some(tool) = typed {
+            let _ = app.run("studio.tool", json!({"tool": tool.id(), "alternate": alternate}));
+            ui.close();
+        }
         for tool in ArrangeTool::ALL {
             ui.horizontal(|ui| {
                 let refusal = tool.refusal();
                 let (at, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
                 tools::draw(ui.painter(), at, tool, if refusal.is_some() { t.text_dim } else { t.text });
-                let item = egui::Button::selectable(tool == now, crate::localization::text(tool.label()));
+                let item = egui::Button::selectable(tool == now, crate::localization::text(tool.label())).shortcut_text(tool.key().name());
                 let mut resp = ui.add_enabled(refusal.is_none(), item);
                 if let Some(why) = refusal {
                     resp = resp.on_disabled_hover_text(crate::localization::text(why));
@@ -338,24 +348,14 @@ fn tool_menu(app: &mut SoundApp, ui: &mut Ui, r: Rect, alternate: bool) {
             });
         }
     });
-    resp.on_hover_text(name);
-}
-
-/// Whether moves and edits go to the grid.
-fn snaps(s: &Session) -> bool {
-    s.edit.edit_mode.is_grid() || s.edit.flag(soundcraft_engine::edit::SNAP_TO_GRID)
-}
-
-/// Set snapping, which the engine keeps as its edit mode: absolute, or by the distance from the grid.
-fn set_snap(app: &mut SoundApp, snap: bool, relative: bool) {
-    let mode = match (snap, relative) {
-        (true, true) => "relative_grid",
-        (true, false) => "grid",
-        _ => "slip",
-    };
-    if let Err(e) = app.run("edit.mode", json!({"mode": mode})) {
-        app.ui.say(e);
+    // While it is open, a letter chooses a tool and runs nothing else.
+    let holds = open.is_some() && egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
+    if alternate {
+        app.ui.studio.tool_letters |= holds;
+    } else {
+        app.ui.studio.tool_letters = holds;
     }
+    resp.on_hover_text(name);
 }
 
 fn menu_row(app: &mut SoundApp, ui: &mut Ui, r: Rect) {
@@ -428,7 +428,7 @@ fn snap_menus(app: &mut SoundApp, ui: &mut Ui) {
     let text = crate::localization::text;
     let (mode, relative, snap, grid) = {
         let s = app.engine.session();
-        (DragMode::of(s), s.edit.edit_mode == EditMode::GridRelative, snaps(s), s.edit.grid.label())
+        (DragMode::of(s), s.edit.edit_mode == EditMode::GridRelative, super::actions::snaps(s), s.edit.grid.label())
     };
     let name = crate::localized_format!("Drag mode: {mode}", mode = text(mode.label()));
     menu_button(ui, &crate::localized_format!("Drag: {mode}", mode = text(mode.label())), &name, |ui| {
@@ -445,11 +445,12 @@ fn snap_menus(app: &mut SoundApp, ui: &mut Ui) {
     let label = crate::localized_format!("Snap: {value}", value = value);
     menu_button(ui, &label, &label, |ui| {
         if ui.selectable_label(snap, text("Snap to Grid")).clicked() {
-            set_snap(app, !snap, false);
+            let _ = app.run("studio.snap", json!({"value": !snap}));
             ui.close();
         }
         if ui.add_enabled(snap, egui::Button::selectable(relative, text("Keep the Offset from the Grid"))).clicked() {
-            set_snap(app, true, !relative);
+            let mode = if relative { "grid" } else { "relative_grid" };
+            let _ = app.run("edit.mode", json!({"mode": mode}));
             ui.close();
         }
         ui.separator();
@@ -459,7 +460,7 @@ fn snap_menus(app: &mut SoundApp, ui: &mut Ui) {
                 if let Err(e) = app.run("view.grid", json!({"value": v})) {
                     app.ui.say(e);
                 } else if !snap {
-                    set_snap(app, true, false);
+                    let _ = app.run("studio.snap", json!({"value": true}));
                 }
                 ui.close();
             }

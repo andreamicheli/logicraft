@@ -131,11 +131,12 @@ fn studio_keys_run_only_there_and_leave_text_alone() {
 /// A row with a typo would do nothing, or say so only when its key is pressed.
 #[test]
 fn every_studio_key_reads_and_names_a_command() {
-    for k in soundcraft_ui_egui::studio::keys::KEYS {
-        assert!(soundcraft_ui_egui::shortcuts::parse(k.chord).is_some(), "{}", k.chord);
-        assert!(serde_json::from_str::<Value>(k.params).is_ok_and(|p| p.is_object()), "{}", k.chord);
-        let known = soundcraft_engine::find_command(k.command).is_some() || soundcraft_ui_egui::menus::UI_COMMANDS.iter().any(|c| c.0 == k.command);
-        assert!(known, "{} runs {}", k.chord, k.command);
+    let mut seen = Vec::new();
+    for (chord, id) in soundcraft_ui_egui::studio::keys::KEYS {
+        let keys = soundcraft_ui_egui::shortcuts::parse(chord);
+        assert!(keys.is_some() && !seen.contains(&keys), "{chord}");
+        seen.push(keys);
+        assert!(soundcraft_ui_egui::keymap::takes_keys(id), "{chord} runs {id}, which can be given other keys");
     }
 }
 

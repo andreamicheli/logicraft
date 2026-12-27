@@ -46,6 +46,27 @@ impl ArrangeTool {
         Self::Gain,
     ];
 
+    /// The letter that chooses it while the tool menu is open.
+    pub(crate) const fn key(self) -> egui::Key {
+        use egui::Key;
+        match self {
+            Self::Pointer | Self::Scrub => Key::T,
+            Self::Pencil => Key::P,
+            Self::Eraser => Key::E,
+            Self::Text => Key::X,
+            Self::Scissors => Key::I,
+            Self::Glue => Key::G,
+            Self::Solo => Key::S,
+            Self::Mute => Key::M,
+            Self::Zoom => Key::Z,
+            Self::Fade => Key::A,
+            Self::AutomationSelect => Key::U,
+            Self::AutomationCurve => Key::W,
+            Self::Marquee => Key::R,
+            Self::Gain => Key::N,
+        }
+    }
+
     pub const fn id(self) -> &'static str {
         match self {
             Self::Pointer => "pointer",

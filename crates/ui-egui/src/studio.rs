@@ -4,6 +4,7 @@
 //! visibility in [`StudioState`], and draws the edges between them. `docs/studio/architecture.md` says which file owns
 //! what and how to add a pane, a command or a key.
 
+pub(crate) mod actions;
 mod arrange;
 mod automation;
 mod bottom;

@@ -344,3 +344,71 @@ fn a_headers_name_opens_the_rename_dialog() {
     u.h.run_steps(3);
     assert!(u.h.state().dialogs.open.is_some());
 }
+
+impl Hand {
+    fn key(&mut self, key: egui::Key, m: Modifiers) {
+        self.h.key_press_modifiers(m, key);
+        self.h.run_steps(3);
+    }
+}
+
+#[test]
+fn the_arrows_walk_regions_and_tracks_and_with_option_move_regions() {
+    let mut u = Hand::new();
+    let (track, clip) = u.kick();
+    let later = u.run("arrange.move", json!({"clips": [clip.id.0], "by": clip.length * 2, "copy": true}))["clips"][0].as_u64().unwrap();
+    u.run("edit.select", json!({"clips": [clip.id.0]}));
+    u.key(egui::Key::ArrowRight, Modifiers::NONE);
+    assert_eq!(u.selected(), vec![ClipId(later)]);
+    u.key(egui::Key::ArrowLeft, SHIFT);
+    assert_eq!(u.selected().len(), 2);
+    u.run("edit.select", json!({"clips": [clip.id.0]}));
+    u.key(egui::Key::ArrowRight, OPTION);
+    assert!(u.clip(clip.id).start > clip.start);
+    u.key(egui::Key::ArrowDown, Modifiers::NONE);
+    let below = u.session().edit.selected_tracks.clone();
+    assert!(below.len() == 1 && below[0] != track);
+    let of_it: Vec<ClipId> = u.session().track(below[0]).unwrap().clips().iter().map(|c| c.id).collect();
+    assert_eq!(u.selected(), of_it, "a track is selected with its regions");
+    u.key(egui::Key::ArrowUp, Modifiers::NONE);
+    assert_eq!(u.session().edit.selected_tracks, vec![track]);
+}
+
+#[test]
+fn a_studio_key_can_be_given_to_something_else_and_its_command_another_key() {
+    let mut u = Hand::new();
+    let mixer = |u: &Hand| u.h.state().ui.studio.shows(soundcraft_ui_egui::studio::Pane::parse("mixer").unwrap());
+    let now = u.run("ui.shortcut", json!({"command": "studio.mixer"}));
+    assert_eq!(now["default"], "X", "the layout's keys are the defaults while it is up");
+    u.run("ui.shortcut", json!({"command": "studio.mixer", "shortcut": "Q"}));
+    u.key(egui::Key::X, Modifiers::NONE);
+    assert!(!mixer(&u));
+    u.key(egui::Key::Q, Modifiers::NONE);
+    assert!(mixer(&u));
+    u.run("ui.shortcut", json!({"command": "studio.library", "shortcut": "K"}));
+    let click = u.session().edit.click;
+    u.key(egui::Key::K, Modifiers::NONE);
+    assert_eq!(u.session().edit.click, click, "K is the library's now");
+}
+
+#[test]
+fn z_fits_the_selection_and_goes_back_and_t_twice_is_the_pointer() {
+    let mut u = Hand::new();
+    let (_, clip) = u.kick();
+    let zoom = |u: &Hand| u.session().edit.zoom.samples_per_px;
+    let before = zoom(&u);
+    u.run("edit.select", json!({"clips": [clip.id.0]}));
+    u.key(egui::Key::Z, Modifiers::NONE);
+    let app = u.h.state();
+    let tl = rect(app.edit_layout.timeline);
+    let (a, b) = (x_of(app.engine.session(), tl, clip.start), x_of(app.engine.session(), tl, clip.end()));
+    assert!(tl.min.x <= a && b <= tl.max.x && b - a > tl.width() / 2.0);
+    u.key(egui::Key::Z, Modifiers::NONE);
+    assert_eq!(zoom(&u), before);
+    u.key(egui::Key::T, Modifiers::NONE);
+    u.key(egui::Key::I, Modifiers::NONE);
+    assert_eq!(u.h.state().ui.studio.tool, ArrangeTool::Scissors);
+    u.key(egui::Key::T, Modifiers::NONE);
+    u.key(egui::Key::T, Modifiers::NONE);
+    assert_eq!(u.h.state().ui.studio.tool, ArrangeTool::Pointer);
+}

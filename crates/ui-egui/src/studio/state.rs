@@ -207,6 +207,12 @@ pub struct StudioState {
     /// The tool menu was asked for from the keyboard (T).
     #[serde(skip)]
     pub(super) tool_menu: bool,
+    /// A tool menu is open: the letters are its own.
+    #[serde(skip)]
+    pub(crate) tool_letters: bool,
+    /// The zoom `studio.zoom_fit` set, and the one before it.
+    #[serde(skip)]
+    pub(super) fitted: Option<((f64, i64), (f64, i64))>,
     /// Whether the MIDI editor was open when the shell last looked, so it can tell who changed it.
     #[serde(skip)]
     pub(super) midi_seen: bool,
@@ -244,6 +250,8 @@ impl Default for StudioState {
             browser_tab: 0,
             tool_seen: None,
             tool_menu: false,
+            tool_letters: false,
+            fitted: None,
             midi_seen: false,
             clips_seen: None,
             press_added: false,
