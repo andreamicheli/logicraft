@@ -5,21 +5,27 @@
 //! what and how to add a pane, a command or a key.
 
 mod arrange;
+mod automation;
 mod bottom;
 pub(crate) mod commands;
 mod control_bar;
 mod controls;
 pub(crate) mod cycle;
+pub(crate) mod gestures;
 mod icons;
 mod inspector;
 pub mod keys;
+pub(crate) mod lanes;
 mod library;
 pub(crate) mod regions;
 mod right;
 mod state;
+pub(crate) mod tools;
 pub(crate) mod track_header;
 
+pub use gestures::Drag;
 pub use state::{Bottom, Edge, LayoutStyle, Pane, Right, StudioState};
+pub use tools::ArrangeTool;
 
 use crate::theme::Tokens;
 use crate::{MainWindow, SoundApp};
@@ -71,10 +77,10 @@ pub(crate) fn follow(app: &mut SoundApp) {
     // later, from a menu or a key, is taken over.
     let (document, tool) = (app.doc_epoch, app.engine.session().edit.tool);
     match app.ui.studio.tool_seen {
-        Some((seen, before)) if seen == document && before != tool => app.ui.studio.tool = tool,
+        Some((seen, before)) if seen == document && before != tool => app.ui.studio.tool = ArrangeTool::of_engine(tool),
         Some((seen, _)) if seen == document => {}
-        _ if app.ui.studio.tool != tool => {
-            let _ = app.run("edit.tool", json!({"tool": app.ui.studio.tool.id()}));
+        _ if app.ui.studio.tool.engine() != tool => {
+            let _ = app.run("edit.tool", json!({"tool": app.ui.studio.tool.engine().id()}));
         }
         _ => {}
     }

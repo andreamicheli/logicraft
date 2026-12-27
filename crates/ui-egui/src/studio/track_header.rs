@@ -186,22 +186,34 @@ fn automation(app: &mut SoundApp, ui: &mut Ui, track: &Track, param: &AutoParam,
     let t = Tokens::current();
     let text = crate::localization::text;
     let r = r.shrink2(vec2(0.0, 1.5));
+    super::lanes::disclosure(app, ui, track, Rect::from_center_size(pos2(r.min.x - 9.0, r.center().y), vec2(16.0, 16.0)));
     let (mode_r, rest) = r.split_left_right_at_x(r.min.x + 74.0);
     let (param_r, value_r) = rest.split_left_right_at_x((rest.max.x - 54.0).max(rest.min.x + 40.0));
     let mode = track.mixer.automation_mode;
     let id = track.id.0;
     let key = |what: &str| egui::Id::unique(("studio_automation", what.to_owned(), id));
     let name = crate::localized_format!("Automation mode for {}", track.name);
-    menu_box(ui, mode_r, key("mode"), text(mode.label()), &name, |ui| {
+    let mode_menu = |ui: &mut Ui| {
         for m in AutomationMode::ALL {
             if ui.selectable_label(m == mode, text(m.label())).clicked() {
                 let _ = app.run("mix.automation_mode", json!({"track": id, "mode": m.label()}));
             }
         }
-    });
+    };
+    tinted_menu_box(ui, mode_r, key("mode"), text(mode.label()), &name, mode_colour(&t, mode), mode_menu);
     let shown = crate::edit_window::param_label(track, param);
     let name = crate::localized_format!("Automation shown on {track}: {parameter}", track = track.name, parameter = shown);
-    menu_box(ui, param_r.with_min_x(param_r.min.x + 4.0), key("param"), &shown, &name, |ui| crate::edit_window::view_menu(app, ui, track));
+    menu_box(ui, param_r.with_min_x(param_r.min.x + 4.0), key("param"), &shown, &name, |ui| {
+        if ui.selectable_label(false, text("Show Regions")).clicked() {
+            let view = if track.kind.is_midi() { "notes" } else { "waveform" };
+            let _ = app.run("track.view", json!({"track": id, "view": view}));
+            ui.close();
+        }
+        ui.separator();
+        super::lanes::parameters(app, ui, track, &crate::edit_window::automation_id(param), |app, to| {
+            let _ = app.run("track.view", json!({"track": id, "view": to}));
+        });
+    });
     let value = value_text(param, crate::edit_window::value_at(track, param, app.position()));
     let well = value_r.with_min_x(value_r.min.x + 4.0);
     ui.painter().rect(well, 3.0, t.slot_bg, Stroke::new(1.0, t.border), StrokeKind::Inside);
@@ -218,7 +230,7 @@ fn automation(app: &mut SoundApp, ui: &mut Ui, track: &Track, param: &AutoParam,
     resp.on_hover_text(said);
 }
 
-fn value_text(param: &AutoParam, v: f32) -> String {
+pub(super) fn value_text(param: &AutoParam, v: f32) -> String {
     match param {
         AutoParam::Volume | AutoParam::SendLevel(_) => crate::widgets::db_text(v),
         AutoParam::Pan(_) | AutoParam::SendPan(_) => crate::widgets::pan_text(v),
@@ -228,16 +240,33 @@ fn value_text(param: &AutoParam, v: f32) -> String {
 }
 
 /// A box that shows a choice and opens its menu.
-fn menu_box(ui: &mut Ui, r: Rect, id: egui::Id, text: &str, name: &str, items: impl FnOnce(&mut Ui)) {
+pub(super) fn menu_box(ui: &mut Ui, r: Rect, id: egui::Id, text: &str, name: &str, items: impl FnOnce(&mut Ui)) {
+    tinted_menu_box(ui, r, id, text, name, None, items);
+}
+
+/// The colour an automation mode is known by; none while automation is off.
+fn mode_colour(t: &Tokens, mode: AutomationMode) -> Option<Color32> {
+    match mode {
+        AutomationMode::Off => None,
+        AutomationMode::Read => Some(t.studio.play_on),
+        AutomationMode::Touch | AutomationMode::TouchLatch => Some(t.studio.cycle_on),
+        AutomationMode::Latch | AutomationMode::Trim => Some(t.mute),
+        AutomationMode::Write => Some(t.studio.record_on),
+    }
+}
+
+fn tinted_menu_box(ui: &mut Ui, r: Rect, id: egui::Id, text: &str, name: &str, fill: Option<Color32>, items: impl FnOnce(&mut Ui)) {
     let t = Tokens::current();
     let resp = ui.interact(r, id, Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), name));
     let p = ui.painter();
-    p.rect(r, 3.0, if resp.hovered() { t.button_hi } else { t.button }, Stroke::new(1.0, t.button_border), StrokeKind::Inside);
+    let ground = fill.unwrap_or(if resp.hovered() { t.button_hi } else { t.button });
+    let ink = if fill.is_some() { t.ink_on(ground) } else { t.text };
+    p.rect(r, 3.0, ground, Stroke::new(1.0, t.button_border), StrokeKind::Inside);
     let font = crate::theme::regular(11.0);
     let fitted = crate::name_fit::fit_to(p, text, &font, r.width() - 22.0);
-    p.text(pos2(r.min.x + 6.0, r.center().y), Align2::LEFT_CENTER, fitted, font, t.text);
-    crate::edit_window::arrow(p, pos2(r.max.x - 8.0, r.center().y), true, t.text_dim);
+    p.text(pos2(r.min.x + 6.0, r.center().y), Align2::LEFT_CENTER, fitted, font, ink);
+    crate::edit_window::arrow(p, pos2(r.max.x - 8.0, r.center().y), true, if fill.is_some() { ink } else { t.text_dim });
     crate::widgets::show_focus(p, r, &resp);
     egui::Popup::menu(&resp).show(items);
 }

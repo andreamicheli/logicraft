@@ -5,12 +5,14 @@ use super::controls::{flat_icon, menu_button};
 use super::cycle;
 use super::icons::Icon;
 use super::state::{Edge, Pane};
+use super::tools::{self, ArrangeTool};
 use crate::SoundApp;
 use crate::edit_window::{TimelineArea, playhead_colour, sample_at, x_of};
 use crate::theme::Tokens;
 use egui::{Align2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 use serde_json::{Value, json};
-use soundcraft_model::{EditMode, Session, Tool};
+use soundcraft_engine::arrange::DragMode;
+use soundcraft_model::{EditMode, Session};
 use soundcraft_time::{BarBeat, Range, Samples};
 
 const MENU_ROW_H: f32 = 26.0;
@@ -48,6 +50,8 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
         ui.painter().vline(tl.min.x - 0.5, top.y_range(), Stroke::new(1.0, t.border));
     });
     playhead(app, ui, tl, top);
+    super::gestures::overlay(app, ui, tl);
+    super::automation::entry(app, ui);
     super::splitter(app, ui, Edge::Headers, Rect::from_min_max(body.min, pos2(tl.min.x, tl.max.y)), body);
 }
 
@@ -292,27 +296,16 @@ fn items(app: &mut SoundApp, ui: &mut Ui, list: Items) {
     }
 }
 
-/// The tools the tool menus offer, and what they are called here.
-const TOOLS: [(Tool, &str, &str); 6] = [
-    (Tool::Smart, "Pointer Tool", "arrow"),
-    (Tool::Pencil, "Pencil Tool", "pencil"),
-    (Tool::Selector, "Range Tool", "selector"),
-    (Tool::Trim, "Trim Tool", "trim"),
-    (Tool::Zoom, "Zoom Tool", "zoom"),
-    (Tool::Scrubber, "Scrub Tool", "scrubber"),
-];
-
 /// A tool menu: its button shows the tool in force. The plain-press one also opens at the pointer for `T`.
 fn tool_menu(app: &mut SoundApp, ui: &mut Ui, r: Rect, alternate: bool) {
     let t = Tokens::current();
     let now = if alternate { app.ui.studio.command_tool } else { app.ui.studio.tool };
-    let (_, label, icon) = TOOLS.into_iter().find(|x| x.0 == now).unwrap_or((now, now.label(), "grabber"));
     let what = if alternate { "Command-click tool" } else { "Left-click tool" };
-    let name = crate::localized_format!("{what}: {tool}", what = crate::localization::text(what), tool = crate::localization::text(label));
+    let name = crate::localized_format!("{what}: {tool}", what = crate::localization::text(what), tool = crate::localization::text(now.label()));
     let resp = ui.interact(r, ui.scope_id().with(("studio_tool", alternate)), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
     ui.painter().rect(r, 4.0, if resp.hovered() { t.button_hi } else { t.button }, Stroke::new(1.0, t.button_border), StrokeKind::Outside);
-    crate::icons::draw(ui.painter(), Rect::from_center_size(pos2(r.min.x + 13.0, r.center().y), vec2(16.0, 16.0)), icon, t.text);
+    tools::draw(ui.painter(), Rect::from_center_size(pos2(r.min.x + 13.0, r.center().y), vec2(16.0, 16.0)), now, t.text);
     crate::edit_window::arrow(ui.painter(), pos2(r.max.x - 8.0, r.center().y), true, t.text_dim);
     crate::widgets::show_focus(ui.painter(), r, &resp);
     let mut popup = egui::Popup::menu(&resp);
@@ -328,11 +321,17 @@ fn tool_menu(app: &mut SoundApp, ui: &mut Ui, r: Rect, alternate: bool) {
         popup = popup.at_position(at);
     }
     popup.show(|ui| {
-        for (tool, label, icon) in TOOLS {
+        for tool in ArrangeTool::ALL {
             ui.horizontal(|ui| {
+                let refusal = tool.refusal();
                 let (at, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
-                crate::icons::draw(ui.painter(), at, icon, t.text);
-                if ui.selectable_label(tool == now, crate::localization::text(label)).clicked() {
+                tools::draw(ui.painter(), at, tool, if refusal.is_some() { t.text_dim } else { t.text });
+                let item = egui::Button::selectable(tool == now, crate::localization::text(tool.label()));
+                let mut resp = ui.add_enabled(refusal.is_none(), item);
+                if let Some(why) = refusal {
+                    resp = resp.on_disabled_hover_text(crate::localization::text(why));
+                }
+                if resp.clicked() {
                     let _ = app.run("studio.tool", json!({"tool": tool.id(), "alternate": alternate}));
                     ui.close();
                 }
@@ -344,20 +343,17 @@ fn tool_menu(app: &mut SoundApp, ui: &mut Ui, r: Rect, alternate: bool) {
 
 /// Whether moves and edits go to the grid.
 fn snaps(s: &Session) -> bool {
-    matches!(s.edit.edit_mode, EditMode::Grid | EditMode::GridRelative)
-        || (s.edit.edit_mode == EditMode::Shuffle && s.edit.flag(soundcraft_engine::edit::SNAP_TO_GRID))
+    s.edit.edit_mode.is_grid() || s.edit.flag(soundcraft_engine::edit::SNAP_TO_GRID)
 }
 
-/// Set the drag mode and snapping, which the engine keeps as one edit mode.
-fn set_drag(app: &mut SoundApp, shuffle: bool, snap: bool, relative: bool) {
-    let mode = match (shuffle, snap, relative) {
-        (true, ..) => "shuffle",
-        (_, true, true) => "relative_grid",
-        (_, true, false) => "grid",
+/// Set snapping, which the engine keeps as its edit mode: absolute, or by the distance from the grid.
+fn set_snap(app: &mut SoundApp, snap: bool, relative: bool) {
+    let mode = match (snap, relative) {
+        (true, true) => "relative_grid",
+        (true, false) => "grid",
         _ => "slip",
     };
-    let params = if shuffle { json!({"mode": mode, "snap_to_grid": snap}) } else { json!({"mode": mode}) };
-    if let Err(e) = app.run("edit.mode", params) {
+    if let Err(e) = app.run("edit.mode", json!({"mode": mode})) {
         app.ui.say(e);
     }
 }
@@ -430,16 +426,17 @@ fn view_items(app: &mut SoundApp, ui: &mut Ui) {
 
 fn snap_menus(app: &mut SoundApp, ui: &mut Ui) {
     let text = crate::localization::text;
-    let (shuffle, relative, snap, grid) = {
+    let (mode, relative, snap, grid) = {
         let s = app.engine.session();
-        (s.edit.edit_mode == EditMode::Shuffle, s.edit.edit_mode == EditMode::GridRelative, snaps(s), s.edit.grid.label())
+        (DragMode::of(s), s.edit.edit_mode == EditMode::GridRelative, snaps(s), s.edit.grid.label())
     };
-    let mode = if shuffle { "Shuffle" } else { "Overlap" };
-    let name = crate::localized_format!("Drag mode: {mode}", mode = text(mode));
-    menu_button(ui, &crate::localized_format!("Drag: {mode}", mode = text(mode)), &name, |ui| {
-        for (label, to) in [("Overlap", false), ("Shuffle", true)] {
-            if ui.selectable_label(shuffle == to, text(label)).clicked() {
-                set_drag(app, to, snap, relative);
+    let name = crate::localized_format!("Drag mode: {mode}", mode = text(mode.label()));
+    menu_button(ui, &crate::localized_format!("Drag: {mode}", mode = text(mode.label())), &name, |ui| {
+        for m in DragMode::ALL {
+            if ui.selectable_label(m == mode, text(m.label())).clicked() {
+                if let Err(e) = app.run("arrange.drag_mode", json!({"mode": m.id()})) {
+                    app.ui.say(e);
+                }
                 ui.close();
             }
         }
@@ -448,11 +445,11 @@ fn snap_menus(app: &mut SoundApp, ui: &mut Ui) {
     let label = crate::localized_format!("Snap: {value}", value = value);
     menu_button(ui, &label, &label, |ui| {
         if ui.selectable_label(snap, text("Snap to Grid")).clicked() {
-            set_drag(app, shuffle, !snap, false);
+            set_snap(app, !snap, false);
             ui.close();
         }
-        if ui.add_enabled(snap && !shuffle, egui::Button::selectable(relative, text("Keep the Offset from the Grid"))).clicked() {
-            set_drag(app, shuffle, true, !relative);
+        if ui.add_enabled(snap, egui::Button::selectable(relative, text("Keep the Offset from the Grid"))).clicked() {
+            set_snap(app, true, !relative);
             ui.close();
         }
         ui.separator();
@@ -462,7 +459,7 @@ fn snap_menus(app: &mut SoundApp, ui: &mut Ui) {
                 if let Err(e) = app.run("view.grid", json!({"value": v})) {
                     app.ui.say(e);
                 } else if !snap {
-                    set_drag(app, shuffle, true, false);
+                    set_snap(app, true, false);
                 }
                 ui.close();
             }

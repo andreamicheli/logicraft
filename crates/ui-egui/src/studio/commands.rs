@@ -3,10 +3,11 @@
 
 use super::cycle;
 use super::state::{Edge, LayoutStyle, Pane};
+use super::tools::ArrangeTool;
 use crate::SoundApp;
 use serde_json::{Value, json};
 use soundcraft_engine::TransportRequest;
-use soundcraft_model::{Tool, Track};
+use soundcraft_model::Track;
 use soundcraft_time::{BarBeat, Samples};
 
 /// The parameters of the commands here, as `engine.commands` lists them; `None` for other ids.
@@ -25,7 +26,7 @@ pub(crate) fn params_doc(id: &str) -> Option<&'static str> {
             "selection or four bars when there is no range yet. Reply: {on, start, end}"
         ),
         "studio.tool" => {
-            "{tool: \"smart\"|\"selector\"|\"trim\"|\"grabber\"|\"pencil\"|\"zoom\"|\"scrubber\", alternate?: bool} — `alternate` sets the Command-click tool"
+            "{tool: \"pointer\"|\"pencil\"|\"eraser\"|\"text\"|\"scissors\"|\"glue\"|\"mute\"|\"zoom\"|\"fade\"|\"automation_curve\"|\"marquee\"|\"gain\", alternate?: bool} — `alternate` sets the Command-click tool"
         }
         "studio.automation_view" => "{value?: bool} — every track shows its volume automation, or its regions; toggles without `value`",
         "studio.track_zoom" => "{height: points} — of every track shown",
@@ -115,15 +116,22 @@ fn step(app: &mut SoundApp, p: &Value) -> Result<Value, String> {
 }
 
 fn tool(app: &mut SoundApp, p: &Value) -> Result<Value, String> {
-    let tool = p.get("tool").and_then(Value::as_str).and_then(Tool::from_id).ok_or_else(|| {
-        let names: Vec<&str> = Tool::ALL.iter().map(|t| t.id()).collect();
+    let tool = p.get("tool").and_then(Value::as_str).and_then(ArrangeTool::parse).ok_or_else(|| {
+        let names: Vec<&str> = ArrangeTool::ALL.iter().map(|t| t.id()).collect();
         format!("`tool` must be one of {}", names.join(", "))
     })?;
+    if let Some(why) = tool.refusal() {
+        return Err(crate::localization::text(why).to_owned());
+    }
     if p.get("alternate").and_then(Value::as_bool).unwrap_or(false) {
         app.ui.studio.command_tool = tool;
     } else {
-        app.run("edit.tool", json!({"tool": tool.id()}))?;
+        if app.engine.session().edit.tool != tool.engine() {
+            app.run("edit.tool", json!({"tool": tool.engine().id()}))?;
+        }
         app.ui.studio.tool = tool;
+        // The shell takes a tool that changes for one chosen elsewhere.
+        app.ui.studio.tool_seen = Some((app.doc_epoch, tool.engine()));
     }
     Ok(json!({"tool": tool.id()}))
 }

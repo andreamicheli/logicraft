@@ -213,21 +213,12 @@ fn move_regions(e: &mut Engine, p: &Value) -> Result<Value> {
     }
     let s = e.session_mut();
     if let Some((a, b)) = part {
-        clips = cut_out(s, &clips, Range::new(a, b));
+        clips = ops::cut_out(s, &clips, Range::new(a, b));
         anchor = None;
     }
     let landed = ops::move_regions(s, &Move { clips, by, track, anchor, copy, mode }).map_err(|why| bad(ID, why))?;
     choose(e, landed.clone());
     Ok(json!({"clips": landed}))
-}
-
-/// Cuts `ids` at both ends of `r`; returns the pieces inside it.
-fn cut_out(s: &mut soundcraft_model::Session, ids: &[ClipId], r: Range) -> Vec<ClipId> {
-    let tracks: HashSet<TrackId> = ids.iter().filter_map(|id| s.find_clip(*id)).map(|(t, _)| t).collect();
-    let others: HashSet<ClipId> = s.tracks.iter().flat_map(|t| t.clips()).map(|c| c.id).filter(|id| !ids.contains(id)).collect();
-    ops::split(s, ids, &[r.start, r.end]);
-    let inside = |c: &soundcraft_model::Clip| !others.contains(&c.id) && c.start >= r.start && c.end() <= r.end;
-    s.tracks.iter().filter(|t| tracks.contains(&t.id)).flat_map(|t| t.clips()).filter(|c| inside(c)).map(|c| c.id).collect()
 }
 
 fn nudge(e: &mut Engine, p: &Value) -> Result<Value> {
@@ -241,7 +232,7 @@ fn nudge(e: &mut Engine, p: &Value) -> Result<Value> {
         "nudge" => ops::step_at(s, s.edit.nudge, start),
         "division" => ops::step_at(s, s.edit.grid, start),
         "beat" => ops::step_at(s, note(NoteValue::Quarter), start),
-        "bar" => ops::step_at(s, note(NoteValue::Whole), start),
+        "bar" => ops::step_at(s, note(NoteValue::Bar), start),
         "tick" => {
             let ticks = s.tempo.samples_to_ticks(start, s.sample_rate);
             (s.tempo.tick_to_samples(ticks.saturating_add(1), s.sample_rate).saturating_sub(start)).max(1)

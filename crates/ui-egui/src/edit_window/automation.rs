@@ -19,7 +19,7 @@ pub(super) fn draw_automation(
 }
 
 /// The line and its breakpoints only, for a header that names the parameter.
-pub(super) fn draw_automation_line(
+pub(crate) fn draw_automation_line(
     painter: &egui::Painter,
     s: &Session,
     track: &Track,
@@ -109,7 +109,7 @@ fn set_value(track: &Track, p: &AutoParam) -> f32 {
 }
 
 /// The values an automation lane spans, bottom to top.
-pub(super) fn lane_range(track: &Track, p: &AutoParam) -> (f32, f32) {
+pub(crate) fn lane_range(track: &Track, p: &AutoParam) -> (f32, f32) {
     if matches!(p, AutoParam::Volume | AutoParam::SendLevel(_)) {
         (-60.0, 12.0)
     } else if matches!(p, AutoParam::Plugin { .. }) {
@@ -120,7 +120,7 @@ pub(super) fn lane_range(track: &Track, p: &AutoParam) -> (f32, f32) {
     }
 }
 
-fn auto_y(lane: Rect, (lo, hi): (f32, f32), v: f32) -> f32 {
+pub(crate) fn auto_y(lane: Rect, (lo, hi): (f32, f32), v: f32) -> f32 {
     let k = ((v.clamp(lo, hi) - lo) / (hi - lo).max(1e-6)).clamp(0.0, 1.0);
     lane.max.y - 4.0 - k * (lane.height() - 8.0)
 }
@@ -137,7 +137,7 @@ pub(super) fn dragged_value(lane: Rect, (lo, hi): (f32, f32), start: f32, up: f3
 }
 
 /// Map a Pencil position to the displayed lane range.
-pub(super) fn auto_value(lane: Rect, (lo, hi): (f32, f32), y: f32) -> f32 {
+pub(crate) fn auto_value(lane: Rect, (lo, hi): (f32, f32), y: f32) -> f32 {
     let k = ((lane.max.y - 4.0 - y) / (lane.height() - 8.0)).clamp(0.0, 1.0);
     lo + (hi - lo) * k
 }

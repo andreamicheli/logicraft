@@ -411,6 +411,15 @@ pub fn split(s: &mut Session, ids: &[ClipId], points: &[Samples]) -> usize {
     tracks_of(s, &ids).into_iter().map(|t| ops::separate_clips(s, t, points, &ids)).sum()
 }
 
+/// Cuts `ids` at both ends of `r`; returns the pieces inside it.
+pub fn cut_out(s: &mut Session, ids: &[ClipId], r: Range) -> Vec<ClipId> {
+    let tracks: HashSet<TrackId> = ids.iter().filter_map(|id| s.find_clip(*id)).map(|(t, _)| t).collect();
+    let others: HashSet<ClipId> = s.tracks.iter().flat_map(|t| t.clips()).map(|c| c.id).filter(|id| !ids.contains(id)).collect();
+    split(s, ids, &[r.start, r.end]);
+    let inside = |c: &Clip| !others.contains(&c.id) && c.start >= r.start && c.end() <= r.end;
+    s.tracks.iter().filter(|t| tracks.contains(&t.id)).flat_map(|t| t.clips()).filter(|c| inside(c)).map(|c| c.id).collect()
+}
+
 /// Deletes the regions; in a Shuffle mode the rest of each track closes the gap.
 pub fn delete(s: &mut Session, ids: &[ClipId], mode: DragMode) -> usize {
     let ids: HashSet<ClipId> = ids.iter().copied().collect();

@@ -31,8 +31,8 @@ mod tracks;
 mod universe;
 
 #[cfg(test)]
-use automation::{automation_id, draw_automation};
-pub(crate) use automation::{shown_automation, value_at};
+use automation::draw_automation;
+pub(crate) use automation::{auto_value, auto_y, automation_id, draw_automation_line, lane_range, shown_automation, value_at};
 pub(crate) use clips::draw_clip_labels;
 pub use clips::strip_silence_stroke;
 #[cfg(test)]
@@ -41,9 +41,9 @@ use clips::{
     marks_pill_left, name_pill_width,
 };
 pub use drag::ClipDrag;
-pub(crate) use drag::drive_drag;
 #[cfg(test)]
 use drag::fade_drag_range;
+pub(crate) use drag::{drive_drag, stroke_curve};
 pub use folder_block::BlockDrag;
 pub(crate) use header::{arrow, folder_button, reset_pan, resize_edge};
 #[cfg(test)]
@@ -51,8 +51,8 @@ use header::{header_column, header_selector};
 pub use input::{CLIP_FADER_TRAVEL, clip_gain_icon};
 #[cfg(test)]
 use input::{clip_at, fade_midpoint};
-#[cfg(test)]
-use layout::lane_rect;
+pub(crate) use input::{midi_clip_span, new_midi_clip, snap_to};
+pub(crate) use layout::lane_rect;
 use layout::{COLUMN_TITLES_H, gutters};
 pub use layout::{
     COLUMN_W, EditLayout, HEADER_W, LANE_H, RULER_H, edit_columns, header_width, meter_channels, meter_width, rect, sample_at, track_header_width,
@@ -75,7 +75,7 @@ pub use scroll::{zoom_toggle, zoom_toggle_to_track_area};
 pub(crate) use tracks::track_menu_item_enabled;
 use tracks::track_row;
 pub(crate) use tracks::{click_track, height_targets, track_context_menu, track_context_menu_among};
-pub(crate) use tracks::{folder_depth, in_edit_window, param_label, view_menu};
+pub(crate) use tracks::{folder_depth, in_edit_window, param_label};
 use universe::universe;
 
 pub fn show(app: &mut SoundApp, ui: &mut Ui) {
