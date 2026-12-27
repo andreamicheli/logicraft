@@ -28,6 +28,7 @@ mod hostile_params;
 mod hostile_sessions;
 mod import_midi;
 mod long_renders;
+mod loop_library;
 mod media_catalog;
 mod merge_to_stereo;
 mod midi_across_tempo;
