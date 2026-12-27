@@ -50,6 +50,7 @@ pub mod plugin_slot;
 pub mod plugin_windows;
 pub mod preferences;
 pub mod shortcuts;
+pub mod studio;
 pub mod theme;
 pub mod toolbar;
 pub mod updates_ui;
@@ -116,6 +117,11 @@ pub fn build_version() -> &'static str {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct UiState {
+    /// Which interface the main window draws. `Default` is Classic, so whoever makes a `SoundApp` without settings
+    /// says when it is to be Studio; the desktop app starts from [`UiState::for_app`].
+    pub layout: studio::LayoutStyle,
+    /// The Studio layout's panes, sizes and tools.
+    pub studio: studio::StudioState,
     /// File › Open Recent, newest first (see `recent`).
     pub recent_sessions: Vec<String>,
     /// The shortcuts the person changed, by command id (see `keymap`).
@@ -321,9 +327,18 @@ impl UiState {
     }
 }
 
+impl UiState {
+    /// The interface of an app started without saved settings.
+    pub fn for_app() -> Self {
+        Self { layout: studio::LayoutStyle::for_app(), ..Self::default() }
+    }
+}
+
 impl Default for UiState {
     fn default() -> Self {
         UiState {
+            layout: studio::LayoutStyle::default(),
+            studio: studio::StudioState::default(),
             recent_sessions: Vec::new(),
             shortcuts: keymap::Rebinds::default(),
             shortcut_edit: None,
@@ -708,6 +723,10 @@ pub struct SoundApp {
     /// MIDI take (and its preview while the pass records) starts that much earlier: MIDI is
     /// placed where it was heard.
     record_heard_lag: Samples,
+    /// The count-in the record pass began with, until recording starts. The pass runs from its
+    /// start ([`soundcraft_mix::CountIn::start`], `record_start`) as from a pre-roll, while the
+    /// transport shows the place it counts in to.
+    count_in: Option<soundcraft_mix::CountIn>,
     /// Punch range to trim the take to (pre/post-roll recordings), or the loop range the passes
     /// start at when loop recording.
     punch: Option<Range>,

@@ -38,10 +38,11 @@ pub mod record;
 pub use devices::AudioConfig;
 pub use load::AudioLoad;
 pub use preview::{PreviewFile, PreviewStatus, Wanted};
+pub use rolling::Performance;
 
 use queue::{Sender, channel};
 use soundcraft_dsp::{Plugin, PluginEditor, PluginStateReader};
-use soundcraft_mix::{Auditions, Loudness, MAX_CHANNELS, MixEngine, PreparedInstance, StripMeter, itu_stereo_fold, main_channels};
+use soundcraft_mix::{Auditions, CountIn, Loudness, MAX_CHANNELS, MixEngine, PreparedInstance, StripMeter, itu_stereo_fold, main_channels};
 use soundcraft_model::{LivePlugins, LiveSlot, Session, TrackId};
 use soundcraft_time::{Range, Samples};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -69,6 +70,7 @@ mod preview;
 #[cfg(not(target_arch = "wasm32"))]
 mod priority;
 mod queue;
+mod rolling;
 mod stream;
 
 use callback::{AudioState, Fault, PublicationSlot, Side, take_meter_snapshot};
@@ -202,6 +204,8 @@ enum Cmd {
     Recording(bool, u64),
     /// The range a recording punches into ([`Player::set_punch`]).
     Punch(Option<Range>),
+    /// The Play that comes next counts in first, from [`CountIn::start`] ([`Player::play_counted_in`]).
+    CountIn(CountIn),
     Play {
         from: Samples,
         end: Option<Samples>,
@@ -1083,6 +1087,19 @@ impl Player {
     /// Returns false, and does nothing, while the output is [lost](Player::lost): nothing would
     /// advance the playhead.
     pub fn play(&self, from: Samples, end: Option<Samples>, looped: Option<Range>) -> bool {
+        self.start(from, None, end, looped)
+    }
+
+    /// [`Player::play`] from [`CountIn::at`], after `count`: its click plays first while the
+    /// timeline stands there, and monitored inputs are heard. [`Player::position`] runs through
+    /// the count-in as if the timeline went on before `at`, from [`CountIn::start`] (which can be
+    /// before the start of the session), and so do the stamps and the recorded MIDI of a record
+    /// pass: it starts at `CountIn::start` and keeps what lies from `at` on.
+    pub fn play_counted_in(&self, count: CountIn, end: Option<Samples>, looped: Option<Range>) -> bool {
+        self.start(count.start(), Some(count), end, looped)
+    }
+
+    fn start(&self, from: Samples, count: Option<CountIn>, end: Option<Samples>, looped: Option<Range>) -> bool {
         if self.lost() {
             return false;
         }
@@ -1090,6 +1107,9 @@ impl Player {
         let mut side = self.side();
         side.seal_publication();
         let _ = self.tx.send(Cmd::CutAuditions(self.shared.audition.cut()));
+        if let Some(count) = count {
+            let _ = self.tx.send(Cmd::CountIn(count));
+        }
         self.asked.ask(&self.tx, Some(true), Some(from), Cmd::Play { from, end, looped });
         true
     }
@@ -1266,6 +1286,7 @@ impl Player {
     }
 
     /// Where the playhead is: where it was asked to go, until the audio callback has taken that.
+    /// During a count-in, before where the timeline stands ([`Player::play_counted_in`]).
     pub fn position(&self) -> Samples {
         self.asked.position().unwrap_or_else(|| self.shared.position.load(Ordering::Relaxed))
     }

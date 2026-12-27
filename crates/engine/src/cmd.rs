@@ -21,6 +21,7 @@ mod edit;
 mod edit_more;
 mod event;
 pub(crate) mod event_more;
+pub mod extension;
 mod file;
 pub mod folder_block;
 mod health;
@@ -34,6 +35,7 @@ pub(crate) mod midi_clipboard;
 mod midi_overlaps;
 mod midi_range;
 mod midi_set;
+mod midifx;
 mod mix;
 pub(crate) mod more_util;
 mod options;
@@ -43,6 +45,7 @@ mod plugin_presets;
 mod plugin_state;
 mod plugins;
 mod query;
+mod region;
 mod room_tone;
 pub(crate) mod sampler;
 mod setup_more;
@@ -233,6 +236,9 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(zoom_toggle::specs());
         v.extend(strip_silence::specs());
         v.extend(room_tone::specs());
+        v.extend(extension::specs());
+        v.extend(region::specs());
+        v.extend(midifx::specs());
         #[cfg(test)]
         v.extend(panic_probe::specs());
         v

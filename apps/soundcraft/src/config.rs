@@ -37,7 +37,7 @@ pub struct Start {
 
 impl Default for Start {
     fn default() -> Self {
-        Self { ui: Default::default(), notice: None, save: true }
+        Self { ui: soundcraft_ui_egui::UiState::for_app(), notice: None, save: true }
     }
 }
 
@@ -46,7 +46,7 @@ impl Default for Start {
 pub fn start_ui(path: &Path) -> Start {
     use soundcraft_ui_egui::{UiState, localization::text, localized_format};
     let error = match load_ui(path) {
-        Ok(ui) => return Start { ui: ui.unwrap_or_default(), ..Default::default() },
+        Ok(ui) => return Start { ui: ui.unwrap_or_else(UiState::for_app), ..Default::default() },
         Err(error) => error,
     };
     log::warn!("{error}");
@@ -68,7 +68,7 @@ pub fn start_ui(path: &Path) -> Start {
             text("Your settings could not be read, so SoundCraft started with default settings. Settings you change now are not saved.").to_owned()
         }
     };
-    Start { ui: UiState::default(), notice: Some(notice), save }
+    Start { ui: UiState::for_app(), notice: Some(notice), save }
 }
 
 /// Moves `path` to `ui.json.unreadable`, or to the first free `ui.json.unreadable.N`: an earlier one is never replaced.
@@ -120,6 +120,10 @@ fn read_ui(path: &std::path::Path, recover_docking: bool) -> Result<Option<sound
     }
     let mut saved: serde_json::Value = serde_json::from_slice(&bytes).map_err(|error| Damaged(format!("Settings could not be restored: {error}")))?;
     docking::reset_old_layouts(&mut saved);
+    // Settings from before there was a choice of layout open in the one a first start gets.
+    if let Some(fields) = saved.as_object_mut() {
+        fields.entry("layout").or_insert_with(|| soundcraft_ui_egui::UiState::for_app().layout.id().into());
+    }
     if recover_docking && let Some(fields) = saved.as_object_mut() {
         for (field, mix) in [("docking", false), ("mix_docking", true)] {
             let unreadable = fields.get(field).is_some_and(|value| match serde_json::from_value::<docking::Workspace>(value.clone()) {
@@ -220,6 +224,21 @@ mod config_tests {
             release.join().unwrap();
             assert_eq!(saved, Ok(()));
         }
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// The app starts in the Studio layout, also from settings that never named one; a choice of Classic stays.
+    #[test]
+    fn settings_without_a_layout_start_as_a_first_start_does_and_a_choice_is_kept() {
+        use soundcraft_ui_egui::{UiState, studio::LayoutStyle};
+        let directory = std::env::temp_dir().join(format!("soundcraft-layout-prefs-{}", std::process::id()));
+        let path = directory.join("ui.json");
+        assert_eq!(start_ui(&path).ui.layout, LayoutStyle::Studio);
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(&path, "{}").unwrap();
+        assert_eq!(start_ui(&path).ui.layout, LayoutStyle::Studio);
+        save_ui(&path, &UiState { layout: LayoutStyle::Classic, ..UiState::for_app() }).unwrap();
+        assert_eq!(start_ui(&path).ui.layout, LayoutStyle::Classic);
         std::fs::remove_dir_all(directory).unwrap();
     }
 

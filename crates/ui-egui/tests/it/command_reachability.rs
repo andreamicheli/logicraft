@@ -34,6 +34,21 @@ const KNOWN_UNREACHED: &[&str] = &[
     "video.offset",
 ];
 
+/// Plumbing with no control of its own: the features that keep data through it have theirs.
+const AGENT_ONLY: &[&str] = &[
+    "extension.set",
+    // The engine side of the Studio layout's region and MIDI effect panes, which will take these out.
+    "midifx.add",
+    "midifx.bypass",
+    "midifx.move",
+    "midifx.remove",
+    "midifx.set_params",
+    "region.loop",
+    "region.loop_to_copies",
+    "region.normalize_params",
+    "region.set_params",
+];
+
 fn ui_source() -> String {
     fn walk(dir: &Path, out: &mut String) {
         for entry in std::fs::read_dir(dir).unwrap() {
@@ -75,7 +90,7 @@ fn every_command_has_a_ui_path() {
     let mut stale = Vec::new();
     for c in command_specs() {
         // Queries and view-only commands are for agents / the UI's own reads.
-        if !c.journal || c.view {
+        if !c.journal || c.view || AGENT_ONLY.contains(&c.id) {
             continue;
         }
         // The UI source names these ids in its own `NOT_IMPLEMENTED` list, so only the menus, where

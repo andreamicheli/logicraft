@@ -76,11 +76,15 @@ pub(super) fn overlay(app: &mut SoundApp, ui: &mut Ui, tl: Rect, area: Rect) {
     let mut scroll_to: Option<Samples> = None;
     let s = app.engine.session();
     let painter = ui.painter().with_clip_rect(area);
-    marker_notches(&painter.with_clip_rect(tl), s, tl, &app.edit_layout.rows);
+    // The Studio layout marks them in its global tracks.
+    if !crate::studio::on(app) {
+        marker_notches(&painter.with_clip_rect(tl), s, tl, &app.edit_layout.rows);
+    }
     let sel = s.edit.selection;
     // The insertion point blinks while playing too, standing still at its place
     // while the playhead (its own colour) moves on, like the incumbent.
-    if sel.is_empty() {
+    // The Studio layout has one playhead, drawn stopped too, and no insertion point beside it.
+    if sel.is_empty() && !crate::studio::on(app) {
         let x = x_of(s, tl, sel.start);
         let now = ui.input(|i| i.time);
         let (id, key) = (ui.scope_id().with("insertion_blink"), (sel.start, s.edit.selected_tracks.clone()));

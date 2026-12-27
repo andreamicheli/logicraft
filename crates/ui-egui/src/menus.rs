@@ -24,6 +24,20 @@ pub const UI_COMMANDS: &[(&str, &str, &str, Option<&str>)] = &[
     ("ui.dock.reset", "Reset Panel Layout", "Window > Reset Panel Layout", None),
     ("window.mix", "Mix", "Window > Mix", Some("Cmd+=")),
     ("window.edit", "Edit", "Window > Edit", Some("Cmd+=")),
+    ("ui.layout", "Interface Layout", "", None),
+    ("studio.toggle_pane", "Show or Hide a Studio Pane", "", None),
+    ("studio.pane_size", "Studio Pane Size", "", None),
+    ("studio.locate", "Move the Playhead", "", None),
+    ("studio.step", "Move the Playhead by Bars", "", None),
+    ("studio.cycle", "Cycle Range", "", None),
+    ("studio.cycle_selection", "Set the Cycle to the Selection", "", None),
+    ("studio.tool", "Studio Tool", "", None),
+    ("studio.tool_menu", "Studio Tool Menu", "", None),
+    ("studio.split", "Split Regions at the Playhead", "", None),
+    ("studio.loop_regions", "Loop the Selected Regions", "", None),
+    ("studio.automation_view", "Show Automation on Every Track", "", None),
+    ("studio.track_zoom", "Height of Every Track", "", None),
+    ("studio.editor", "Open a Studio Editor", "", None),
     ("window.toggle_mix_edit", "Toggle Mix/Edit", "", Some("Cmd+=")),
     ("window.mix_separate", "Mix in Separate Window", "", None),
     ("window.transport", "Transport", "Window > Transport", Some("Cmd+1")),
@@ -130,6 +144,7 @@ pub fn ui_aliases() -> Vec<(&'static str, &'static str)> {
     v.extend(AUDIOSUITE.iter().map(|(p, _)| (*p, "audiosuite.process")));
     v.extend(MENU_WINDOWS.iter().copied());
     v.extend(RULER_ITEMS.iter().copied());
+    v.extend(crate::studio::MENU_ITEMS.iter().copied());
     v
 }
 
@@ -356,7 +371,7 @@ pub fn tree() -> Vec<MenuNode> {
         }
     }
     add_insert_sections(&mut roots);
-    for (path, _) in MENU_WINDOWS {
+    for (path, _) in MENU_WINDOWS.iter().chain(crate::studio::MENU_ITEMS) {
         insert_path(&mut roots, path);
     }
     roots
@@ -683,6 +698,7 @@ fn preferences_menu_enabled(app: &SoundApp) -> bool {
 fn checked_state(app: &SoundApp, path: &str, id: Option<&str>) -> bool {
     let e = &app.engine.session().edit;
     match id {
+        Some("ui.layout") => path.ends_with(app.ui.layout.label()),
         Some("window.plugins") => app.ui.show_plugins,
         Some("window.plugin_browser") => app.ui.show_plugin_browser,
         Some("options.loop_playback") => e.loop_playback,
@@ -772,6 +788,7 @@ fn unavailable_solo_mode(path: &str) -> bool {
 pub(crate) fn params_for(path: &str, id: &str) -> Value {
     let leaf = path.rsplit(" > ").next().unwrap_or("");
     match id {
+        "ui.layout" => json!({"layout": leaf}),
         "view.ruler" => json!({"ruler": ruler_id(leaf)}),
         "view.main_counter" => json!({"format": ruler_id(leaf)}),
         "options.scrolling" => {
@@ -1121,9 +1138,23 @@ fn validate_ui(ns: &crate::UiState) -> Result<(), String> {
     Ok(())
 }
 
+/// The commands on the MIDI inputs, which only the app has open.
+fn midi_input_command(app: &mut SoundApp, id: &str, p: &Value) -> Option<Result<Value, String>> {
+    match id {
+        // The devices themselves, not only the session's list (#1753).
+        "setup.midi_input_devices" => Some(app.midi_input_devices_command(p)),
+        // Without notes of its own it takes what was played on the MIDI inputs.
+        "event.retrospective_record" if p.get("notes").is_none() => Some(app.capture_performance(p)),
+        _ => None,
+    }
+}
+
 pub fn run_ui_command(app: &mut SoundApp, id: &str, p: &Value) -> Option<Result<Value, String>> {
     if id == "ui.agent_settings" {
         return Some(agent_settings(app, p));
+    }
+    if let Some(r) = crate::studio::commands::run(app, id, p) {
+        return Some(r);
     }
     if id == "window.import_aaf" {
         return Some(crate::aaf_import::command(app, p));
@@ -1157,9 +1188,8 @@ pub fn run_ui_command(app: &mut SoundApp, id: &str, p: &Value) -> Option<Result<
     if matches!(id, "setup.playback_engine" | "setup.hardware") {
         return Some(crate::windows::setup_audio_command(app, id, p));
     }
-    // The devices themselves, not only the session's list (#1753).
-    if id == "setup.midi_input_devices" {
-        return Some(app.midi_input_devices_command(p));
+    if let Some(r) = midi_input_command(app, id, p) {
+        return Some(r);
     }
     let toggle = |v: &mut bool| {
         *v = p.get("value").and_then(Value::as_bool).unwrap_or(!*v);
