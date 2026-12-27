@@ -40,7 +40,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "New Sampler Track",
             [],
             None,
-            "{path? | clip? | source?, name?, mode?: classic|one_shot|slice}: a new instrument track whose Sampler plays the file, or the part of the file the audio clip plays → {track, source}",
+            "{path? | paths? | clip? | source?, name?, mode?: classic|one_shot|slice}: a new instrument track whose Sampler plays the file, or the part of the file the audio clip plays → {track, source}. Two or more `paths` each get a key of their own, from C1 up",
             always,
             create
         ),
@@ -244,7 +244,44 @@ fn new_track(e: &mut Engine, cmd: &str, name: &str) -> Result<TrackId> {
     made.get("tracks").and_then(|t| t.get(0)).and_then(Value::as_u64).map(TrackId).ok_or_else(|| bad(cmd, "no track was made"))
 }
 
+/// The key the first of several files is put on.
+const FIRST_KEY: u8 = 36;
+
+/// A sampler track with one zone, a key each, for each of `paths`.
+fn create_kit(e: &mut Engine, p: &Value, paths: &[Value]) -> Result<Value> {
+    let paths: Vec<&str> =
+        paths.iter().map(Value::as_str).collect::<Option<_>>().ok_or_else(|| bad(CREATE, "`paths` must be a list of file paths"))?;
+    let most = MAX_ZONES.min(usize::from(128 - FIRST_KEY));
+    if paths.len() < 2 || paths.len() > most {
+        return Err(bad(CREATE, format!("`paths` takes 2 to {most} files")));
+    }
+    let picked = paths.iter().map(|path| import(e, CREATE, path)).collect::<Result<Vec<_>>>()?;
+    let name = str_param(p, "name").map(str::to_string).unwrap_or_else(|| "Sampler".into());
+    let t = new_track(e, CREATE, &name)?;
+    let mut prog = SamplerProgram::default();
+    for (i, x) in picked.iter().enumerate() {
+        let key = FIRST_KEY.saturating_add(u8::try_from(i).unwrap_or(u8::MAX)).min(127);
+        prog.zones.push(SamplerZone {
+            id: next_id(&prog),
+            source: x.source,
+            name: x.name.clone(),
+            root: key,
+            key_low: key,
+            key_high: key,
+            one_shot: true,
+            ..SamplerZone::default()
+        });
+    }
+    let tr = e.session_mut().track_mut(t).ok_or_else(|| bad(CREATE, "no track"))?;
+    super::instrument::fill_slot(tr, Some(Insert::new(SAMPLER)));
+    store(e, t, prog)?;
+    Ok(json!({"track": t, "sources": picked.iter().map(|x| x.source).collect::<Vec<_>>()}))
+}
+
 fn create(e: &mut Engine, p: &Value) -> Result<Value> {
+    if let Some(paths) = p.get("paths") {
+        return create_kit(e, p, paths.as_array().map_or(&[][..], Vec::as_slice));
+    }
     let mode = mode_param(CREATE, p)?;
     let picked = if ["path", "clip", "source"].iter().any(|k| p.get(k).is_some()) { Some(pick(e, CREATE, p)?) } else { None };
     let name = str_param(p, "name").map(str::to_string).or_else(|| picked.as_ref().map(|x| x.name.clone())).unwrap_or_else(|| "Sampler".into());

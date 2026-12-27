@@ -79,6 +79,7 @@ fn target(app: &mut SoundApp, drag: &Drag, pointer: Pos2) -> Option<Target> {
 /// Draw the ghost of what is dragged, over everything, and drop it when the button is let go. Once a frame, after the
 /// panes.
 pub(crate) fn drop_overlay(app: &mut SoundApp, ui: &mut Ui) {
+    crate::studio::drop_choice::show(app, ui);
     let Some(drag) = app.loop_browser.drag.clone() else { return };
     let ctx = ui.ctx().clone();
     let (pointer, down, released, escape) =
@@ -92,6 +93,11 @@ pub(crate) fn drop_overlay(app: &mut SoundApp, ui: &mut Ui) {
     if released {
         app.loop_browser.drag = None;
         if let Some(t) = found.filter(|t| !t.refused) {
+            // Audio let go on empty space can make either kind of track: ask which.
+            if t.track.is_none() && drag.kind == ItemKind::Audio {
+                crate::studio::drop_choice::ask(&ctx, crate::studio::drop_choice::Choice::loop_file(drag.path, t.at, pointer));
+                return;
+            }
             super::insert(app, &drag.path, t.track.map(|t| t.0), t.at);
         }
         return;

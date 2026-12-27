@@ -160,3 +160,24 @@ fn a_track_preset_keeps_the_sampler_zones_and_slices() {
     assert_eq!(zones(&got), zones(&want));
     assert!(got["zones"][0]["source"].as_u64().is_some());
 }
+
+#[test]
+fn several_files_make_one_track_with_a_key_each() {
+    let d = dir("kit");
+    let paths: Vec<String> = ["a", "b"]
+        .iter()
+        .enumerate()
+        .map(|(i, n)| {
+            let file = d.join(format!("{n}.wav"));
+            wav(&file, tone(220.0 * (i + 1) as f32, 4_800));
+            file.to_string_lossy().into_owned()
+        })
+        .collect();
+    let mut e = Engine::default();
+    let t = id(&e.execute("sampler.create_track", &json!({"paths": paths})).unwrap(), "track");
+    let zones = e.execute("sampler.get", &json!({"track": t})).unwrap()["zones"].clone();
+    let keys: Vec<u64> = zones.as_array().unwrap().iter().map(|z| z["root"].as_u64().unwrap()).collect();
+    assert_eq!(keys, [36, 37]);
+    e.undo();
+    assert!(e.session().tracks.is_empty(), "one step");
+}

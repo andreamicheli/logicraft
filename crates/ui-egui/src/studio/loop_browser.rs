@@ -484,7 +484,7 @@ fn audition_command(app: &mut SoundApp, p: &Value) -> Result<Value, String> {
 }
 
 /// Put the loop at `path` on `track` at `at`, or on a new track, as it was auditioned. One undo step.
-fn insert(app: &mut SoundApp, path: &str, track: Option<u64>, at: i64) {
+pub(super) fn insert(app: &mut SoundApp, path: &str, track: Option<u64>, at: i64) {
     stop_audition(app);
     app.loop_browser.selected = Some(path.to_owned());
     app.loop_browser.notice = None;

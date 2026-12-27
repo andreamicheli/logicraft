@@ -12,6 +12,7 @@ pub(crate) mod commands;
 mod control_bar;
 mod controls;
 pub(crate) mod cycle;
+pub(crate) mod drop_choice;
 mod editors;
 pub(crate) mod gestures;
 mod icons;
