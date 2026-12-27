@@ -928,7 +928,7 @@ pub fn detect_transients(ch: &[Vec<f32>], sample_rate: f32, sensitivity: f32) ->
 
 /// Triangular filters 24 to the octave from 30 Hz to 20 kHz over the bins of an `n`-point FFT, without
 /// duplicates where bins are coarser than that; each filter's weights sum to 1.
-fn log_bands(n: usize, sr: f32) -> Vec<Vec<(usize, f32)>> {
+pub(crate) fn log_bands(n: usize, sr: f32) -> Vec<Vec<(usize, f32)>> {
     let bin_hz = sr / n as f32;
     let top = 20_000.0f32.min(sr * 0.45);
     let mut centres: Vec<usize> = Vec::new();

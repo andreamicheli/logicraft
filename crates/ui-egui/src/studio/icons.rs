@@ -29,6 +29,7 @@ pub(super) enum Icon {
     Sum,
     Folder,
     Film,
+    Warp,
 }
 
 /// The icon a track shows until it can have one of its own.
@@ -57,6 +58,17 @@ pub(super) fn draw(painter: &Painter, r: Rect, icon: Icon, c: Color32) {
         painter.rect_filled(Rect::from_min_max(a, b), 1.0, c);
     };
     match icon {
+        Icon::Warp => {
+            // A wave that gets wider, between two markers.
+            let pts = (0..=40).map(|i| {
+                let x = i as f32 / 40.0;
+                at(0.16 + 0.68 * x, 0.56 - 0.2 * (std::f32::consts::TAU * 2.0 * x.powf(1.7)).sin())
+            });
+            painter.add(Shape::line(pts.collect(), s));
+            for x in [0.16, 0.84] {
+                line(at(x, 0.14), at(x, 0.86));
+            }
+        }
         Icon::Library => {
             for (x, top) in [(0.2, 0.18), (0.38, 0.18), (0.56, 0.26)] {
                 frame(at(x, top), at(x + 0.12, 0.82));

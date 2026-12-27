@@ -39,6 +39,7 @@ pub const KEYS: &[StudioKey] = &[
     key("D", "studio.toggle_pane", r#"{"pane": "list_editors"}"#),
     key("G", "studio.toggle_pane", r#"{"pane": "global_tracks"}"#),
     key("A", "studio.automation_view", "{}"),
+    key("W", "studio.warp_view", "{}"),
     // Tools, tracks and regions.
     key("T", "studio.tool_menu", "{}"),
     key("M", "mix.mute", "{}"),

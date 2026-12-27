@@ -36,6 +36,7 @@ pub const UI_COMMANDS: &[(&str, &str, &str, Option<&str>)] = &[
     ("studio.split", "Split Regions at the Playhead", "", None),
     ("studio.loop_regions", "Loop the Selected Regions", "", None),
     ("studio.automation_view", "Show Automation on Every Track", "", None),
+    ("studio.warp_view", "Show Warp on the Tracks", "", None),
     ("studio.track_zoom", "Height of Every Track", "", None),
     ("studio.editor", "Open a Studio Editor", "", None),
     ("studio.loops", "Loop Browser Filters", "", None),

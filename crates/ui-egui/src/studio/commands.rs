@@ -28,6 +28,7 @@ pub(crate) fn params_doc(id: &str) -> Option<&'static str> {
             "{tool: \"smart\"|\"selector\"|\"trim\"|\"grabber\"|\"pencil\"|\"zoom\"|\"scrubber\", alternate?: bool} — `alternate` sets the Command-click tool"
         }
         "studio.automation_view" => "{value?: bool} — every track shows its volume automation, or its regions; toggles without `value`",
+        "studio.warp_view" => "{value?: bool} — the tracks show the Warp switch, transients and markers; toggles without `value`. Reply: {value}",
         "studio.track_zoom" => "{height: points} — of every track shown",
         "studio.editor" => "{view?: \"piano_roll\"|\"step_grid\"|\"fretboard\"} — opens the editors on that view, or closes them when they show it",
         "studio.roll" => concat!(
@@ -58,6 +59,7 @@ pub(crate) fn run(app: &mut SoundApp, id: &str, p: &Value) -> Option<Result<Valu
         "studio.split" => split(app),
         "studio.loop_regions" => loop_regions(app),
         "studio.automation_view" => automation_view(app, p),
+        "studio.warp_view" => super::warp::view_command(app, p),
         "studio.track_zoom" => track_zoom(app, p),
         "studio.editor" => editor(app, p),
         "studio.roll" => super::editors::command(app, p),
@@ -180,6 +182,7 @@ pub(crate) fn shows_automation(app: &SoundApp) -> bool {
 
 fn automation_view(app: &mut SoundApp, p: &Value) -> Result<Value, String> {
     let on = p.get("value").and_then(Value::as_bool).unwrap_or(!shows_automation(app));
+    app.ui.studio.warp_view &= !on;
     let of = |midi: bool| -> Vec<u64> { shown(app).into_iter().filter(|t| t.kind.is_midi() == midi).map(|t| t.id.0).collect() };
     let groups = if on { vec![(shown(app).iter().map(|t| t.id.0).collect(), "volume")] } else { vec![(of(false), "waveform"), (of(true), "notes")] };
     for (tracks, view) in groups {

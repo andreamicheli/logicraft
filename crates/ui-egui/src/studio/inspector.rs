@@ -41,7 +41,7 @@ fn section(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
 }
 
 /// A row of a section: its caption, dim, and `value` at a column of its own.
-fn field(ui: &mut Ui, name: &str, value: impl FnOnce(&mut Ui)) {
+pub(super) fn field(ui: &mut Ui, name: &str, value: impl FnOnce(&mut Ui)) {
     let t = Tokens::current();
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(62.0, 18.0), egui::Sense::hover());
@@ -96,6 +96,7 @@ fn region(app: &mut SoundApp, ui: &mut Ui, s: &Session) {
                 crate::widgets::end_value_edit(&mut app.engine, &resp, step);
             });
         }
+        super::warp::region_fields(app, ui, &clips);
         if let [clip] = clips.as_slice() {
             field(ui, text("Position"), |ui| shown(ui, s.format_position(clip.start, s.edit.main_counter)));
             field(ui, text("End"), |ui| shown(ui, s.format_position(clip.end(), s.edit.main_counter)));

@@ -476,6 +476,9 @@ pub(crate) fn track_row(app: &mut SoundApp, ui: &mut Ui, id: TrackId, row: Rect,
         draw_strip_silence(&painter, &s, tl, lane, ranges);
     }
     lane_interaction(app, ui, track, lane, tl);
+    if studio && auto_view.is_none() {
+        crate::studio::warp::lane(app, ui, &s, track, lane, tl);
+    }
     let marker_h = marker_lane_height(&s, track);
     if marker_h > 0.0 {
         let y = row.min.y + main_h;

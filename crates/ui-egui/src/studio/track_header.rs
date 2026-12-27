@@ -52,13 +52,14 @@ pub(crate) fn show(app: &mut SoundApp, ui: &mut Ui, track: &Track, head: Rect, s
     let right = head.max.x - 10.0;
     // While the tracks show automation, each says which and how it runs in a row of its own.
     let param = super::commands::shows_automation(app).then(|| shown_automation(track)).flatten();
+    let warp = super::warp::in_header(app, track) && param.is_none();
     let row_h = if head.height() >= THREE_ROWS { 22.0 } else { 20.0 };
     let row = |i: usize, of: usize| {
         let top = head.center().y - of as f32 * row_h * 0.5 + i as f32 * row_h;
         Rect::from_min_max(pos2(x, top), pos2(right, top + row_h))
     };
-    let three = param.is_some() && head.height() >= THREE_ROWS;
-    if two_rows && (param.is_none() || three) {
+    let three = (param.is_some() || warp) && head.height() >= THREE_ROWS;
+    if two_rows && (param.is_none() && !warp || three) {
         let of = if three { 3 } else { 2 };
         name(app, ui, track, row(0, of).shrink2(vec2(0.0, 1.0)), name_id, selected);
         let r = row(1, of);
@@ -66,6 +67,8 @@ pub(crate) fn show(app: &mut SoundApp, ui: &mut Ui, track: &Track, head: Rect, s
         levels(app, ui, track, r.with_min_x(from + 6.0));
         if let Some(param) = param {
             automation(app, ui, track, &param, row(2, of));
+        } else if warp {
+            super::warp::header(app, ui, track, row(2, of));
         }
     } else {
         // The name, then its buttons at the right, in the only row or over the automation.
@@ -73,6 +76,8 @@ pub(crate) fn show(app: &mut SoundApp, ui: &mut Ui, track: &Track, head: Rect, s
         let y = line.center().y;
         if let Some(param) = param.filter(|_| two_rows) {
             automation(app, ui, track, &param, row(1, 2));
+        } else if warp && two_rows {
+            super::warp::header(app, ui, track, row(1, 2));
         }
         let n = letters(track).filter(|l| l.shown).count().min(if head.width() >= 240.0 { 4 } else { 2 });
         let from = right - n as f32 * (BUTTON.x + 2.0);
@@ -228,7 +233,7 @@ fn value_text(param: &AutoParam, v: f32) -> String {
 }
 
 /// A box that shows a choice and opens its menu.
-fn menu_box(ui: &mut Ui, r: Rect, id: egui::Id, text: &str, name: &str, items: impl FnOnce(&mut Ui)) {
+pub(super) fn menu_box(ui: &mut Ui, r: Rect, id: egui::Id, text: &str, name: &str, items: impl FnOnce(&mut Ui)) {
     let t = Tokens::current();
     let resp = ui.interact(r, id, Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), name));

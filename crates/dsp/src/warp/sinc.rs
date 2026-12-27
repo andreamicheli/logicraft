@@ -13,20 +13,21 @@ pub(super) fn along(ch: &[Vec<f32>], map: &WarpMap, out_len: usize) -> Vec<Vec<f
     for s in starts {
         tables.entry(step(map.stretch_at(s))).or_insert_with_key(|k| SincTable::new(0.97 * 2f64.powf(-f64::from(*k) / 8.0)));
     }
+    let sample = |x: &[f32], n: usize| {
+        let t = map.src_at(n as f64);
+        if t.fract() == 0.0 && (map.stretch_at(t) - 1.0).abs() < 1e-9 {
+            return super::at(x, t as i64);
+        }
+        tables.get(&step(map.stretch_at(t))).map_or(0.0, |table| table.read(x, t))
+    };
+    let starts: Vec<usize> = (0..out_len).step_by(PART).collect();
     ch.iter()
-        .map(|x| {
-            (0..out_len)
-                .map(|n| {
-                    let t = map.src_at(n as f64);
-                    if t.fract() == 0.0 && (map.stretch_at(t) - 1.0).abs() < 1e-9 {
-                        return super::at(x, t as i64);
-                    }
-                    tables.get(&step(map.stretch_at(t))).map_or(0.0, |table| table.read(x, t))
-                })
-                .collect()
-        })
+        .map(|x| super::in_parallel(&starts, |_, from| (*from..out_len.min(from + PART)).map(|n| sample(x, n)).collect::<Vec<f32>>()).concat())
         .collect()
 }
+
+/// How many samples a thread makes at a time.
+const PART: usize = 65_536;
 
 /// Reads between samples with a short filter: for grains, which are read at every offset.
 pub(super) struct Reader {

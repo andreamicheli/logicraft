@@ -8,12 +8,14 @@
 //! overlap-add (Moulines and Charpentier, 1990) and the phase vocoder with identity phase locking (Laroche and Dolson,
 //! 1999), with phases reset at attacks.
 
+mod attacks;
 mod map;
 mod psola;
 mod similarity;
 mod sinc;
 mod vocoder;
 
+pub use attacks::attacks;
 pub use map::{Pin, WarpMap};
 pub use psola::{Shaping, shape};
 
@@ -137,7 +139,7 @@ fn mono_track(ch: &[Vec<f32>], sample_rate: f32) -> PitchTrack {
 }
 
 /// Runs `f` on every item, on several threads where there are any.
-fn in_parallel<T: Sync, R: Send>(items: &[T], f: impl Fn(usize, &T) -> R + Sync) -> Vec<R> {
+pub(crate) fn in_parallel<T: Sync, R: Send>(items: &[T], f: impl Fn(usize, &T) -> R + Sync) -> Vec<R> {
     let threads = if cfg!(target_arch = "wasm32") { 1 } else { std::thread::available_parallelism().map_or(1, usize::from).min(8) };
     if threads < 2 || items.len() < 2 {
         return items.iter().enumerate().map(|(i, x)| f(i, x)).collect();

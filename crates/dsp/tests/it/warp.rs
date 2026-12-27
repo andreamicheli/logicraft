@@ -1,7 +1,7 @@
 //! Warp and pitch shaping, measured on signals whose pitch and timing are known.
 
 use soundcraft_dsp::pitch_track::{midi, track};
-use soundcraft_dsp::warp::{Algorithm, Pin, Shaping, WarpMap, render, shape};
+use soundcraft_dsp::warp::{Algorithm, Pin, Shaping, WarpMap, attacks, render, shape};
 use std::f64::consts::TAU;
 
 const SR: f32 = 48_000.0;
@@ -195,4 +195,24 @@ fn a_shifted_voice_has_the_new_pitch_and_the_old_vowel() {
         assert!((loudest - 700.0).abs() < 110.0, "{semitones} semitones: the vowel moved to {loudest} Hz");
         assert!(roughness(middle) < roughness(&x) * 2.0, "{semitones} semitones");
     }
+}
+
+#[test]
+fn a_low_note_has_one_attack_and_quick_hits_have_all_of_theirs() {
+    // A bass line of 55 and 41 Hz, with harmonics and a slow decay, legato at one second.
+    let mut bass: Vec<f32> = (0..2 * 48_000)
+        .map(|i| {
+            let (t, second) = (i as f64 / f64::from(SR), i >= 48_000);
+            let hz = if second { 41.2 } else { 55.0 };
+            let since = if second { t - 1.0 } else { t };
+            let wave: f64 = (1..=6).map(|k| (TAU * hz * f64::from(k) * since).sin() / f64::from(k)).sum();
+            (wave * (0.6 + 0.4 * (-since * 6.0).exp()) * (since * 400.0).min(1.0) * 0.3) as f32
+        })
+        .collect();
+    bass.splice(0..0, vec![0.0; 9_600]);
+    let found = attacks(&[bass], SR, 0.5);
+    assert!(found.len() == 2 && found[0].abs_diff(9_600) < 240 && found[1].abs_diff(57_600) < 480, "{found:?}");
+    let at: Vec<usize> = (0..12).map(|i| 4_800 + i * 3_000).collect();
+    let found = attacks(&[hits(&at, 48_000)], SR, 0.5);
+    assert!(found.len() == at.len() && found.iter().zip(&at).all(|(f, a)| f.abs_diff(*a) < 48), "{found:?}");
 }

@@ -15,6 +15,7 @@ Interface Layout) switches between it and the Edit and Mix windows. Code: `crate
 | Tracks: local menus, cycle strip, ruler, playhead | `studio/arrange.rs` |
 | Track headers | `studio/track_header.rs` |
 | How a region is drawn | `studio/regions.rs` |
+| Warp: switch, lines on the waveforms, inspector rows ([warp.md](warp.md)) | `studio/warp.rs`, `studio/warp/points.rs` |
 | Inspector: region, track, two channel strips | `studio/inspector.rs` |
 | Library | `studio/library.rs` |
 | Quick Controls, Mixer, Editors | `studio/bottom.rs` |

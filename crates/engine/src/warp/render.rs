@@ -48,7 +48,7 @@ pub(crate) fn detect(s: &Session, source: SourceId, sensitivity: f32) -> Option<
     while at < frames {
         let from = at.saturating_sub(early);
         let ch = soundcraft_mix::source_span(audio, from, step + early + early).ok()?;
-        let hits = soundcraft_dsp::offline::detect_transients(&ch, sr as f32, sensitivity);
+        let hits = soundcraft_dsp::warp::attacks(&ch, sr as f32, sensitivity);
         found.extend(hits.into_iter().map(|h| h + from).filter(|h| (at..at + step).contains(h)));
         at += step;
     }

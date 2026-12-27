@@ -146,6 +146,7 @@ mod strip_silence_rename;
 mod strip_silence_sliders;
 mod studio;
 mod studio_piano_roll;
+mod studio_warp;
 mod sub_counter;
 mod surround_panner;
 mod toolbar_fit;

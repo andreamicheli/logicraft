@@ -56,6 +56,9 @@ const NO_PITCH: f32 = 0.32;
 const OCTAVE: f32 = 1.2;
 const CHANGE: f32 = 0.12;
 
+/// How many frames a thread measures at a time.
+const RUN: usize = 512;
+
 /// Tracks the pitch of the mono audio `x`.
 pub fn track(x: &[f32], sample_rate: f32) -> PitchTrack {
     let sr = sane_sr(sample_rate);
@@ -66,27 +69,32 @@ pub fn track(x: &[f32], sample_rate: f32) -> PitchTrack {
     let n = (w + longest).next_power_of_two();
     let mut planner = FftPlanner::<f32>::new();
     let (forward, back) = (planner.plan_fft_forward(n), planner.plan_fft_inverse(n));
-    let mut buf = vec![Complex::new(0.0f32, 0.0); n];
-    let mut frame = vec![0.0f32; w + longest];
-    let mut diff = vec![1.0f32; longest];
     let count = x.len().div_ceil(hop);
-    let mut candidates: Vec<[Candidate; CANDIDATES]> = Vec::with_capacity(count);
-    let mut level = Vec::with_capacity(count);
-    for i in 0..count {
-        let from = (i * hop) as i64 - (frame.len() / 2) as i64;
-        for (k, f) in frame.iter_mut().enumerate() {
-            let v = usize::try_from(from + k as i64).ok().and_then(|p| x.get(p)).copied().unwrap_or(0.0);
-            *f = if v.is_finite() { v } else { 0.0 };
+    // The candidates of a run of frames: runs don't depend on each other.
+    let run = |first: usize| {
+        let mut buf = vec![Complex::new(0.0f32, 0.0); n];
+        let mut frame = vec![0.0f32; w + longest];
+        let mut diff = vec![1.0f32; longest];
+        let mut found = Vec::with_capacity(RUN);
+        for i in first..count.min(first + RUN) {
+            let from = (i * hop) as i64 - (frame.len() / 2) as i64;
+            for (k, f) in frame.iter_mut().enumerate() {
+                let v = usize::try_from(from + k as i64).ok().and_then(|p| x.get(p)).copied().unwrap_or(0.0);
+                *f = if v.is_finite() { v } else { 0.0 };
+            }
+            let rms = (frame.iter().map(|v| v * v).sum::<f32>() / frame.len() as f32).sqrt();
+            let candidates = if rms < 3.0e-4 {
+                [Candidate { period: 0.0, cost: 0.0 }; CANDIDATES]
+            } else {
+                differences(&frame, w, &*forward, &*back, &mut buf, &mut diff);
+                minima(&diff, shortest)
+            };
+            found.push((candidates, rms));
         }
-        let rms = (frame.iter().map(|v| v * v).sum::<f32>() / frame.len() as f32).sqrt();
-        level.push(rms);
-        candidates.push(if rms < 3.0e-4 {
-            [Candidate { period: 0.0, cost: 0.0 }; CANDIDATES]
-        } else {
-            differences(&frame, w, &*forward, &*back, &mut buf, &mut diff);
-            minima(&diff, shortest)
-        });
-    }
+        found
+    };
+    let starts: Vec<usize> = (0..count).step_by(RUN).collect();
+    let (candidates, level): (Vec<_>, Vec<_>) = crate::warp::in_parallel(&starts, |_, first| run(*first)).into_iter().flatten().unzip();
     let periods = cheapest(&candidates);
     // The measurement compares a window with one a period later: its middle is earlier for a shorter period.
     let hz: Vec<f32> = (0..count)

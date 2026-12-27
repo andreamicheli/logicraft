@@ -82,7 +82,7 @@ fn header_corner(app: &mut SoundApp, ui: &mut Ui, r: Rect) {
 }
 
 /// `at` on the grid's nearest line, or free with Command held or snapping off.
-fn snapped(app: &SoundApp, ui: &Ui, at: Samples) -> Samples {
+pub(super) fn snapped(app: &SoundApp, ui: &Ui, at: Samples) -> Samples {
     let s = app.engine.session();
     if ui.input(|i| i.modifiers.command) { at.max(0) } else { s.snap_to_grid(at.max(0)).max(0) }
 }
@@ -278,6 +278,7 @@ const FUNCTIONS: Items = &[
     ("Mute", "edit.mute_clips", "{}"),
     ("Group", "clip.group", "{}"),
     ("Ungroup", "clip.ungroup", "{}"),
+    ("Slice at Transients", "warp.slice", "{}"),
     ("", "", ""),
     ("Set Cycle to Selection", "studio.cycle_selection", "{}"),
 ];
@@ -389,6 +390,7 @@ fn menu_row(app: &mut SoundApp, ui: &mut Ui, r: Rect) {
     if resp.on_hover_text(format!("{name} (A)")).clicked() {
         let _ = app.run("studio.automation_view", json!({}));
     }
+    super::warp::view_button(app, &mut left);
     left.add_space(8.0);
     for alternate in [false, true] {
         let (at, _) = left.allocate_exact_size(vec2(38.0, 19.0), Sense::hover());

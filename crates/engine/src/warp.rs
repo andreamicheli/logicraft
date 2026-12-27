@@ -276,6 +276,24 @@ pub fn set_transients(s: &mut Session, source: u64, list: Option<Vec<usize>>) {
     }
 }
 
+/// A region with Warp on: what it remembers, how it lies, and the transients of its source.
+pub struct Warped {
+    pub algorithm: Algorithm,
+    pub data: WarpClip,
+    pub layout: Layout,
+    pub transients: Vec<usize>,
+}
+
+impl Warped {
+    /// `None` when Warp is off for the clip or its track, or it can't be warped.
+    pub fn of(s: &Session, t: &Track, c: &Clip) -> Option<Warped> {
+        let algorithm = algorithm(t)?;
+        let data = WarpClip::of(s, c).filter(|w| !w.off)?;
+        let transients = transients(s, data.source).unwrap_or_default();
+        Some(Warped { algorithm, layout: Layout::new(s, c, &data), data, transients })
+    }
+}
+
 /// How a warped region lies on the timeline: what its data asks for, whether or not it was rendered yet.
 pub struct Layout {
     clock: Clock,
@@ -393,6 +411,12 @@ impl Layout {
         let pins = self.grid.pins();
         let inner = pins.get(1..pins.len().saturating_sub(1)).unwrap_or(&[]);
         inner.iter().map(|p| Marker { src: self.ticks.src(p.src - self.zero), tick: p.out - self.zero }).collect()
+    }
+
+    /// Where the speed changes: places in the source, from the start of what is shown to its end, and their times. The
+    /// audio plays evenly between two of them.
+    pub fn turns(&self) -> Vec<(f64, f64)> {
+        self.map(self.from, self.to, 0.0).pins().iter().map(|p| (p.src, p.out)).collect()
     }
 
     /// The map from the source to samples from `at` on the timeline, for the part `from..=to` of the source.
