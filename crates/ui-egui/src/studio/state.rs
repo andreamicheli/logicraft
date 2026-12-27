@@ -235,7 +235,7 @@ impl Default for StudioState {
             right: None,
             library_w: 240.0,
             inspector_w: 236.0,
-            bottom_h: 400.0,
+            bottom_h: 470.0,
             right_w: 320.0,
             header_w: 316.0,
             tool: Tool::Smart,
