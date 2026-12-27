@@ -458,11 +458,16 @@ pub(crate) fn track_row(app: &mut SoundApp, ui: &mut Ui, id: TrackId, row: Rect,
             Some(crate::Gesture::Pencil { track: id, points }) if *id == track.id => Some(points.as_slice()),
             _ => None,
         };
-        draw_automation(&painter, &s, track, &p, tl, lane, stroke);
+        let draw = if studio { super::automation::draw_automation_line } else { draw_automation };
+        draw(&painter, &s, track, &p, tl, lane, stroke);
     }
     // The time selection's edge on this track, over the clips (see `draw_clip` for their colours).
     if let Some(span) = selection_span(app, &s, track, tl, lane) {
-        draw_selection_edge(&painter, &t, lane, span);
+        if studio {
+            crate::studio::regions::draw_range_ends(&painter, lane, span);
+        } else {
+            draw_selection_edge(&painter, &t, lane, span);
+        }
     }
     let strip = crate::dialogs::strip_silence_rectangles(app, ui.ctx());
     if let Some((_, ranges)) = strip.iter().find(|(t, _)| *t == id) {
@@ -671,7 +676,7 @@ pub(super) fn view_label(track: &Track, v: &str) -> String {
 
 /// What a lane automates. A plugin's knob goes by the name its window gives it (a hosted plugin's id for it is only a
 /// number), the name first as the selector cuts off a long one; its id stands in when the plugin isn't there to ask.
-pub(super) fn param_label(track: &Track, p: &AutoParam) -> String {
+pub(crate) fn param_label(track: &Track, p: &AutoParam) -> String {
     if let AutoParam::Plugin { slot, param } = p
         && let Some(info) = track.plugin_at(*slot).and_then(|ins| crate::mix_window::plugin_info(&ins.plugin))
         && let Some(knob) = info.param(param)
@@ -686,7 +691,7 @@ pub(super) fn param_label(track: &Track, p: &AutoParam) -> String {
     soundcraft_model::auto_param_label(p)
 }
 
-pub(super) fn view_menu(app: &mut SoundApp, ui: &mut Ui, track: &Track) {
+pub(crate) fn view_menu(app: &mut SoundApp, ui: &mut Ui, track: &Track) {
     let id = track.id.0;
     let mut opts: Vec<&str> = Vec::new();
     if track.kind.is_midi() {

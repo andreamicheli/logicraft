@@ -488,6 +488,8 @@ pub(super) fn draw_clip(cl: &ClipLane<'_>, clip: &Clip, cut: ClipCut, dim: bool)
     let (x0, x1) = (r.min.x, r.max.x);
     let range = super::tracks::shown_selection(app, s, track);
     let selected = s.edit.selected_clips.contains(&clip.id) || range.is_some_and(|sel| sel.start <= clip.start && sel.end >= clip.end());
+    // Under automation, a region of the Studio layout only says where it is: the line is what is edited.
+    let selected = selected && !(dim && crate::studio::on(app));
     let greyed = clip.muted || dim;
     let color = clip.color.unwrap_or(track.color);
     let studio = crate::studio::on(app);

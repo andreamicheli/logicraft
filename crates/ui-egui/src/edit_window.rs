@@ -32,6 +32,7 @@ mod universe;
 
 #[cfg(test)]
 use automation::{automation_id, draw_automation};
+pub(crate) use automation::{shown_automation, value_at};
 pub(crate) use clips::draw_clip_labels;
 pub use clips::strip_silence_stroke;
 #[cfg(test)]
@@ -74,7 +75,7 @@ pub use scroll::{zoom_toggle, zoom_toggle_to_track_area};
 pub(crate) use tracks::track_menu_item_enabled;
 use tracks::track_row;
 pub(crate) use tracks::{click_track, height_targets, track_context_menu, track_context_menu_among};
-pub(crate) use tracks::{folder_depth, in_edit_window};
+pub(crate) use tracks::{folder_depth, in_edit_window, param_label, view_menu};
 use universe::universe;
 
 pub fn show(app: &mut SoundApp, ui: &mut Ui) {

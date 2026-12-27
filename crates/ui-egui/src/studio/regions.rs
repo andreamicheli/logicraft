@@ -29,6 +29,13 @@ pub(crate) fn draw_body(painter: &Painter, r: Rect, body: Color32) {
     painter.rect(r, RADIUS, body, Stroke::new(1.0, Tokens::current().border), StrokeKind::Inside);
 }
 
+/// The ends of a selected time range on a lane: a thin line at each that is in view. The veil shows what is between.
+pub(crate) fn draw_range_ends(painter: &Painter, lane: Rect, (from, to): (f32, f32)) {
+    for x in [from + 0.5, to - 0.5].into_iter().filter(|x| lane.x_range().contains(*x)) {
+        painter.vline(x, lane.y_range(), Stroke::new(1.0, Tokens::current().accent));
+    }
+}
+
 /// The name strip, over the region's body, with the marks it carries at its right, and the outline of a selected region.
 pub(crate) fn draw_name(app: &SoundApp, painter: &Painter, r: Rect, visible: Rect, clip: &Clip, selected: bool, marks: &str) {
     if !visible.is_positive() {
@@ -36,6 +43,7 @@ pub(crate) fn draw_name(app: &SoundApp, painter: &Painter, r: Rect, visible: Rec
     }
     let t = Tokens::current();
     let s = app.engine.session();
+    let outlined = selected && s.edit.selected_clips.contains(&clip.id);
     let color = clip.color.or_else(|| s.find_clip(clip.id).and_then(|(id, _)| s.track(id)).map(|x| x.color)).unwrap_or([128; 3]);
     let c = RegionColours::of(color, selected && !clip.muted);
     let strip = name_height(r.height());
@@ -63,7 +71,7 @@ pub(crate) fn draw_name(app: &SoundApp, painter: &Painter, r: Rect, visible: Rec
         let name = crate::name_fit::fit_to(&p, &name, &font, right - left);
         p.text(pos2(left, bar.center().y), Align2::LEFT_CENTER, name, font, ink);
     }
-    if selected {
-        p.rect_stroke(r, RADIUS, Stroke::new(1.5, t.studio.region_edge_on), StrokeKind::Inside);
+    if outlined {
+        p.rect_stroke(r, RADIUS, Stroke::new(1.0, t.studio.region_edge_on), StrokeKind::Inside);
     }
 }
