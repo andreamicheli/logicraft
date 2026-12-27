@@ -7077,3 +7077,44 @@ fn a_new_input_is_made_and_let_go_off_the_audio_thread() {
     next.fill(&mut [0.0; 2048], 2);
     assert_eq!(next.mix.input[0].as_ptr(), made);
 }
+
+/// What the clips play through a track's MIDI effects is made with each session sent to playback, and is what a bounce
+/// has, after an edit and when played again.
+#[test]
+fn midi_effects_play_as_they_bounce() {
+    use soundcraft_model::{ChannelFormat, Clip, Insert, TrackKind};
+    let mut s = Session::default();
+    let t = s.add_track(TrackKind::Instrument, ChannelFormat::Stereo, None);
+    s.track_mut(t).unwrap().instrument = Some(Insert::new("subtractive_synth"));
+    let note = |pitch| soundcraft_midi::Note { pitch, velocity: 100, release_velocity: 64, channel: 0, start: 0, length: 3840 };
+    let sequence = soundcraft_midi::Sequence { notes: vec![note(60), note(64), note(67)], ..Default::default() };
+    let id = s.new_clip_id();
+    s.track_mut(t).unwrap().playlist_mut().unwrap().clips.push(Clip::midi(id, "Chord", 0, 96_000, sequence));
+    let with = |rate: &str| {
+        let mut s = s.clone();
+        let chain = serde_json::json!([{"id": 1, "type": "arpeggiator", "params": {"rate": rate, "order": "random"}}]);
+        s.track_mut(t).unwrap().extensions.insert(soundcraft_mix::MIDI_FX_KEY.into(), chain);
+        Arc::new(s)
+    };
+    let (tx, rx) = channel();
+    let (gtx, grx) = channel();
+    let mut side = Side::new(48_000.0, grx);
+    let first = with("1/8");
+    let mut st = AudioState::new(rx, test_shared(), Arc::clone(&first), 48_000.0, gtx);
+    let mut plays = |session: &Arc<Session>, tx: &super::queue::Sender<Cmd>| {
+        let bounce = soundcraft_mix::render_range(session, Range::new(0, 48_000), 512);
+        tx.send(Cmd::Play { from: 0, end: None, looped: None }).unwrap();
+        let mut out = vec![0.0; 2 * 48_000];
+        out.chunks_mut(2 * 480).for_each(|block| st.fill(block, 2));
+        let off = out.chunks(2).zip(&bounce[0]).skip(1000).map(|(a, b)| (a[0] - b).abs()).fold(0.0, f32::max);
+        assert!(bounce[0].iter().any(|x| x.abs() > 0.01));
+        assert!(off < 1e-4, "playback is off by {off}");
+        tx.send(Cmd::Stop).unwrap();
+        st.fill(&mut [0.0; 9600], 2);
+    };
+    plays(&first, &tx);
+    let second = with("1/16t");
+    assert!(side.publish_session(&tx, Arc::clone(&second), &StateGenerations::new(), None));
+    plays(&second, &tx);
+    plays(&second, &tx);
+}
