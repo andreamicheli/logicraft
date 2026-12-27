@@ -28,7 +28,7 @@ pub(crate) mod impulse;
 mod impulse_library;
 mod insert_sections;
 mod instrument;
-mod loops;
+pub(crate) mod loops;
 mod merge_strip;
 mod midi;
 pub(crate) mod midi_clipboard;

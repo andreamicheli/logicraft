@@ -16,6 +16,9 @@ pub enum Sort {
     Key,
     Duration,
     Path,
+    Beats,
+    Kind,
+    Favorite,
 }
 
 impl Sort {
@@ -26,6 +29,9 @@ impl Sort {
             "key" => Sort::Key,
             "duration" => Sort::Duration,
             "path" => Sort::Path,
+            "beats" => Sort::Beats,
+            "kind" => Sort::Kind,
+            "favorite" => Sort::Favorite,
             _ => return None,
         })
     }
@@ -48,6 +54,8 @@ pub struct Query {
     pub tempo_max: Option<f64>,
     pub kind: Option<ItemKind>,
     pub favorites: bool,
+    /// Only files of this library folder.
+    pub folder: Option<String>,
 }
 
 impl Query {
@@ -56,6 +64,7 @@ impl Query {
         if item.broken
             || (self.favorites && !favorite)
             || self.kind.is_some_and(|k| k != item.kind)
+            || self.folder.as_ref().is_some_and(|f| *f != item.folder)
             || !self.tags.iter().all(|t| tag(t))
             || self.instrument.as_ref().is_some_and(|i| !item.instrument.contains(i))
             || self.scale.is_some_and(|s| item.key.and_then(|k| k.mode) != Some(s))
@@ -97,11 +106,18 @@ pub fn find<'a>(lib: &'a Library, query: &Query, sort: Sort, descending: bool, v
     let mut found: Vec<&Item> = lib.items.values().filter(|i| query.finds(i, lib.is_favorite(&i.path)) && visible(i)).collect();
     found.sort_by(|a, b| {
         let order = match sort {
-            Sort::Name => by(Some(a.name.to_lowercase()), Some(b.name.to_lowercase()), descending, Ord::cmp),
+            // Compared letter by letter: lower-casing whole names would allocate on every comparison.
+            Sort::Name => by(Some(&a.name), Some(&b.name), descending, |a, b| {
+                a.chars().flat_map(char::to_lowercase).cmp(b.chars().flat_map(char::to_lowercase))
+            }),
             Sort::Tempo => by(a.tempo, b.tempo, descending, f64::total_cmp),
             Sort::Duration => by(a.duration, b.duration, descending, f64::total_cmp),
             Sort::Key => by(a.key.map(|k| (k.root, k.mode.map(|m| m as u8))), b.key.map(|k| (k.root, k.mode.map(|m| m as u8))), descending, Ord::cmp),
             Sort::Path => by(Some(&a.path), Some(&b.path), descending, Ord::cmp),
+            Sort::Beats => by(a.beats, b.beats, descending, f64::total_cmp),
+            Sort::Kind => by(Some(a.kind == ItemKind::Midi), Some(b.kind == ItemKind::Midi), descending, Ord::cmp),
+            // Ascending puts the favorites first.
+            Sort::Favorite => by(Some(!lib.is_favorite(&a.path)), Some(!lib.is_favorite(&b.path)), descending, Ord::cmp),
         };
         order.then_with(|| a.path.cmp(&b.path))
     });

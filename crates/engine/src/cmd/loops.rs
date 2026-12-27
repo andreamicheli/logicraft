@@ -27,7 +27,7 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!(query "loops.folders_remove", "Remove Loop Folder", [], None, "{path} — takes the folder out of the library; its files stay on disk", always, folders_remove),
         cmd!(query "loops.folders_list", "List Loop Folders", [], None, "{}", always, folders_list),
         cmd!(query "loops.scan", "Scan Loop Folders", [], None, "{max_files?: 5000 (new and changed files read in this call; `remaining` says how many are left), full?: false (read every file again)}", always, scan),
-        cmd!(query "loops.search", "Search Loops", [], None, "{text?, tags?: [..], instrument?, key?: 'C minor'|'F#m'|'Bb', compatible?: false (also keys that mix with `key`), scale?: major|minor, tempo_min?, tempo_max?, kind?: audio|midi, favorites?: false, sort?: name|tempo|key|duration|path, descending?: false, limit?: 100 (at most 1000), offset?: 0}", always, search_loops),
+        cmd!(query "loops.search", "Search Loops", [], None, "{text?, tags?: [..], instrument?, key?: 'C minor'|'F#m'|'Bb', compatible?: false (also keys that mix with `key`), scale?: major|minor, tempo_min?, tempo_max?, kind?: audio|midi, favorites?: false, folder?: one library folder, sort?: name|tempo|key|duration|path|beats|kind|favorite, descending?: false, limit?: 100 (at most 1000), offset?: 0}", always, search_loops),
         cmd!(query "loops.facets", "Count Loop Tags", [], None, "the filters of `loops.search` — counts per tag, key and kind", always, facets),
         cmd!(query "loops.favorite", "Favorite Loop", [], None, "{path, favorite?: true}", always, favorite),
         cmd!(query "loops.preview", "Preview Loop", [], None, "{path, sync?: true (stretch to the session tempo), transpose?: false (move to the session key)}", always, preview),
@@ -166,7 +166,15 @@ fn query(p: &Value, id: &str) -> Result<Query> {
         tempo_max: number("tempo_max")?,
         kind,
         favorites: flag_param(p, id, "favorites")?,
+        folder: text("folder")?.map(str::to_string),
     })
+}
+
+fn sort_param(p: &Value, id: &str) -> Result<Sort> {
+    match str_param(p, "sort") {
+        None => Ok(Sort::default()),
+        Some(s) => Sort::parse(s).ok_or_else(|| bad(id, "`sort` must be name, tempo, key, duration, path, beats, kind or favorite")),
+    }
 }
 
 /// Whether the caller may see a library file: under automation roots, only one it may read.
@@ -184,10 +192,7 @@ fn whole(p: &Value, id: &str, key: &str, default: usize) -> Result<usize> {
 fn search_loops(e: &mut Engine, p: &Value) -> Result<Value> {
     let id = "loops.search";
     let q = query(p, id)?;
-    let sort = match str_param(p, "sort") {
-        None => Sort::default(),
-        Some(s) => Sort::parse(s).ok_or_else(|| bad(id, "`sort` must be name, tempo, key, duration or path"))?,
-    };
+    let sort = sort_param(p, id)?;
     let limit = whole(p, id, "limit", search::DEFAULT_LIMIT)?.min(search::MAX_LIMIT);
     let offset = whole(p, id, "offset", 0)?;
     let descending = flag_param(p, id, "descending")?;
@@ -244,8 +249,77 @@ fn item_of(e: &mut Engine, path: &Path, id: &str) -> Result<Item> {
     Ok(crate::loops::read_item(path, &crate::loops::folder_names(path, root), kind, size))
 }
 
+/// What a browser shows of one file.
+#[derive(Debug, Clone)]
+pub struct Row {
+    pub path: String,
+    pub name: String,
+    pub kind: ItemKind,
+    pub beats: Option<f64>,
+    pub key: Option<Key>,
+    pub tempo: Option<f64>,
+    pub favorite: bool,
+    pub one_shot: bool,
+}
+
+/// The library as `loops.search` and `loops.facets` see it, all at once: a browser that lists
+/// every match can't page through JSON each time a filter changes.
+#[derive(Debug, Clone, Default)]
+pub struct View {
+    pub rows: Vec<Row>,
+    /// The counts of `loops.facets` over `rows`.
+    pub facets: Value,
+    /// The counts over the whole library, which say which tags there are at all.
+    pub all: Value,
+    pub folders: Vec<String>,
+}
+
+/// The files the filters and sorting of `loops.search` in `p` find. `limit` and `offset` are left out.
+pub fn view(e: &mut Engine, p: &Value) -> Result<View> {
+    let id = "loops.search";
+    let q = query(p, id)?;
+    let sort = sort_param(p, id)?;
+    let descending = flag_param(p, id, "descending")?;
+    let confined = crate::file_access::current().is_some();
+    let lib = e.loop_library();
+    let found = search::find(lib, &q, sort, descending, visible(confined));
+    let rows = found
+        .iter()
+        .map(|i| Row {
+            path: i.path.clone(),
+            name: i.name.clone(),
+            kind: i.kind,
+            beats: i.beats,
+            key: i.key,
+            tempo: i.tempo,
+            favorite: lib.is_favorite(&i.path),
+            one_shot: i.one_shot,
+        })
+        .collect();
+    let facets = search::facets(&found);
+    let all = search::facets(&search::find(lib, &Query::default(), Sort::Path, false, visible(confined)));
+    let folders = lib.folders().iter().filter(|f| readable(Path::new(f)).is_ok()).cloned().collect();
+    Ok(View { rows, facets, all, folders })
+}
+
+/// The length a loop takes when `loops.insert` puts it at `at`, from the index alone, so a host can
+/// draw it while it is dragged. `None` when the index doesn't say.
+pub fn clip_length(e: &mut Engine, path: &str, at: Samples) -> Option<Samples> {
+    let item = e.loop_library().items.get(path)?.clone();
+    let s = e.session();
+    if item.kind == ItemKind::Midi {
+        let tick = s.tempo.samples_to_ticks(at, s.sample_rate);
+        let bar = s.tempo.meter_at_tick(tick).ticks_per_bar().max(1);
+        let end = ((item.beats? * TICKS_PER_QUARTER as f64).round() as i64).max(1);
+        let ticks = (end.saturating_add(bar - 1) / bar).saturating_mul(bar);
+        return Some(s.tempo.tick_to_samples(tick.saturating_add(ticks), s.sample_rate).saturating_sub(s.tempo.tick_to_samples(tick, s.sample_rate)));
+    }
+    let frames = (item.duration? * s.sample_rate.as_f64()).round() as usize;
+    Some(conformed_frames(s, &item, frames, at, &mut Vec::new()).unwrap_or(frames) as Samples)
+}
+
 /// The session's key at `at`, when it has one.
-fn session_key(s: &Session, at: Samples) -> Option<Key> {
+pub fn session_key(s: &Session, at: Samples) -> Option<Key> {
     let at_or_before = s.key_signatures.iter().rev().find(|(t, _)| *t <= at);
     at_or_before.or_else(|| s.key_signatures.first()).and_then(|(_, k)| Key::parse(k))
 }

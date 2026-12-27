@@ -12,7 +12,7 @@ CLI, the control channel and MCP.
 | `loops.folders_remove` | `{path}` |
 | `loops.folders_list` | `{}` |
 | `loops.scan` | `{max_files?: 5000, full?: false}` |
-| `loops.search` | `{text?, tags?, instrument?, key?, compatible?, scale?, tempo_min?, tempo_max?, kind?, favorites?, sort?, descending?, limit?: 100, offset?: 0}` |
+| `loops.search` | `{text?, tags?, instrument?, key?, compatible?, scale?, tempo_min?, tempo_max?, kind?, favorites?, folder?, sort?, descending?, limit?: 100, offset?: 0}` |
 | `loops.facets` | the filters of `loops.search` |
 | `loops.favorite` | `{path, favorite?: true}` |
 | `loops.preview` | `{path, sync?: true, transpose?: false}` |

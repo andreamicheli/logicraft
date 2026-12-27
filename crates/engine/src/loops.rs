@@ -17,7 +17,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+pub use crate::cmd::loops::{Row, View, clip_length, session_key, view};
 
 /// The folders and favorites, in the settings folder.
 pub const CONFIG_FILE: &str = "loops.json";
@@ -161,6 +163,8 @@ pub struct Library {
     unsaved: bool,
     /// `loops.json` exists but can't be read: it is never written over.
     broken_config: bool,
+    /// Raised by every change to the folders, favorites or index, so a view knows to look again.
+    revision: u64,
 }
 
 fn read_json<T: serde::de::DeserializeOwned>(file: &Path, limit: u64) -> std::result::Result<Option<T>, ()> {
@@ -253,6 +257,7 @@ impl Library {
         self.load();
         self.reload_config();
         change(&mut self.config)?;
+        self.revision += 1;
         Ok(self.save_config())
     }
 
@@ -279,6 +284,7 @@ impl Library {
             Ok(())
         })?;
         let left = self.config.folders.clone();
+        self.revision += 1;
         let items = Arc::make_mut(&mut self.items);
         items.retain(|path, item| match left.iter().find(|f| Path::new(path).starts_with(f)) {
             Some(f) => {
@@ -312,6 +318,11 @@ impl Engine {
     pub(crate) fn loop_library(&mut self) -> &mut Library {
         self.loops.load();
         &mut self.loops
+    }
+
+    /// Changes whenever the loop library's folders, favorites or index do.
+    pub fn loop_revision(&mut self) -> u64 {
+        self.loop_library().revision
     }
 
     /// Set to stop a running library scan.
@@ -467,6 +478,8 @@ pub struct ScanJob {
     roots: Option<Arc<crate::file_access::AutomationRoots>>,
     max_files: usize,
     full: bool,
+    /// The library files looked at so far.
+    seen: Arc<AtomicUsize>,
 }
 
 /// A scan in progress.
@@ -496,7 +509,13 @@ impl ScanJob {
             roots: crate::file_access::current(),
             max_files: max_files.clamp(1, MAX_FILES_PER_SCAN),
             full,
+            seen: Arc::default(),
         }
+    }
+
+    /// Counts the library files the scan has looked at, for a host that shows progress.
+    pub fn progress(&self) -> Arc<AtomicUsize> {
+        Arc::clone(&self.seen)
     }
 
     pub fn run(&self, cancel: &AtomicBool) -> Scanned {
@@ -546,6 +565,7 @@ impl ScanJob {
                         continue;
                     }
                     let Some(kind) = ItemKind::of(&path) else { continue };
+                    self.seen.fetch_add(1, Ordering::Relaxed);
                     self.visit(&mut scan, folder, &root, path, kind);
                 }
             }
@@ -626,7 +646,9 @@ impl ScanJob {
         // A folder removed while the scan ran takes its files with it.
         items.retain(|path, _| lib.config.folders.iter().any(|f| Path::new(path).starts_with(f)));
         lib.items = Arc::new(items);
-        let saved = lib.save_index();
+        lib.revision += 1;
+        // Saved under the scan's own file access: an agent's scan writes no settings.
+        let saved = crate::file_access::confine(self.roots.as_ref(), || lib.save_index());
         (report, saved)
     }
 }
