@@ -14,6 +14,7 @@ mod icons;
 mod inspector;
 pub mod keys;
 mod library;
+pub(crate) mod loop_browser;
 pub(crate) mod regions;
 mod right;
 mod state;
@@ -126,6 +127,7 @@ pub(crate) fn show(app: &mut SoundApp, ui: &mut Ui) {
         pane(ui, "studio_bottom", r, |ui| bottom::show(app, ui));
         splitter(app, ui, Edge::Bottom, r, full);
     }
+    loop_browser::drop_overlay(app, ui);
 }
 
 /// Where this frame's panes go: library, inspector and the right pane from the control bar down, the lower pane between

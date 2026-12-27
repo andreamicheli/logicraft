@@ -29,6 +29,7 @@ pub(crate) mod impulse;
 mod impulse_library;
 mod insert_sections;
 mod instrument;
+pub(crate) mod loops;
 mod merge_strip;
 mod midi;
 pub(crate) mod midi_clipboard;
@@ -241,6 +242,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(region::specs());
         v.extend(midifx::specs());
         v.extend(pattern::specs());
+        v.extend(loops::specs());
         #[cfg(test)]
         v.extend(panic_probe::specs());
         v

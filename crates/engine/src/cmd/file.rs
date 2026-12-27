@@ -674,7 +674,7 @@ fn decode_for(e: &Engine, path: &str, to: ImportTo<'_>) -> Result<crate::io::Dec
 /// under the folders it may read, and the reply says when that fails. Without an audio output nothing is
 /// sent, and the reply says so.
 #[cfg(not(target_arch = "wasm32"))]
-fn preview_audio(e: &mut Engine, p: &Value) -> Result<Value> {
+pub(super) fn preview_audio(e: &mut Engine, p: &Value) -> Result<Value> {
     let path = str_param(p, "path").ok_or_else(|| bad("file.preview_audio", "`path` required"))?;
     let at = match p.get("at") {
         None | Some(Value::Null) => 0.0,
