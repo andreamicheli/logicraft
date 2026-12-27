@@ -138,6 +138,9 @@ pub struct MidiTakeBuilder {
     down: HashMap<(u8, u8, u8), (i64, u8, u32, Samples)>,
     /// The notes that ended so far (in no particular order) and the controllers.
     seq: Sequence,
+    /// The notes in `seq` that were pressed and released just before the range, at the end of a
+    /// count-in, by key: at most one for each (see [`Self::keep_early`]).
+    early: Vec<((u8, u8, u8), usize)>,
     /// Entries read so far, also those past [`MAX_MIDI_TAKE_EVENTS`], which are left out.
     entries: usize,
 }
@@ -168,6 +171,7 @@ impl MidiTakeBuilder {
             wrapped: false,
             down: HashMap::new(),
             seq: Sequence::default(),
+            early: Vec::new(),
             entries: 0,
         }
     }
@@ -218,7 +222,8 @@ impl MidiTakeBuilder {
         self.entries = self.entries.saturating_add(events.len());
         let range = self.range;
         let filter = self.input.filter;
-        let input = MidiInput::of(&self.input.route);
+        let route = self.input.route.clone();
+        let input = MidiInput::of(&route);
         let rounds = self.rounds(s);
         // The last tick a note can start at and still be played: a key pressed within the last
         // samples of the range may round to the tick of its end, where the clip no longer plays.
@@ -241,6 +246,9 @@ impl MidiTakeBuilder {
                 // still down when the range starts is recorded from the start of the range, "the
                 // start of the note is quantized to the punch-in point" (Reference Guide p.822).
                 // An entry there that ends a note pressed in the range is a late callback, as below.
+                if self.round == 0 {
+                    self.keep_early(s, e);
+                }
                 if self.round > 0 || held_into_range(e, &mut self.down, range.start) {
                     continue;
                 }
@@ -262,10 +270,12 @@ impl MidiTakeBuilder {
             }
             let (d1, d2) = (e.data1 & 0x7F, e.data2 & 0x7F);
             let key = (e.device, channel, d1);
-            // Like a note start, a controller in the last samples of the range stays where it plays.
-            let ctrl = |kind, value| CtrlEvent { tick: at.min(last_start), channel, kind, value };
             match e.status & 0xF0 {
                 0x90 if d2 > 0 => {
+                    // One played early, at the start of the range now, ends by the time its key is played again.
+                    if let Some(note) = self.early.iter().find(|(k, _)| *k == key).and_then(|(_, i)| notes.get_mut(*i)) {
+                        note.length = note.length.min(at.max(1));
+                    }
                     // The same key again without a release: the first note ends here.
                     if let Some(open) = self.down.insert(key, (at.min(last_start), d2, round, e.at.max(range.start))) {
                         self.wrapped |= close(rounds, notes, key, open, (at, 64), (round, e.at));
@@ -277,13 +287,42 @@ impl MidiTakeBuilder {
                         self.wrapped |= close(rounds, notes, key, open, (at, release), (round, e.at));
                     }
                 }
-                0xA0 => self.seq.ctrls.push(ctrl(CtrlKind::PolyPressure(d1), i32::from(d2))),
-                0xB0 => self.seq.ctrls.push(ctrl(CtrlKind::Cc(d1), i32::from(d2))),
-                0xC0 => self.seq.ctrls.push(ctrl(CtrlKind::Program, i32::from(d1))),
-                0xD0 => self.seq.ctrls.push(ctrl(CtrlKind::ChannelPressure, i32::from(d1))),
-                0xE0 => self.seq.ctrls.push(ctrl(CtrlKind::PitchBend, (i32::from(d2) << 7 | i32::from(d1)) - 8192)),
-                _ => {}
+                // Like a note start, a controller in the last samples of the range stays where it plays.
+                _ => self.seq.ctrls.extend(controller(e).map(|(kind, value)| CtrlEvent { tick: at.min(last_start), channel, kind, value })),
             }
+        }
+    }
+
+    /// `e` was played before the range. When that is the end of a count-in
+    /// ([`MidiRecordInput::counted_in`]), it was meant for the start of the range: a note
+    /// already released goes there with the length it was played with, and so does a controller.
+    /// (A key still held is kept anyway: [`held_into_range`].)
+    fn keep_early(&mut self, s: &Session, e: &MidiTakeEvent) {
+        let start = self.range.start;
+        let since = start.saturating_sub(self.input.early);
+        if self.input.early <= 0 || e.at < since || e.status == MidiTakeEvent::LOST {
+            return;
+        }
+        let channel = e.status & 0x0F;
+        let (d1, d2) = (e.data1 & 0x7F, e.data2 & 0x7F);
+        let key = (e.device, channel, d1);
+        match e.status & 0xF0 {
+            0x90 if d2 > 0 => {
+                // Struck twice before the start: the last one counts, as both would sound at once.
+                if let Some(i) = self.early.iter().position(|(k, _)| *k == key) {
+                    let (_, gone) = self.early.swap_remove(i);
+                    self.seq.notes.remove(gone);
+                    self.early.iter_mut().filter(|(_, i)| *i > gone).for_each(|(_, i)| *i -= 1);
+                }
+            }
+            0x80 | 0x90 => {
+                let Some(&(_, velocity, _, pressed)) = self.down.get(&key).filter(|open| (since..start).contains(&open.3)) else { return };
+                let length = self.tick(s, start.saturating_add(e.at.saturating_sub(pressed))).max(1);
+                let release_velocity = if e.status & 0xF0 == 0x80 { d2 } else { 64 };
+                self.early.push((key, self.seq.notes.len()));
+                self.seq.notes.push(Note { pitch: d1, velocity, release_velocity, channel, start: 0, length });
+            }
+            _ => self.seq.ctrls.extend(controller(e).map(|(kind, value)| CtrlEvent { tick: 0, channel, kind, value })),
         }
     }
 
@@ -313,6 +352,19 @@ impl MidiTakeBuilder {
         }
         notes
     }
+}
+
+/// The controller `e` moves and its new value; `None` for a note.
+fn controller(e: &MidiTakeEvent) -> Option<(CtrlKind, i32)> {
+    let (d1, d2) = (e.data1 & 0x7F, e.data2 & 0x7F);
+    Some(match e.status & 0xF0 {
+        0xA0 => (CtrlKind::PolyPressure(d1), i32::from(d2)),
+        0xB0 => (CtrlKind::Cc(d1), i32::from(d2)),
+        0xC0 => (CtrlKind::Program, i32::from(d1)),
+        0xD0 => (CtrlKind::ChannelPressure, i32::from(d1)),
+        0xE0 => (CtrlKind::PitchBend, (i32::from(d2) << 7 | i32::from(d1)) - 8192),
+        _ => return None,
+    })
 }
 
 /// End the note of `key`, pressed as `open` says (start tick, velocity, round, sample), at the
@@ -406,12 +458,21 @@ pub struct MidiRecordInput {
     filter: [bool; 16],
     /// Input Quantize, when it is on.
     quantize: Option<QuantizeOptions>,
+    /// How long before the range what is played still counts for its start ([`Self::counted_in`]).
+    early: Samples,
 }
 
 impl MidiRecordInput {
     /// The track that records it.
     pub fn track(&self) -> TrackId {
         self.track
+    }
+
+    /// The pass records from `at` right after a count-in: what is played up to a sixteenth note
+    /// before it was meant for the start, and is kept there.
+    pub fn counted_in(&mut self, s: &Session, at: Samples) {
+        let tick = s.tempo.samples_to_ticks(at, s.sample_rate);
+        self.early = s.sample_rate.samples(60.0 / s.tempo.tempo_at_tick(tick).max(1.0) / 4.0);
     }
 }
 
@@ -422,11 +483,52 @@ impl MidiRecordInput {
 /// `Vec<MidiRecordInput>` intact and pass it by slice. The pairs alone cannot recover the filter
 /// in effect at pass start. The `setup.midi_input_filter` command still accepts `filter` and `allow`.
 pub fn midi_record_inputs(e: &Engine) -> Vec<MidiRecordInput> {
-    let s = e.session();
+    midi_inputs_of(e.session(), records_midi_on)
+}
+
+/// The MIDI inputs, as they are now, of the tracks `which` picks.
+fn midi_inputs_of(s: &Session, which: impl Fn(&soundcraft_model::Track) -> bool) -> Vec<MidiRecordInput> {
     let filter = midi_filter(s);
     let quantize = crate::cmd::event_more::input_quantize_options(s);
-    let input = |t: &soundcraft_model::Track| MidiRecordInput { track: t.id, route: t.mixer.input.clone(), filter, quantize };
-    s.tracks.iter().filter(|t| records_midi_on(t)).map(input).collect()
+    let input = |t: &soundcraft_model::Track| MidiRecordInput { track: t.id, route: t.mixer.input.clone(), filter, quantize, early: 0 };
+    s.tracks.iter().filter(|t| which(t)).map(input).collect()
+}
+
+/// Turn MIDI that was played while nothing recorded into a clip on `track`, or without one on every
+/// record-enabled MIDI and instrument track, or when there is none on the selected ones. The
+/// clips take what those tracks' inputs, the MIDI Input Filter and Input Quantize let through now.
+/// The other arguments are those of [`add_midi_recording_from`]. One undo step.
+pub fn capture_midi_performance(
+    e: &mut Engine,
+    track: Option<TrackId>,
+    range: Range,
+    pass: MidiPass,
+    events: &[MidiTakeEvent],
+    devices: &[String],
+) -> Result<MidiTake, String> {
+    let s = e.session();
+    let playable = |t: &soundcraft_model::Track| t.kind.is_midi() && !t.inactive;
+    let mut inputs = match track {
+        Some(id) => {
+            if !s.track(id).is_some_and(playable) {
+                return Err("`track` is not an active MIDI or instrument track".into());
+            }
+            midi_inputs_of(s, |t| t.id == id)
+        }
+        None => midi_record_inputs(e),
+    };
+    if inputs.is_empty() {
+        inputs = midi_inputs_of(s, |t| playable(t) && s.edit.selected_tracks.contains(&t.id));
+    }
+    if inputs.is_empty() {
+        return Err("record-enable or select a MIDI or instrument track".into());
+    }
+    let before = e.session_arc();
+    let take = add_midi_recording_from(e, range, pass, events, devices, &inputs, true);
+    if !take.clips.is_empty() {
+        e.push_undo("Retrospective Record", before);
+    }
+    Ok(take)
 }
 
 /// Input Quantize `seq`, recorded over `range`, to the grid of the session: a clip may start between two of its lines.
@@ -577,7 +679,7 @@ mod tests {
 
     /// A track with the MIDI input `input`, as a pass that starts now records it.
     fn record_input(s: &Session, input: &MidiInput<'_>) -> MidiRecordInput {
-        MidiRecordInput { track: TrackId(1), route: input.route(), filter: midi_filter(s), quantize: None }
+        MidiRecordInput { track: TrackId(1), route: input.route(), filter: midi_filter(s), quantize: None, early: 0 }
     }
 
     /// A pass settles what it records when it starts, so protecting the track doesn't lose the take.
@@ -994,6 +1096,33 @@ mod tests {
         add_midi_recording(&mut e, range, &events, &[], false);
         assert_ne!(sequence(&e, keys, range).notes[0].start, played, "the next pass quantizes");
         assert_eq!(played, e.session().tempo.samples_to_ticks(25_000, e.session().sample_rate), "this one does not");
+    }
+
+    #[test]
+    fn what_is_played_at_the_very_end_of_a_count_in_starts_the_take() {
+        let mut e = Engine::default();
+        let t = armed(&mut e, "Keys", "none");
+        let mut inputs = midi_record_inputs(&e);
+        // 120 bpm at 48 kHz: a sixteenth is 6 000 samples.
+        let start = 96_000;
+        inputs.iter_mut().for_each(|i| i.counted_in(e.session(), start));
+        let events = [
+            // Too early to be meant for the start.
+            ev(start - 8_000, 0, 0x90, 50, 100),
+            ev(start - 7_000, 0, 0x80, 50, 0),
+            // Released before the start, and still held at it.
+            ev(start - 3_000, 0, 0x90, 60, 90),
+            ev(start - 2_000, 0, 0xB0, 64, 127),
+            ev(start - 1_000, 0, 0x90, 64, 80),
+            ev(start - 500, 0, 0x80, 60, 0),
+            ev(start + 6_000, 0, 0x80, 64, 0),
+        ];
+        let range = Range::new(start, start + 48_000);
+        add_midi_recording_from(&mut e, range, MidiPass::Linear, &events, &["Keys".into()], &inputs, false);
+        let seq = sequence(&e, t, range);
+        // 2 500 samples are 100 ticks: the length it was played with.
+        assert_eq!(seq.notes.iter().map(|n| (n.pitch, n.velocity, n.start, n.length)).collect::<Vec<_>>(), [(60, 90, 0, 100), (64, 80, 0, 240)]);
+        assert_eq!(seq.ctrls.iter().map(|c| (c.tick, c.kind, c.value)).collect::<Vec<_>>(), [(0, CtrlKind::Cc(64), 127)]);
     }
 
     #[test]

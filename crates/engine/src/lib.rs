@@ -234,8 +234,21 @@ impl TransportRequest {
 #[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize)]
 pub struct TransportStatus {
     pub playing: bool,
+    /// A record pass is under way: from the start of its count-in on (see `count_in`).
     pub recording: bool,
     pub position: Samples,
+    /// The count-in of the record pass, while it plays: `position` stands still where the pass
+    /// starts, and nothing is recorded yet. `None` once recording has started, and otherwise.
+    pub count_in: Option<CountInStatus>,
+}
+
+/// How far the count-in of a record pass has got.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
+pub struct CountInStatus {
+    /// Bars of click it plays in all.
+    pub bars: u32,
+    /// Samples until recording, or its pre-roll, starts.
+    pub remaining: Samples,
 }
 
 /// Clipboard contents: per-track clip copies relative to the copied range start.
