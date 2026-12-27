@@ -93,9 +93,8 @@ pub(crate) fn drop_overlay(app: &mut SoundApp, ui: &mut Ui) {
     if released {
         app.loop_browser.drag = None;
         if let Some(t) = found.filter(|t| !t.refused) {
-            // Audio let go on empty space can make either kind of track: ask which.
-            if t.track.is_none() && drag.kind == ItemKind::Audio {
-                crate::studio::drop_choice::ask(&ctx, crate::studio::drop_choice::Choice::loop_file(drag.path, t.at, pointer));
+            if drag.kind == ItemKind::Audio && crate::studio::drop_choice::zone(app).is_some_and(|z| z.contains(pointer)) {
+                crate::studio::drop_choice::sampler_track(app, &[drag.path]);
                 return;
             }
             super::insert(app, &drag.path, t.track.map(|t| t.0), t.at);
@@ -106,7 +105,11 @@ pub(crate) fn drop_overlay(app: &mut SoundApp, ui: &mut Ui) {
     let painter = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::unique("studio_loop_drag")));
     let text = crate::localization::text;
     let colour = if drag.kind == ItemKind::Midi { t.studio.play_on } else { t.accent };
+    // Over the sampler zone the drop makes a sampler track: no region ghost.
+    let zoned = drag.kind == ItemKind::Audio && crate::studio::drop_choice::zone(app).is_some_and(|z| z.contains(pointer));
+    let found = found.filter(|_| !zoned);
     let note = match &found {
+        None if zoned => Some(text("New sampler track")),
         Some(f) if f.refused => Some(match drag.kind {
             ItemKind::Audio => text("Audio loops go on audio tracks"),
             ItemKind::Midi => text("MIDI loops go on instrument or MIDI tracks"),
@@ -133,6 +136,7 @@ pub(crate) fn drop_overlay(app: &mut SoundApp, ui: &mut Ui) {
     painter.galley(tag.min + vec2(6.0, 4.0), galley, t.text);
     ctx.set_cursor_icon(match &found {
         Some(f) if !f.refused => egui::CursorIcon::Copy,
+        None if zoned => egui::CursorIcon::Copy,
         _ => egui::CursorIcon::NotAllowed,
     });
     ctx.request_repaint();

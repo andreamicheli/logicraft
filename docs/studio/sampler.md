@@ -36,11 +36,14 @@ soundcraft-cli run --demo --cmd 'sampler.create_track={"path":"break.wav","name"
 Track presets hold the zones and slices. Loading one finds each zone's audio among the
 session's sources by content; a zone whose audio is not there is left out and the result says so.
 
+## Dropping audio on empty space
+
+A single file or loop dropped below the last track makes its track at once. While audio is
+dragged, a zone along the bottom of the empty area makes a sampler track instead. Several files
+dropped above the zone ask: one track each, or one sampler track with a key per file.
+
 ## Not supported
 
 - Slices do not follow the tempo by time-stretching. `slices_to_region` with `bars` moves the
   notes to fit the session tempo; the audio keeps its own speed.
-- A single audio file dropped on the empty tracks area becomes an audio clip. **Convert to Sampler
-  Track** in the clip's menu makes the sampler track from it. Several files, or a loop from the
-  browser, ask: one track each, or one sampler track with a key per file.
 - Several files cannot be dropped on the map at once; use **Map a Folder…** or `sampler.auto_map`.

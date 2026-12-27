@@ -75,6 +75,11 @@ struct Scan {
 }
 
 impl Browser {
+    /// Whether an audio loop is being dragged.
+    pub(crate) fn dragging_audio(&self) -> bool {
+        self.drag.as_ref().is_some_and(|d| d.kind == soundcraft_engine::loops::ItemKind::Audio)
+    }
+
     pub(super) fn scanning(&self) -> Option<usize> {
         self.scan.as_ref().map(|s| s.seen.load(std::sync::atomic::Ordering::Relaxed))
     }
@@ -484,7 +489,7 @@ fn audition_command(app: &mut SoundApp, p: &Value) -> Result<Value, String> {
 }
 
 /// Put the loop at `path` on `track` at `at`, or on a new track, as it was auditioned. One undo step.
-pub(super) fn insert(app: &mut SoundApp, path: &str, track: Option<u64>, at: i64) {
+fn insert(app: &mut SoundApp, path: &str, track: Option<u64>, at: i64) {
     stop_audition(app);
     app.loop_browser.selected = Some(path.to_owned());
     app.loop_browser.notice = None;

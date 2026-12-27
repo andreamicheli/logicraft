@@ -105,9 +105,6 @@ fn a_row_dragged_onto_the_tracks_lands_on_a_bar_and_only_on_a_track_that_takes_i
     let lanes = h.state().edit_layout.timeline;
     let inside = pos2(lanes[0] + 260.0, lanes[1] + 30.0);
     drag_row(&mut h, "Kick 120bpm", inside);
-    assert!(kinds(&h).is_empty(), "audio on empty space asks what to make first");
-    h.get_by_label("One Track Each").click();
-    h.run_steps(4);
     assert_eq!(kinds(&h), [TrackKind::Audio], "below the last track, a new one");
     let s = h.state().engine.session();
     let start = s.tracks[0].clips()[0].start;
@@ -124,4 +121,14 @@ fn a_row_dragged_onto_the_tracks_lands_on_a_bar_and_only_on_a_track_that_takes_i
     let below = pos2(inside.x, row[3] + 40.0);
     drag_row(&mut h, "Line", below);
     assert_eq!(kinds(&h), [TrackKind::Audio, TrackKind::Instrument]);
+}
+
+#[test]
+fn a_loop_let_go_in_the_sampler_zone_makes_a_sampler_track() {
+    let dir = loops();
+    let mut h = browser(dir.path());
+    let lanes = h.state().edit_layout.timeline;
+    drag_row(&mut h, "Kick 120bpm", pos2(lanes[0] + 260.0, lanes[3] - 20.0));
+    assert_eq!(kinds(&h), [TrackKind::Instrument]);
+    assert!(h.state().engine.session().tracks[0].instrument.as_ref().is_some_and(|i| i.plugin == "sampler"));
 }
