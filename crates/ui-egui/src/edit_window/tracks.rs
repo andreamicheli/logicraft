@@ -16,7 +16,7 @@ use soundcraft_model::TrackPlugins;
 /// How see-through a clip drag draws the clips it carries, so the lane under them still shows.
 const MOVE_PREVIEW_OPACITY: f32 = 0.6;
 
-pub(super) fn in_edit_window(s: &Session, t: &Track) -> bool {
+pub(crate) fn in_edit_window(s: &Session, t: &Track) -> bool {
     ops::shown(s, t)
 }
 
@@ -27,7 +27,7 @@ pub(crate) fn height_targets(s: &Session, m: egui::Modifiers, own: &[TrackId]) -
 }
 
 /// How many folders this track sits in, for the name's indent (at most 6 shown).
-pub(super) fn folder_depth(s: &Session, track: &Track) -> usize {
+pub(crate) fn folder_depth(s: &Session, track: &Track) -> usize {
     let mut current = track.folder;
     let mut depth = 0;
     while let Some(folder) = current.and_then(|folder| s.track(folder))
@@ -331,7 +331,7 @@ fn describe_folder_preview(
 /// Draw one track: its header, optional columns and lane, with grid positions shared by all lanes
 /// in the current frame. The header is the same width for every track (the widest meter shown):
 /// what the row leaves of the header column `tl` starts after, once the columns take theirs.
-pub(super) fn track_row(app: &mut SoundApp, ui: &mut Ui, id: TrackId, row: Rect, tl: Rect, cols: &[Column], grid: &GridLines) {
+pub(crate) fn track_row(app: &mut SoundApp, ui: &mut Ui, id: TrackId, row: Rect, tl: Rect, cols: &[Column], grid: &GridLines) {
     let t = Tokens::current();
     let s = app.engine.session_arc();
     let Some(track) = s.track(id) else { return };
@@ -340,7 +340,9 @@ pub(super) fn track_row(app: &mut SoundApp, ui: &mut Ui, id: TrackId, row: Rect,
     let selected = s.edit.selected_tracks.contains(&id);
     let head_w = tl.min.x - row.min.x - cols.iter().map(|c| c.3).sum::<f32>();
     let head = Rect::from_min_max(row.min, pos2(row.min.x + head_w, row.max.y));
-    let (head_bg, lane_bg) = crate::theme::track_backgrounds(track.color, selected, app.ui.track_tint);
+    let studio = crate::studio::on(app);
+    let tint = if studio { 0.0 } else { app.ui.track_tint };
+    let (head_bg, lane_bg) = crate::theme::track_backgrounds(track.color, selected, tint);
     let mut x = head.max.x;
     for &(col, _, _, w) in cols {
         header_column(app, ui, track, col, Rect::from_min_size(pos2(x, row.min.y), vec2(w, row.height())), head_bg);
@@ -357,14 +359,21 @@ pub(super) fn track_row(app: &mut SoundApp, ui: &mut Ui, id: TrackId, row: Rect,
     });
 
     ui.painter().rect_filled(head, 0.0, head_bg);
-    paint_strip(ui, &s, track, head);
+    if !studio {
+        paint_strip(ui, &s, track, head);
+    }
     ui.painter().line_segment([pos2(head.min.x, row.max.y + 0.5), pos2(tl.max.x, row.max.y + 0.5)], Stroke::new(1.0, t.border));
-    ui.painter().hline(strip_rect(&s, track, head).max.x..=head.max.x, head.min.y + 0.5, Stroke::new(1.0, t.edge_light));
-    if track.is_folder() {
+    let light_from = if studio { head.min.x } else { strip_rect(&s, track, head).max.x };
+    ui.painter().hline(light_from..=head.max.x, head.min.y + 0.5, Stroke::new(1.0, t.edge_light));
+    if track.is_folder() && !studio {
         paint_folder_shape(ui, head, strip_rect(&s, track, head).max.x, head_bg);
     }
     let omitted_rows = folder.as_ref().map_or(0, |(preview, _)| preview.omitted.len());
-    track_header(app, ui, track, head, selected, head_bg, omitted_rows);
+    if studio {
+        crate::studio::track_header::show(app, ui, track, head, selected, head_bg);
+    } else {
+        track_header(app, ui, track, head, selected, head_bg, omitted_rows);
+    }
     // Lane.
     ui.painter().vline(tl.min.x - 0.5, row.y_range(), Stroke::new(1.0, t.border));
     let painter = ui.painter().with_clip_rect(bounds);
@@ -449,11 +458,18 @@ pub(super) fn track_row(app: &mut SoundApp, ui: &mut Ui, id: TrackId, row: Rect,
             Some(crate::Gesture::Pencil { track: id, points }) if *id == track.id => Some(points.as_slice()),
             _ => None,
         };
-        draw_automation(&painter, &s, track, &p, tl, lane, stroke);
+        // The Studio header names the parameter while the tracks show automation.
+        let named = studio && crate::studio::commands::shows_automation(app);
+        let draw = if named { super::automation::draw_automation_line } else { draw_automation };
+        draw(&painter, &s, track, &p, tl, lane, stroke);
     }
     // The time selection's edge on this track, over the clips (see `draw_clip` for their colours).
     if let Some(span) = selection_span(app, &s, track, tl, lane) {
-        draw_selection_edge(&painter, &t, lane, span);
+        if studio {
+            crate::studio::regions::draw_range_ends(&painter, lane, span);
+        } else {
+            draw_selection_edge(&painter, &t, lane, span);
+        }
     }
     let strip = crate::dialogs::strip_silence_rectangles(app, ui.ctx());
     if let Some((_, ranges)) = strip.iter().find(|(t, _)| *t == id) {
@@ -474,6 +490,8 @@ pub(super) fn track_row(app: &mut SoundApp, ui: &mut Ui, id: TrackId, row: Rect,
 pub(super) fn shown_selection(app: &SoundApp, s: &Session, track: &Track) -> Option<Range> {
     let range = match app.gesture {
         Some(Gesture::Comp { track: of, anchor, to: Some(to), .. }) if of == track.id => Range::new(anchor.min(to), anchor.max(to)),
+        // The Studio layout shows selected regions as such, not as the time they take on their track.
+        _ if crate::studio::on(app) && !s.edit.selected_clips.is_empty() => return None,
         _ if s.edit.selected_tracks.contains(&track.id) => s.edit.selection,
         _ => return None,
     };
@@ -660,7 +678,7 @@ pub(super) fn view_label(track: &Track, v: &str) -> String {
 
 /// What a lane automates. A plugin's knob goes by the name its window gives it (a hosted plugin's id for it is only a
 /// number), the name first as the selector cuts off a long one; its id stands in when the plugin isn't there to ask.
-pub(super) fn param_label(track: &Track, p: &AutoParam) -> String {
+pub(crate) fn param_label(track: &Track, p: &AutoParam) -> String {
     if let AutoParam::Plugin { slot, param } = p
         && let Some(info) = track.plugin_at(*slot).and_then(|ins| crate::mix_window::plugin_info(&ins.plugin))
         && let Some(knob) = info.param(param)
@@ -675,7 +693,7 @@ pub(super) fn param_label(track: &Track, p: &AutoParam) -> String {
     soundcraft_model::auto_param_label(p)
 }
 
-pub(super) fn view_menu(app: &mut SoundApp, ui: &mut Ui, track: &Track) {
+pub(crate) fn view_menu(app: &mut SoundApp, ui: &mut Ui, track: &Track) {
     let id = track.id.0;
     let mut opts: Vec<&str> = Vec::new();
     if track.kind.is_midi() {

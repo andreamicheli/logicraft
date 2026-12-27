@@ -1,0 +1,285 @@
+//! A track's header in the Studio layout: number, icon, name, M S R I, volume and pan. What its controls do is what the
+//! Edit window's header and the mixer do.
+
+use super::controls::{Level, letter, level_slider};
+use super::icons;
+use crate::SoundApp;
+use crate::edit_window::{click_track, folder_depth, in_edit_window, shown_automation, track_context_menu};
+use crate::theme::Tokens;
+use egui::{Align2, Color32, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use serde_json::json;
+use soundcraft_model::{AutoParam, AutomationMode, Track, TrackKind};
+
+const NUMBER_W: f32 = 24.0;
+const BUTTON: egui::Vec2 = vec2(22.0, 19.0);
+/// From this height on, the controls go on a row under the name.
+const TWO_ROWS: f32 = 40.0;
+/// From this height on, there is room for a row of automation under both.
+const THREE_ROWS: f32 = 74.0;
+
+/// Draw `track`'s header in `head`, whose ground the row has painted.
+pub(crate) fn show(app: &mut SoundApp, ui: &mut Ui, track: &Track, head: Rect, selected: bool, head_bg: Color32) {
+    let t = Tokens::current();
+    let id = track.id;
+    let bg = ui.interact(head, ui.scope_id().with(("hdr", id.0)), Sense::CLICK);
+    if bg.clicked() {
+        click_track(app, id, ui.input(|i| i.modifiers), in_edit_window);
+    }
+    // What its menu opens gives the focus back to the name, because the background can't take it.
+    let name_id = ui.scope_id().with(("name", id.0));
+    bg.context_menu(|ui| track_context_menu(app, ui, id, name_id));
+    let p = ui.painter().clone();
+    p.rect_filled(head.with_max_x(head.min.x + 4.0), 0.0, crate::theme::rgb(track.color));
+    let number = app.engine.session().track_index(id).map_or(0, |i| i + 1);
+    let ink = if selected { t.text } else { t.text_dim };
+    let number_at = pos2(head.min.x + 4.0 + NUMBER_W * 0.5, head.center().y);
+    p.text(number_at, Align2::CENTER_CENTER, number.to_string(), crate::theme::regular(11.0), ink);
+
+    let two_rows = head.height() >= TWO_ROWS;
+    let indent = (folder_depth(app.engine.session(), track) as f32 * 12.0).min(48.0);
+    let mut x = head.min.x + 6.0 + NUMBER_W + indent;
+    if track.is_folder() {
+        let r = Rect::from_center_size(pos2(x + 9.0, head.center().y), vec2(20.0, 16.0));
+        crate::edit_window::folder_button(app, ui, track, r, head_bg);
+        x += 24.0;
+    }
+    let side = (head.height() - 10.0).clamp(14.0, 42.0);
+    let plate = Rect::from_center_size(pos2(x + side * 0.5, head.center().y), vec2(side, side));
+    p.rect_filled(plate, 6.0, t.studio.icon_plate);
+    icons::draw(&p, plate.shrink(side * 0.14), icons::of_track(track), crate::theme::rgb(track.color).lerp_to_gamma(t.text, 0.35));
+    x = plate.max.x + 9.0;
+
+    let right = head.max.x - 10.0;
+    // While the tracks show automation, each says which and how it runs in a row of its own.
+    let param = super::commands::shows_automation(app).then(|| shown_automation(track)).flatten();
+    let row_h = if head.height() >= THREE_ROWS { 22.0 } else { 20.0 };
+    let row = |i: usize, of: usize| {
+        let top = head.center().y - of as f32 * row_h * 0.5 + i as f32 * row_h;
+        Rect::from_min_max(pos2(x, top), pos2(right, top + row_h))
+    };
+    let three = param.is_some() && head.height() >= THREE_ROWS;
+    if two_rows && (param.is_none() || three) {
+        let of = if three { 3 } else { 2 };
+        name(app, ui, track, row(0, of).shrink2(vec2(0.0, 1.0)), name_id, selected);
+        let r = row(1, of);
+        let from = buttons(app, ui, track, x, r.center().y);
+        levels(app, ui, track, r.with_min_x(from + 6.0));
+        if let Some(param) = param {
+            automation(app, ui, track, &param, row(2, of));
+        }
+    } else {
+        // The name, then its buttons at the right, in the only row or over the automation.
+        let line = if two_rows { row(0, 2) } else { row(0, 1) };
+        let y = line.center().y;
+        if let Some(param) = param.filter(|_| two_rows) {
+            automation(app, ui, track, &param, row(1, 2));
+        }
+        let n = letters(track).filter(|l| l.shown).count().min(if head.width() >= 240.0 { 4 } else { 2 });
+        let from = right - n as f32 * (BUTTON.x + 2.0);
+        name(app, ui, track, Rect::from_min_max(pos2(x, y - 9.0), pos2(from - 4.0, y + 9.0)), name_id, selected);
+        if head.height() >= BUTTON.y {
+            buttons(app, ui, track, from, y);
+        }
+    }
+    crate::edit_window::resize_edge(app, ui, track, head);
+    // Last, so a control inside the header takes a drop on it first.
+    crate::plugin_browser::drop_target(app, ui, &bg, crate::plugin_browser::DropTarget::Track(id));
+}
+
+/// The name: a click selects the track, a double-click renames it, a drag moves it.
+fn name(app: &mut SoundApp, ui: &mut Ui, track: &Track, r: Rect, id: egui::Id, selected: bool) {
+    let t = Tokens::current();
+    let font = if selected { crate::theme::bold(13.0) } else { crate::theme::regular(13.0) };
+    let fitted = crate::name_fit::fit_to(ui.painter(), &track.name, &font, r.width() - 4.0);
+    ui.painter().with_clip_rect(r.intersect(ui.clip_rect())).text(pos2(r.min.x, r.center().y), Align2::LEFT_CENTER, &fitted, font, t.text);
+    let mut resp = ui.interact(r, id, Sense::click_and_drag());
+    let said = if track.is_folder() {
+        crate::localized_format!("{name}, folder track", name = track.name)
+    } else {
+        crate::localized_format!("{} track name", track.name)
+    };
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &said));
+    crate::widgets::show_focus(ui.painter(), r.expand(1.0), &resp);
+    if fitted != track.name {
+        resp = resp.on_hover_text(&track.name);
+    }
+    if resp.double_clicked() {
+        app.dialogs.open_rename_track(track.id, &track.name);
+    } else if resp.clicked() {
+        click_track(app, track.id, ui.input(|i| i.modifiers), in_edit_window);
+    }
+    resp.context_menu(|ui| track_context_menu(app, ui, track.id, resp.id));
+    crate::track_reorder::begin(app, &resp, track.id, crate::track_reorder::View::Edit);
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum What {
+    Mute,
+    Solo,
+    Record,
+    Input,
+}
+
+struct Letter {
+    what: What,
+    text: &'static str,
+    on: bool,
+    shown: bool,
+}
+
+/// The buttons a track has: a master has none, and only tracks that hold a recording arm and monitor.
+fn letters(track: &Track) -> impl Iterator<Item = Letter> {
+    let (m, mixes, records) = (&track.mixer, track.kind != TrackKind::Master, track.kind.has_playlist());
+    [
+        Letter { what: What::Mute, text: "M", on: m.mute, shown: mixes },
+        Letter { what: What::Solo, text: "S", on: m.solo, shown: mixes },
+        Letter { what: What::Record, text: "R", on: m.record_arm, shown: records },
+        Letter { what: What::Input, text: "I", on: m.input_monitor, shown: records },
+    ]
+    .into_iter()
+}
+
+/// Draw the buttons from `x`, centred on `y`; returns where they end.
+fn buttons(app: &mut SoundApp, ui: &mut Ui, track: &Track, mut x: f32, y: f32) -> f32 {
+    let t = Tokens::current();
+    let id = track.id;
+    let video = track.kind == TrackKind::Video;
+    let implied = soundcraft_mix::solo_mutes(app.engine.session(), track);
+    let safe = soundcraft_engine::record_safe::is_on(app.engine.session(), id);
+    let room = ui.clip_rect().max.x.min(ui.max_rect().max.x);
+    for Letter { what, text, on, .. } in letters(track).filter(|l| l.shown) {
+        let r = Rect::from_min_size(pos2(x, y - BUTTON.y * 0.5), BUTTON);
+        if r.max.x > room {
+            break;
+        }
+        x = r.max.x + 2.0;
+        let (lit, hint, name) = match what {
+            What::Mute => (t.mute, implied, crate::localized_format!("Mute {track}", track = track.name)),
+            What::Solo => (t.solo, false, crate::localized_format!("Solo {track}", track = track.name)),
+            What::Record => (t.studio.record_on, false, crate::localized_format!("Record enable {track}", track = track.name)),
+            What::Input => (t.input, false, crate::localized_format!("Input monitoring of {track}", track = track.name)),
+        };
+        let resp = letter(ui, r, text, on, hint, lit, &name);
+        if what == What::Solo && track.mixer.solo_safe {
+            crate::solo_mute::mark_solo_safe(ui, &resp, on);
+        }
+        let resp = match what {
+            What::Record => resp.on_hover_text(crate::solo_mute::record_hint(video, safe)),
+            What::Input => resp.on_hover_text(crate::solo_mute::record_input_hint(video)),
+            What::Mute | What::Solo => resp.on_hover_text(name),
+        };
+        if resp.clicked() {
+            let mods = ui.input(|i| i.modifiers);
+            match what {
+                What::Mute => crate::solo_mute::mute_click(app, id, mods),
+                What::Solo => crate::solo_mute::solo_click(app, id, mods),
+                What::Record => crate::solo_mute::record_input_click(app, id, mods, "mix.record_arm", on),
+                What::Input => crate::solo_mute::record_input_click(app, id, mods, "mix.input_monitor", on),
+            }
+        }
+    }
+    x
+}
+
+/// The automation row: how the track's automation runs, which parameter the lane shows, and its value at the playhead.
+fn automation(app: &mut SoundApp, ui: &mut Ui, track: &Track, param: &AutoParam, r: Rect) {
+    let t = Tokens::current();
+    let text = crate::localization::text;
+    let r = r.shrink2(vec2(0.0, 1.5));
+    let (mode_r, rest) = r.split_left_right_at_x(r.min.x + 74.0);
+    let (param_r, value_r) = rest.split_left_right_at_x((rest.max.x - 54.0).max(rest.min.x + 40.0));
+    let mode = track.mixer.automation_mode;
+    let id = track.id.0;
+    let key = |what: &str| egui::Id::unique(("studio_automation", what.to_owned(), id));
+    let name = crate::localized_format!("Automation mode for {}", track.name);
+    menu_box(ui, mode_r, key("mode"), text(mode.label()), &name, |ui| {
+        for m in AutomationMode::ALL {
+            if ui.selectable_label(m == mode, text(m.label())).clicked() {
+                let _ = app.run("mix.automation_mode", json!({"track": id, "mode": m.label()}));
+            }
+        }
+    });
+    let shown = crate::edit_window::param_label(track, param);
+    let name = crate::localized_format!("Automation shown on {track}: {parameter}", track = track.name, parameter = shown);
+    menu_box(ui, param_r.with_min_x(param_r.min.x + 4.0), key("param"), &shown, &name, |ui| crate::edit_window::view_menu(app, ui, track));
+    let value = value_text(param, crate::edit_window::value_at(track, param, app.position()));
+    let well = value_r.with_min_x(value_r.min.x + 4.0);
+    ui.painter().rect(well, 3.0, t.slot_bg, Stroke::new(1.0, t.border), StrokeKind::Inside);
+    ui.painter().with_clip_rect(well.intersect(ui.clip_rect())).text(
+        well.center(),
+        Align2::CENTER_CENTER,
+        &value,
+        crate::theme::regular(11.0),
+        t.text,
+    );
+    let resp = ui.interact(well, key("value"), Sense::hover());
+    let said = crate::localized_format!("{parameter} at the playhead: {value}", parameter = shown, value = value);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &said));
+    resp.on_hover_text(said);
+}
+
+fn value_text(param: &AutoParam, v: f32) -> String {
+    match param {
+        AutoParam::Volume | AutoParam::SendLevel(_) => crate::widgets::db_text(v),
+        AutoParam::Pan(_) | AutoParam::SendPan(_) => crate::widgets::pan_text(v),
+        AutoParam::Mute | AutoParam::SendMute(_) => crate::localization::text(if v >= 0.5 { "On" } else { "Off" }).to_owned(),
+        AutoParam::Plugin { .. } => format!("{v:.2}"),
+    }
+}
+
+/// A box that shows a choice and opens its menu.
+fn menu_box(ui: &mut Ui, r: Rect, id: egui::Id, text: &str, name: &str, items: impl FnOnce(&mut Ui)) {
+    let t = Tokens::current();
+    let resp = ui.interact(r, id, Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), name));
+    let p = ui.painter();
+    p.rect(r, 3.0, if resp.hovered() { t.button_hi } else { t.button }, Stroke::new(1.0, t.button_border), StrokeKind::Inside);
+    let font = crate::theme::regular(11.0);
+    let fitted = crate::name_fit::fit_to(p, text, &font, r.width() - 22.0);
+    p.text(pos2(r.min.x + 6.0, r.center().y), Align2::LEFT_CENTER, fitted, font, t.text);
+    crate::edit_window::arrow(p, pos2(r.max.x - 8.0, r.center().y), true, t.text_dim);
+    crate::widgets::show_focus(p, r, &resp);
+    egui::Popup::menu(&resp).show(items);
+}
+
+/// The volume slider with the track's level in it, and the pan knob.
+fn levels(app: &mut SoundApp, ui: &mut Ui, track: &Track, r: Rect) {
+    if track.is_folder() && track.mixer.pan.is_empty() || r.width() < 30.0 {
+        return;
+    }
+    let id = track.id;
+    let knob = 22.0;
+    let pans = !track.mixer.pan.is_empty() && r.width() >= 90.0;
+    let slider = if pans { r.with_max_x(r.max.x - knob - 6.0) } else { r };
+    let db = crate::mix_window::mixer_display_volume_db(app, track, id);
+    let level = app.meters.get(&id).map_or(0.0, |m| crate::widgets::level_pos(m.level.iter().copied().fold(0.0, f32::max)));
+    let name = crate::localized_format!("{} volume", track.name);
+    match level_slider(ui, slider, ui.scope_id().with(("studio_volume", id.0)), db, level, &name) {
+        Some(Level::Drag(from, to)) => crate::mix_window::move_track_fader(app, id, from, to),
+        Some(Level::Set(db)) => crate::mix_window::commit_volume(app, id, db),
+        None => {}
+    }
+    if pans {
+        pan(app, ui, track, Rect::from_min_max(pos2(r.max.x - knob, r.min.y), r.max));
+    }
+}
+
+/// One knob for the track's place: a stereo track's two panners keep their distance and move together.
+fn pan(app: &mut SoundApp, ui: &mut Ui, track: &Track, r: Rect) {
+    let pans = &track.mixer.pan;
+    let stereo = pans.len() == 2;
+    let now = if stereo { (pans[0] + pans[1]) * 0.5 } else { pans.first().copied().unwrap_or(0.0) };
+    let mut value = now;
+    let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("studio_pan", track.id.0)).max_rect(r));
+    let tip = crate::localized_format!("{} pan", track.name);
+    let resp = crate::widgets::pan_knob(&mut child, r.height(), &mut value, &tip);
+    if resp.double_clicked() {
+        crate::edit_window::reset_pan(app, track);
+    } else if (value - now).abs() > f32::EPSILON {
+        let to: Vec<f32> = if stereo { pans.iter().map(|p| (p + value - now).clamp(-1.0, 1.0)).collect() } else { vec![value] };
+        for (index, pan) in to.into_iter().enumerate() {
+            let params = json!({"track": track.id.0, "pan": pan, "index": index});
+            let _ = app.engine.execute_merged("mix.pan", &params, &format!("studio-pan:{}", track.id.0));
+        }
+    }
+}

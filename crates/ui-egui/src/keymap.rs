@@ -107,7 +107,19 @@ pub fn takes_keys(id: &str) -> bool {
 fn needs_value(id: &str) -> bool {
     match soundcraft_engine::find_command(id) {
         Some(c) => c.menu.is_empty() && c.shortcut.is_none() && requires_param(c.params) && !crate::menus::wants_dialog(id),
-        None => matches!(id, "ui.dock" | "ui.shortcut" | "window.plugin" | "window.plugin_close" | "window.plugin_keep"),
+        None => matches!(
+            id,
+            "studio.toggle_pane"
+                | "studio.pane_size"
+                | "studio.locate"
+                | "studio.tool"
+                | "studio.track_zoom"
+                | "ui.dock"
+                | "ui.shortcut"
+                | "window.plugin"
+                | "window.plugin_close"
+                | "window.plugin_keep"
+        ),
     }
 }
 

@@ -1,11 +1,13 @@
 //! Render the real UI offscreen (no window, no focus stealing) and save PNGs.
 //!
-//! `cargo run -p soundcraft-ui-egui --example ui_shot -- out.png [script.jsonl] [--blank] [--size WxH] [--system-theme light|dark|none]`
+//! `cargo run -p soundcraft-ui-egui --example ui_shot -- out.png [script.jsonl] [--blank] [--size WxH] [--system-theme light|dark|none] [--layout studio|classic]`
 //!
 //! Script lines are control requests (`{"method": "...", "params": {...}}`), `{"shot": "path.png"}`
 //! or `{"steps": n}`. `{"system_theme": "light"}` (also `"dark"` or `"none"`) changes the
 //! simulated OS appearance for subsequent frames. The demo session is loaded unless `--blank`.
+//! The Studio layout is drawn, as the desktop app starts, unless `--layout classic`.
 
+use soundcraft_ui_egui::studio::LayoutStyle;
 use soundcraft_ui_egui::{ControlRequest, Services, SoundApp};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -44,7 +46,16 @@ fn main() {
         .unwrap_or((1600.0, 1000.0));
     let engine = if blank { soundcraft_engine::Engine::default() } else { soundcraft_engine::demo::demo_engine() };
     let (tx, rx) = mpsc::channel::<ControlRequest>();
-    let app = SoundApp::new(engine, None, Services::default()).with_control(rx);
+    let layout = match args.iter().position(|a| a == "--layout").map(|i| args.get(i + 1).and_then(|l| LayoutStyle::parse(l))) {
+        Some(Some(layout)) => layout,
+        Some(None) => {
+            eprintln!("--layout requires studio or classic");
+            return;
+        }
+        None => LayoutStyle::Studio,
+    };
+    let mut app = SoundApp::new(engine, None, Services::default()).with_control(rx);
+    app.ui.layout = layout;
     let mut harness =
         egui_kittest::Harness::builder().with_size(egui::vec2(w, h)).with_pixels_per_point(2.0).with_max_steps(1_000_000).wgpu().build_ui_state(
             |ui, app: &mut SoundApp| {

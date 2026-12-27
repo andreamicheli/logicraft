@@ -32,6 +32,7 @@ mod universe;
 
 #[cfg(test)]
 use automation::{automation_id, draw_automation};
+pub(crate) use automation::{shown_automation, value_at};
 pub(crate) use clips::draw_clip_labels;
 pub use clips::strip_silence_stroke;
 #[cfg(test)]
@@ -40,11 +41,11 @@ use clips::{
     marks_pill_left, name_pill_width,
 };
 pub use drag::ClipDrag;
-use drag::drive_drag;
+pub(crate) use drag::drive_drag;
 #[cfg(test)]
 use drag::fade_drag_range;
 pub use folder_block::BlockDrag;
-pub(crate) use header::arrow;
+pub(crate) use header::{arrow, folder_button, reset_pan, resize_edge};
 #[cfg(test)]
 use header::{header_column, header_selector};
 pub use input::{CLIP_FADER_TRAVEL, clip_gain_icon};
@@ -59,11 +60,12 @@ pub use layout::{
 };
 use overlay::overlay;
 pub(crate) use overlay::playhead_colour;
+pub(crate) use rulers::draw_rulers;
 pub use rulers::ruler_height;
 pub(crate) use rulers::{DEFAULT_MARKER_COLOR, marker_has_keyboard};
 #[cfg(test)]
 use rulers::{arrow_half, selection_marker_colour, selection_markers};
-use rulers::{column_titles, draw_rulers, views_button};
+use rulers::{column_titles, views_button};
 #[cfg(test)]
 use scroll::{FollowFrame, follow_update};
 use scroll::{follow_zoom_toggle, hscrollbar, scroll_and_zoom, scroll_into_view};
@@ -71,8 +73,9 @@ pub(crate) use scroll::{leave_room_for_gutters, show_stopped};
 pub use scroll::{zoom_toggle, zoom_toggle_to_track_area};
 #[cfg(test)]
 pub(crate) use tracks::track_menu_item_enabled;
-pub(crate) use tracks::{click_track, height_targets, track_context_menu_among};
-use tracks::{in_edit_window, track_row};
+use tracks::track_row;
+pub(crate) use tracks::{click_track, height_targets, track_context_menu, track_context_menu_among};
+pub(crate) use tracks::{folder_depth, in_edit_window, param_label, view_menu};
 use universe::universe;
 
 pub fn show(app: &mut SoundApp, ui: &mut Ui) {
@@ -125,7 +128,7 @@ fn status_right(undo: String, show_frame_time: bool, frame_ms: f32) -> String {
 /// The session's details and the last message on the left, wrapped to the room the undo readout
 /// leaves, so a long message (what inserting on many tracks skipped) stays on screen; the bar grows
 /// to fit it.
-fn status_bar(app: &mut SoundApp, ui: &mut Ui) {
+pub(crate) fn status_bar(app: &mut SoundApp, ui: &mut Ui) {
     let t = Tokens::current();
     let s = app.engine.session();
     let depth = match s.bit_depth {
@@ -246,14 +249,38 @@ pub(crate) fn track_area(s: &soundcraft_model::Session, full: Rect) -> Rect {
 
 /// Lay out the Edit window: rulers, track headers and lanes, empty-area selection, overlays and both scrollbars.
 fn main_area_content(app: &mut SoundApp, ui: &mut Ui) {
-    let t = Tokens::current();
     let full = ui.max_rect();
     let rulers = edit_rulers(app.engine.session());
     let cols = edit_columns(app.engine.session());
     let tl = track_area(app.engine.session(), full);
-    let header = Rect::from_min_max(full.min, pos2(tl.min.x, tl.max.y));
     let rulers_rect = Rect::from_min_max(pos2(full.min.x, full.min.y), pos2(full.max.x, tl.min.y));
-    app.edit_layout.body = [full.min.x, full.min.y, full.max.x, full.max.y];
+    timeline(app, ui, &TimelineArea { full, body: full, top: rulers_rect, tl, cols: &cols }, |app, ui| {
+        draw_rulers(app, ui, rulers_rect, tl, &rulers);
+        views_button(app, ui, rulers_rect);
+        column_titles(ui, app.engine.session(), rulers_rect, &cols);
+    });
+}
+
+/// Where [`timeline`] draws the tracks.
+pub(crate) struct TimelineArea<'a> {
+    /// Everything it covers: rulers, headers, lanes and both scrollbars.
+    pub(crate) full: Rect,
+    /// The Edit window's body [`track_area`] would place `tl` in, which is what Zoom Toggle goes by.
+    pub(crate) body: Rect,
+    /// The rulers, above the headers and lanes.
+    pub(crate) top: Rect,
+    /// The lanes.
+    pub(crate) tl: Rect,
+    /// The optional columns between the headers and the lanes.
+    pub(crate) cols: &'a [layout::Column],
+}
+
+/// Lay out the tracks in `area`: `rulers` in its top, then headers and lanes, empty-area selection, overlays and both
+/// scrollbars, with their scrolling and zooming.
+pub(crate) fn timeline(app: &mut SoundApp, ui: &mut Ui, area: &TimelineArea<'_>, rulers: impl FnOnce(&mut SoundApp, &mut Ui)) {
+    let t = Tokens::current();
+    let TimelineArea { full, body, top: rulers_rect, tl, cols } = *area;
+    app.edit_layout.body = [body.min.x, body.min.y, body.max.x, body.max.y];
     app.file_drops.timeline(tl, ui.clip_rect());
     app.edit_layout.timeline = [tl.min.x, tl.min.y, tl.max.x, tl.max.y];
     follow_zoom_toggle(app);
@@ -266,9 +293,7 @@ fn main_area_content(app: &mut SoundApp, ui: &mut Ui) {
     scroll_and_zoom(app, ui, full, tl);
     // What waited for a release is dropped by a wheel that turns right after it.
     show_stopped(app, ui);
-    draw_rulers(app, ui, rulers_rect, tl, &rulers);
-    views_button(app, ui, rulers_rect);
-    column_titles(ui, app.engine.session(), rulers_rect, &cols);
+    rulers(app, ui);
     if let Some(id) = app.edit_scroll_into_view.take() {
         scroll_into_view(app, id, tl.height());
     }
@@ -291,7 +316,8 @@ fn main_area_content(app: &mut SoundApp, ui: &mut Ui) {
     let clip_rect = Rect::from_min_max(pos2(full.min.x, tl.min.y), pos2(full.max.x, tl.max.y));
     let grid = clips::GridLines::new(app.engine.session(), tl);
     let grid_revision = app.engine.revision;
-    app.edit_layout.marker_lines = overlay::MarkerLines::new(app.engine.session(), tl);
+    let markers = !crate::studio::on(app) || app.ui.studio.global_tracks;
+    app.edit_layout.marker_lines = if markers { overlay::MarkerLines::new(app.engine.session(), tl) } else { Default::default() };
     app.edit_layout.marker_lines.draw(&ui.painter().with_clip_rect(tl), tl);
     let rows = app.edit_layout.rows.clone();
     for &(id, r) in &rows {
@@ -299,7 +325,7 @@ fn main_area_content(app: &mut SoundApp, ui: &mut Ui) {
         if row.max.y >= clip_rect.min.y && row.min.y <= clip_rect.max.y {
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(row));
             child.set_clip_rect(clip_rect);
-            track_row(app, &mut child, TrackId(id), row, tl, &cols, &grid);
+            track_row(app, &mut child, TrackId(id), row, tl, cols, &grid);
         }
     }
     // Each row's border crosses the gutter below it after the lines above were drawn, so the
@@ -331,7 +357,6 @@ fn main_area_content(app: &mut SoundApp, ui: &mut Ui) {
     overlay(app, ui, tl, Rect::from_min_max(pos2(tl.min.x, rulers_rect.min.y), tl.max));
     // An empty session offers the ways to start over the timeline.
     start_hint::show(app, ui, empty);
-    let _ = header;
     // Horizontal scrollbar.
     let sb = Rect::from_min_max(pos2(tl.min.x, tl.max.y), pos2(tl.max.x, full.max.y));
     hscrollbar(app, ui, sb, tl);

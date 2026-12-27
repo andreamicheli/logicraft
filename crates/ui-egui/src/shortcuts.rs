@@ -557,6 +557,9 @@ fn dispatch(app: &mut SoundApp, press: Press, mac: bool, windows: bool) -> bool 
     if rebound(app, rebound_key(key, physical, mods, mac), mods, mac) {
         return true;
     }
+    if crate::studio::on(app) && crate::studio::keys::run(app, key, mods, mac) {
+        return true;
+    }
     if let Some(id) = legacy_clipboard_command(key, mods, windows) {
         run_shortcut(app, id);
         return true;
@@ -1312,7 +1315,7 @@ fn midi_editor_drawn(app: &SoundApp) -> bool {
 /// [`midi_editor_drawn`] in any of its views.
 fn midi_dock_drawn(app: &SoundApp) -> bool {
     app.ui.show_midi_editor
-        && app.ui.docking.layout().panel_state(&crate::docking::Panel::Midi) == craft_behavior::dock::PanelState::Front
+        && (crate::studio::on(app) || app.ui.docking.layout().panel_state(&crate::docking::Panel::Midi) == craft_behavior::dock::PanelState::Front)
         && app.docking_context.as_ref().is_some_and(|c| c.data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("soundcraft-midi-body"))).is_some())
 }
 
