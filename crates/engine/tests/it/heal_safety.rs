@@ -153,6 +153,12 @@ fn heal_preserves_upstream_cut_gap_stretch_and_envelope_joins_with_one_undo() {
 fn heal_refuses_processing_and_locks_without_consuming_redo() {
     let changes: &[(fn(&mut Clip), &str)] = &[
         (|c| c.muted = true, "mute_mismatch"),
+        (
+            |c| {
+                c.extensions.insert("k".into(), json!(1));
+            },
+            "extensions_mismatch",
+        ),
         (|c| c.gain_db += 0.001, "gain_mismatch"),
         (|c| c.gain_db = f32::NAN, "gain_mismatch"),
         (|c| c.gain_env = vec![(c.length, -1.0), (0, 0.0)], "unsupported_envelope"),
