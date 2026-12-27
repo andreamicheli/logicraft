@@ -1,7 +1,5 @@
 //! The inspector's Track section: icon, channel width, instrument, input, output and colour. An edit of the icon,
-//! width or colour goes to every selected track.
-//!
-//! Freeze is not here: `track.freeze` only marks the track, and playback still runs its plugins.
+//! width, colour or Freeze goes to every selected track that can take it.
 
 use super::inspector::{field, hint, section, shown};
 use super::region_inspector::{common, palette_grid, swatch_button};
@@ -67,6 +65,18 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, s: &Session, track: Option<&
         }
         if track.kind != TrackKind::Vca && track.kind != TrackKind::Folder {
             field(ui, text("Output"), |ui| route(app, ui, track, false));
+        }
+        let freezes = |t: &Track| matches!(t.kind, TrackKind::Audio | TrackKind::Instrument) || (t.kind == TrackKind::Midi && t.instrument.is_some());
+        if freezes(track) {
+            field(ui, text("Freeze"), |ui| {
+                let freezable: Vec<&Track> = selected.iter().copied().filter(|t| freezes(t)).collect();
+                let frozen = common(freezable.iter().map(|t| t.frozen));
+                let caption = if frozen == Some(true) { text("Frozen: plug-ins unloaded") } else { text("Freeze track") };
+                if let Some(value) = value::tri_check(ui, egui::Id::unique("inspector_freeze"), text("Freeze"), caption, frozen) {
+                    let tracks: Vec<u64> = freezable.iter().map(|t| t.id.0).collect();
+                    let _ = app.run("track.freeze", json!({"tracks": tracks, "value": value}));
+                }
+            });
         }
         if selected.len() > 1 {
             let more = selected.len() - 1;

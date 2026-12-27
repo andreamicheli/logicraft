@@ -200,13 +200,6 @@ pub fn specs() -> Vec<CommandSpec> {
             has_tracks,
             move_track
         ),
-        cmd!("track.freeze", "Freeze", ["Track"], None, "{tracks?}", has_selection, |e, p| flag(
-            e,
-            p,
-            "track.freeze",
-            |t, v| t.frozen = v,
-            |t| t.frozen
-        )),
         cmd!(
             "track.commit",
             "Commit...",

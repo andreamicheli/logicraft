@@ -37,9 +37,23 @@ are their own, built from the Classic mixer's slots, faders and menus; the Class
 - `track.icon {tracks?, icon|null}` — the icon a track shows.
 - `controls.get|set_value|map|unmap|reset` — the Quick Controls knobs of a track. A knob drives up to eight plugin
   parameters, each over its own range and direction. A track with no assignments of its own gets a default map built from
-  its plugins (`crates/engine/src/cmd/controls.rs`). Turning a knob does not record automation: the app records only
-  volume and send rides.
+  its plugins (`crates/engine/src/cmd/controls.rs`).
 - `studio.midifx_window {track, id, open}` and `studio.mixer_filter {all?, kind?, value?}` — view state of this layout.
+
+- `track.freeze {tracks?, value?}` — renders an audio or instrument track through trim, instrument and inserts
+  (`crates/engine/src/cmd/freeze.rs`, `io::freeze_track`). The render is an audio source of the session, recorded in the
+  track's extensions; the mixer plays it and makes no plugins for the track. Commands that would change the sound are
+  refused until it is unfrozen. Volume, pan, mute and sends stay live. The render rings on for at most 10 seconds.
+- `patch.list|get|load|save|rename|delete` — patches (`crates/engine/src/cmd/patch.rs`): a track's kind, instrument, MIDI
+  effects, inserts, sends, Quick Controls and icon. Factory patches are in `patch_factory.rs`; the user's are JSON files
+  in `patches/` of the settings folder. Loading keeps the regions and is one undo step; save, rename and delete change
+  files and are not undone. A send to a bus the session lacks makes the bus and an aux that returns it.
+
+## Automation
+
+In Touch, Latch or Write, playing records moves of volume, pan, mute, send level, pan and mute, and the parameters of
+inserts and instruments (from a plugin window or Quick Controls), one undo step per pass
+(`crates/ui-egui/src/app/auto_record.rs`). MIDI effect settings have no automation lane.
 
 ## How it behaves
 

@@ -2128,6 +2128,13 @@ impl Engine {
                 return Err(EngineError::Internal(id.to_string(), panic_message(&*p)));
             }
         };
+        // A frozen track plays its render: what would change the sound it was rendered from is refused.
+        let result = result.and_then(|reply| {
+            if spec.undoable && !Arc::ptr_eq(&before, &self.doc) {
+                cmd::freeze::guard(id, &before, &self.doc)?;
+            }
+            Ok(reply)
+        });
         // A locate that adds no undo step of its own, while a step is held (an automation pass),
         // leaves it to the host: the pass writes where the playhead leaves into the step it ends,
         // then calls `end_merge`. Ending it here would put those points in the step after.

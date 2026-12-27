@@ -116,7 +116,7 @@ fn store(e: &mut Engine, t: TrackId, chain: &[MidiFx]) -> Result<()> {
     Ok(())
 }
 
-fn add(e: &mut Engine, p: &Value) -> Result<Value> {
+pub(crate) fn add(e: &mut Engine, p: &Value) -> Result<Value> {
     const CMD: &str = "midifx.add";
     let t = track(e, CMD, p)?;
     let mut chain = chain_to_edit(e, CMD, t)?;

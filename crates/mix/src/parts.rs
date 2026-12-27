@@ -505,11 +505,11 @@ impl PartsMaker {
             if let Some(sends) = made_lfe.as_ref().map(|f| f.sends.len()).or_else(|| had.lfe.get(&t.id).copied().filter(|_| had_ch.is_some())) {
                 now.lfe.insert(t.id, sends);
             }
-            let audio = t.instrument.as_ref().and_then(|i| i.sample).and_then(|id| s.pool.get(id));
+            let audio = t.loaded_instrument().and_then(|i| i.sample).and_then(|id| s.pool.get(id));
             if let Some(audio) = audio {
                 let place = Arc::as_ptr(audio) as usize;
                 now.samples.insert(t.id, place);
-                let same_plugin = had.slots.get(&(t.id, INSTRUMENT_SLOT)) == t.instrument.as_ref().map(|i| (i.plugin.clone(), ch.max(2))).as_ref();
+                let same_plugin = had.slots.get(&(t.id, INSTRUMENT_SLOT)) == t.loaded_instrument().map(|i| (i.plugin.clone(), ch.max(2))).as_ref();
                 if had.samples.get(&t.id) != Some(&place) || !same_plugin {
                     samples.push((t.id, Arc::clone(audio), sample_source(audio)));
                 }
@@ -517,7 +517,7 @@ impl PartsMaker {
             if had_ch.is_none() {
                 let mut strip = Strip::new();
                 strip.make_room(ch, max_block);
-                strip.plugins.resize_with(t.mixer.inserts.len(), || None);
+                strip.plugins.resize_with(t.loaded_inserts().len(), || None);
                 if let Some(feeds) = made_lfe {
                     strip.lfe = feeds;
                 }
@@ -525,8 +525,8 @@ impl PartsMaker {
             } else if let Some(feeds) = made_lfe {
                 new_lfe.push((t.id, feeds));
             }
-            let inserts = t.mixer.inserts.iter().enumerate().filter_map(|(i, x)| Some((i, x.as_ref()?, ch)));
-            for (idx, ins, ch) in inserts.chain(t.instrument.as_ref().map(|x| (INSTRUMENT_SLOT, x, ch.max(2)))) {
+            let inserts = t.loaded_inserts().iter().enumerate().filter_map(|(i, x)| Some((i, x.as_ref()?, ch)));
+            for (idx, ins, ch) in inserts.chain(t.loaded_instrument().map(|x| (INSTRUMENT_SLOT, x, ch.max(2)))) {
                 let had_it = had.slots.get(&(t.id, idx)).is_some_and(|(id, c)| *id == ins.plugin && *c == ch);
                 if !had_it
                     && built_in(idx, ins)
