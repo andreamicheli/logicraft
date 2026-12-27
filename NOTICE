@@ -12,6 +12,10 @@ Third-party material
 This product bundles third-party material under its own licenses, listed below. The per-file
 list (author, source, license) is in ATTRIBUTION.md.
 
+crates/scraft-format is vendored from storytold/craft-libs (crates/scraft-format, rev
+abe14c9628064da59e386335f6ae2a4ecc97b016), Copyright (c) 2026 ArtCraft Team and the craft-libs
+contributors, MIT OR Apache-2.0, with local changes (see its README.md).
+
 Original SoundCraft material: icons are drawn in code; demo audio is synthesised in code.
 The egui default fonts (Ubuntu-Light, Hack, Noto Emoji, Emoji Icon Font) ship inside the egui crate
 under their own open licenses (see ATTRIBUTION.md).
