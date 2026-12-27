@@ -149,6 +149,7 @@ mod studio_gestures;
 mod studio_piano_roll;
 mod sub_counter;
 mod surround_panner;
+mod take_folders;
 mod toolbar_fit;
 mod toolbar_scroll;
 mod toolbar_tap_tempo;

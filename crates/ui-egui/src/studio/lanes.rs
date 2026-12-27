@@ -25,7 +25,7 @@ fn params(s: &Session, track: &Track) -> Vec<String> {
 
 /// How much of the track's row they take, at its bottom.
 pub(crate) fn height(s: &Session, track: &Track) -> f32 {
-    if s.edit.flags.is_empty() { 0.0 } else { params(s, track).len() as f32 * LANE_H }
+    if s.edit.flags.is_empty() { 0.0 } else { params(s, track).len() as f32 * LANE_H + super::takes::height(s, track) }
 }
 
 /// Where lane `index` is.
@@ -40,6 +40,7 @@ pub(super) fn area(s: &Session, track: &Track, row: Rect, tl: Rect, index: usize
 /// Draw the lanes of `track` with their headers and run what is done on them.
 pub(crate) fn show(app: &mut SoundApp, ui: &mut Ui, s: &Session, track: &Track, row: Rect, tl: Rect) {
     let t = Tokens::current();
+    super::takes::show(app, ui, s, track, row, tl, params(s, track).len() as f32 * LANE_H);
     for (i, id) in params(s, track).into_iter().enumerate() {
         let (Some(area), Some(param)) = (area(s, track, row, tl, i), parse_auto_param(&id)) else { continue };
         let head = Rect::from_min_max(pos2(row.min.x, area.min.y), pos2(tl.min.x, area.max.y));

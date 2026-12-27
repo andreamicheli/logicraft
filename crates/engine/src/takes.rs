@@ -240,6 +240,11 @@ pub fn set_tag(c: &mut Clip, t: Tag) {
     c.extensions.insert(PART_KEY.into(), json!(t));
 }
 
+/// The session flag that says a folder's take lanes are open.
+pub fn open_flag(folder: u64) -> String {
+    format!("take.open.{folder}")
+}
+
 /// One folder on a track, as its parts make it up.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Instance {

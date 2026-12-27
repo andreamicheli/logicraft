@@ -570,14 +570,9 @@ fn preferences(e: &mut Engine, p: &Value) -> Result<Value> {
     }))
 }
 
-/// The session flag that says a folder's take lanes are open.
-pub fn open_flag(folder: u64) -> String {
-    format!("take.open.{folder}")
-}
-
 fn open(e: &mut Engine, p: &Value) -> Result<Value> {
     let (inst, _) = target(e, "take.open", p)?;
-    let flag = open_flag(inst.folder);
+    let flag = takes::open_flag(inst.folder);
     let on = p.get("value").and_then(Value::as_bool).unwrap_or(!e.session().edit.flag(&flag));
     e.session_mut().edit.set_flag(&flag, on);
     Ok(json!({"open": on}))

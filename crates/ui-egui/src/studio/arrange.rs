@@ -373,6 +373,7 @@ fn edit_items(app: &mut SoundApp, ui: &mut Ui) {
 pub(crate) fn region_menu(app: &mut SoundApp, ui: &mut Ui) {
     items(app, ui, REGION);
     ui.menu_button(crate::localization::text("Select"), |ui| items(app, ui, SELECT));
+    super::takes::region_items(app, ui);
     ui.separator();
 }
 

@@ -481,6 +481,15 @@ fn midi_pitch_span<'a>(notes: impl Iterator<Item = &'a soundcraft_midi::Note>) -
     if lo > hi { (48, 72) } else { (lo.saturating_sub(2), hi.saturating_add(2)) }
 }
 
+/// Draws `clips`, which are on no playlist, in `lane` as regions of `track`: a take's lane.
+pub(crate) fn draw_loose(app: &SoundApp, painter: &egui::Painter, s: &Session, track: &Track, clips: &[Clip], tl: Rect, lane: Rect) {
+    let refs: Vec<&Clip> = clips.iter().collect();
+    let cl = ClipLane { app, painter, s, track, clips: &refs, on_top: None, sorted: true, tl, lane, backdrop: Tokens::current().playlist_lane };
+    for clip in clips {
+        draw_clip(&cl, clip, ClipCut::default(), false);
+    }
+}
+
 /// `cut`: how the clip meets its neighbours in its playlist (see [`clip_cuts`]).
 pub(super) fn draw_clip(cl: &ClipLane<'_>, clip: &Clip, cut: ClipCut, dim: bool) {
     let ClipLane { app, painter, s, track, tl, lane, backdrop, .. } = *cl;
