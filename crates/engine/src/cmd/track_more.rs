@@ -338,6 +338,9 @@ fn save_preset(e: &mut Engine, p: &Value) -> Result<Value> {
     let plays: Vec<_> = e.session().track(first).into_iter().flat_map(crate::plugin_sources).collect();
     e.impulses_tried.retain(|id, _| !plays.contains(id));
     let mut notes = Vec::new();
+    if e.session().track(first).is_some_and(|t| t.extensions.contains_key(soundcraft_model::SAMPLER_KEY)) {
+        notes.push("saved without the sampler's zones and slices, which track presets do not hold".to_string());
+    }
     if !incomplete.is_empty() {
         notes.push(format!("saved without the sampler's sample, which has no audio in this session: load {} again", incomplete.join(", ")));
     }

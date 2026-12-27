@@ -89,6 +89,7 @@ mod parts;
 mod priority;
 mod region;
 mod routing;
+mod sampler;
 mod send_automation;
 #[cfg(not(target_arch = "wasm32"))]
 mod stream;
@@ -899,7 +900,7 @@ impl MixEngine {
                 strip.held.clear();
                 strip.chase = true;
             }
-            sync_sample(t.id, strip, want, s, cx.offered);
+            sync_sample(t, strip, want, s, cx.offered);
         }
         // Instances nobody claimed (the session changed again before they arrived).
         for (_, p) in cx.adopt.drain() {

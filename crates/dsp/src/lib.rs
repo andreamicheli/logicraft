@@ -513,6 +513,10 @@ pub trait SampleSource: Send + Sync {
     fn frames(&self) -> usize {
         (0..self.num_channels()).filter_map(|c| self.channel(c)).map(<[f32]>::len).min().unwrap_or(0)
     }
+    /// The Sampler's zones and slices that go with this audio, made with it off the audio thread.
+    fn program(&self) -> Option<&plugins::sampler::SampleProgram> {
+        None
+    }
 }
 
 /// A sample held in memory (tests, generated audio).

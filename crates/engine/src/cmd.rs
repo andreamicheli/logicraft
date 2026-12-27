@@ -53,6 +53,7 @@ mod query;
 mod region;
 mod room_tone;
 pub(crate) mod sampler;
+mod sampler_instrument;
 mod setup_more;
 mod steps;
 mod strip_silence;
@@ -239,6 +240,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(plugins::specs());
         v.extend(instrument::specs());
         v.extend(sampler::specs());
+        v.extend(sampler_instrument::specs());
         v.extend(impulse::specs());
         v.extend(impulse_library::specs());
         v.extend(video::specs());
