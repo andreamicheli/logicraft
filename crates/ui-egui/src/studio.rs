@@ -10,13 +10,16 @@ pub(crate) mod commands;
 mod control_bar;
 mod controls;
 pub(crate) mod cycle;
+mod editors;
 mod icons;
 mod inspector;
 pub mod keys;
 mod library;
+mod piano_roll;
 pub(crate) mod regions;
 mod right;
 mod state;
+mod step_sequencer;
 pub(crate) mod track_header;
 
 pub use state::{Bottom, Edge, LayoutStyle, Pane, Right, StudioState};
