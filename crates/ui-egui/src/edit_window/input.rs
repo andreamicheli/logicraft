@@ -722,6 +722,11 @@ fn clip_context_menu(app: &mut SoundApp, ui: &mut Ui, clip: Option<ClipId>) {
         ui.close();
         return;
     }
+    if crate::dialogs::audio_clip(app.engine.session(), c).is_some() && ui.button(crate::localization::text("Convert to Sampler Track")).clicked() {
+        let _ = app.run("sampler.create_track", json!({"clip": c.0}));
+        ui.close();
+        return;
+    }
     // A clip of the edit selection acts on the whole selection (the commands default to it); any other clip acts alone.
     let in_selection = clip_in_selection(app.engine.session(), c);
     let target = if in_selection { json!({}) } else { json!({"clips": [c.0]}) };

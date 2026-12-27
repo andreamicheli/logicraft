@@ -180,6 +180,9 @@ impl MidiEditorState {
     }
 }
 
+/// A key another editor (the Sampler's) holds or taps sounds like one of the piano roll's.
+pub(crate) use audition::{hold as audition_hold, tap as audition_tap};
+
 /// End of a UI pass: release an auditioned note nobody holds any more (see [`audition`]).
 pub(crate) fn settle_audition(app: &mut SoundApp, ctx: &egui::Context) {
     audition::settle(app, ctx);
