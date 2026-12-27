@@ -22,7 +22,7 @@ brackets is reached like this:
 | Classic key | On the Italian keyboard, in this layout |
 |---|---|
 | Command-`[` and Command-`]` (zoom) | Command-Left and Command-Right |
-| Command-Option-`[` and `]` (waveform height) | no key: the waveform slider above the tracks |
+| Command-Option-`[` and `]` (waveform height) | no key by default: View > Taller Waveforms, Lower Waveforms |
 | Option-`[` (play the selection) | Shift-Space |
 
 ## Transport

@@ -108,6 +108,8 @@ pub const UI_COMMANDS: &[(&str, &str, &str, Option<&str>)] = &[
     ("studio.repeat", "Repeat Regions Once", "", None),
     ("studio.tracks_taller", "Zoom In Vertically", "", None),
     ("studio.tracks_lower", "Zoom Out Vertically", "", None),
+    ("studio.waveforms_taller", "Taller Waveforms", "", None),
+    ("studio.waveforms_lower", "Lower Waveforms", "", None),
     ("studio.new_audio_track", "New Audio Track", "", None),
     ("studio.new_instrument_track", "New Software Instrument Track", "", None),
     ("studio.new_midi_track", "New MIDI Track", "", None),

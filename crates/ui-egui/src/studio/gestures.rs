@@ -867,7 +867,12 @@ impl Drag {
                 crate::localized_format!("Position {position}\nLength {length}", position = place(r.start), length = length(s, r.start, r.end))
             }),
             Kind::Junction { right, .. } => region(right).map_or_else(String::new, |r| place(r.start)),
-            Kind::Loop { until, .. } => crate::localized_format!("Loop to {position}", position = place(*until)),
+            Kind::Loop { clip, until, .. } => {
+                // The loops stop at the next region, however far the pointer goes.
+                let next = |(t, c): (soundcraft_model::TrackId, &Clip)| s.track(t)?.clips().iter().map(|o| o.start).filter(|at| *at >= c.end()).min();
+                let next = s.find_clip(*clip).and_then(next);
+                crate::localized_format!("Loop to {position}", position = place(next.map_or(*until, |at| at.min(*until))))
+            }
             Kind::Fade(Fading::Side { len, .. }) => {
                 crate::localized_format!("Fade {length}", length = crate::localized_format!("{ms} ms", ms = ms(s, *len)))
             }

@@ -75,6 +75,8 @@ pub(crate) const ACTIONS: &[(&str, &str, &str)] = &[
     // Tracks.
     ("studio.tracks_taller", "studio.tracks_step", r#"{"by": 1}"#),
     ("studio.tracks_lower", "studio.tracks_step", r#"{"by": -1}"#),
+    ("studio.waveforms_taller", "view.waveform_zoom", r#"{"factor": 2}"#),
+    ("studio.waveforms_lower", "view.waveform_zoom", r#"{"factor": 0.5}"#),
     ("studio.new_audio_track", "studio.new_track", r#"{"kind": "audio"}"#),
     ("studio.new_instrument_track", "studio.new_track", r#"{"kind": "instrument"}"#),
     ("studio.new_midi_track", "studio.new_track", r#"{"kind": "midi"}"#),

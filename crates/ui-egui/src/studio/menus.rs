@@ -159,6 +159,8 @@ const PLAN: &[(&str, &[Item])] = &[
             Own("File Browser", "studio.file_browser"),
             Own("Global Tracks", "studio.global_tracks"),
             Own("Zoom to Fit", "studio.zoom_fit"),
+            Own("Taller Waveforms", "studio.waveforms_taller"),
+            Own("Lower Waveforms", "studio.waveforms_lower"),
             Own("Snap to Grid", "studio.snap"),
             Classic("View > Interface Layout"),
             Rest("View"),
