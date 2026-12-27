@@ -146,13 +146,15 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, id: TrackId, rows: Rows, scr
                 let (content, _) = ui.allocate_exact_size(vec2(view.width(), want), Sense::hover());
                 slots(app, ui, track, rows, content);
             });
-        if (out.state.offset().y - offset).abs() > 0.5 {
-            ui.ctx().data_mut(|d| d.insert_temp(scroll, out.state.offset().y));
+        if (out.state.unclamped_offset().y - offset).abs() > 0.5 {
+            ui.ctx().data_mut(|d| d.insert_temp(scroll, out.state.unclamped_offset().y));
             ui.ctx().request_repaint();
         }
         if want > view.height() + 0.5 {
             // More below or above: a mark in the gap, since the slots have no scroll bar.
-            for (y, more) in [(view.min.y, out.state.offset().y > 0.5), (view.max.y, out.state.offset().y + view.height() < want - 0.5)] {
+            for (y, more) in
+                [(view.min.y, out.state.unclamped_offset().y > 0.5), (view.max.y, out.state.unclamped_offset().y + view.height() < want - 0.5)]
+            {
                 if more {
                     ui.painter().hline(view.x_range().shrink(view.width() * 0.3), y, Stroke::new(2.0, t.accent));
                 }
