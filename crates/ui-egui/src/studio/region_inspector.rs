@@ -93,7 +93,13 @@ fn fade(app: &mut SoundApp, ui: &mut Ui, s: &Session, audio: &[&Clip], fade_in: 
             .iter()
             .map(|(clip, own, curvature)| {
                 let shape = shape.unwrap_or(*own).label();
-                ("edit.fades_create", json!({"clip": clip, "side": side, "length": length, "shape": shape, "curvature": curvature}))
+                let mut params = json!({"clip": clip, "side": side, "shape": shape, "curvature": curvature});
+                if length > 0 {
+                    params["length"] = json!(length);
+                } else {
+                    params["remove"] = json!(true);
+                }
+                ("edit.fades_create", params)
             })
             .collect::<Vec<_>>()
     };
