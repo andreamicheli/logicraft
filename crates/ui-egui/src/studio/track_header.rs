@@ -155,6 +155,7 @@ fn swipe(app: &mut SoundApp, ui: &Ui, resp: &egui::Response, what: What, track: 
         What::Solo => "mix.solo",
         What::Record => "mix.record_arm",
         What::Input => "mix.input_monitor",
+        What::Freeze => "track.freeze",
     };
     let first = (!held.going).then_some(held.track);
     for t in first.into_iter().chain((on != held.value).then_some(track)) {
@@ -174,6 +175,7 @@ enum What {
     Solo,
     Record,
     Input,
+    Freeze,
 }
 
 struct Letter {
@@ -191,6 +193,8 @@ fn letters(track: &Track) -> impl Iterator<Item = Letter> {
         Letter { what: What::Solo, text: "S", on: m.solo, shown: mixes },
         Letter { what: What::Record, text: "R", on: m.record_arm, shown: records },
         Letter { what: What::Input, text: "I", on: m.input_monitor, shown: records },
+        // Only a frozen track shows it: it says so, and unfreezes. The inspector freezes.
+        Letter { what: What::Freeze, text: "F", on: track.frozen, shown: track.frozen },
     ]
     .into_iter()
 }
@@ -214,6 +218,7 @@ fn buttons(app: &mut SoundApp, ui: &mut Ui, track: &Track, mut x: f32, y: f32) -
             What::Solo => (t.solo, false, crate::localized_format!("Solo {track}", track = track.name)),
             What::Record => (t.studio.record_on, false, crate::localized_format!("Record enable {track}", track = track.name)),
             What::Input => (t.input, false, crate::localized_format!("Input monitoring of {track}", track = track.name)),
+            What::Freeze => (t.accent, false, crate::localized_format!("Freeze {track}", track = track.name)),
         };
         let resp = letter(ui, r, text, on, hint, lit, &name);
         if what == What::Solo && track.mixer.solo_safe {
@@ -222,6 +227,7 @@ fn buttons(app: &mut SoundApp, ui: &mut Ui, track: &Track, mut x: f32, y: f32) -
         let resp = match what {
             What::Record => resp.on_hover_text(crate::solo_mute::record_hint(video, safe)),
             What::Input => resp.on_hover_text(crate::solo_mute::record_input_hint(video)),
+            What::Freeze => resp.on_hover_text(crate::localization::text("Frozen: click to unfreeze")),
             What::Mute | What::Solo => resp.on_hover_text(name),
         };
         if swipe(app, ui, &resp, what, id, on) && resp.clicked() {
@@ -231,6 +237,7 @@ fn buttons(app: &mut SoundApp, ui: &mut Ui, track: &Track, mut x: f32, y: f32) -
                 What::Solo => crate::solo_mute::solo_click(app, id, mods),
                 What::Record => crate::solo_mute::record_input_click(app, id, mods, "mix.record_arm", on),
                 What::Input => crate::solo_mute::record_input_click(app, id, mods, "mix.input_monitor", on),
+                What::Freeze => _ = app.run("track.freeze", serde_json::json!({"tracks": [id.0], "value": !on})),
             }
         }
     }
