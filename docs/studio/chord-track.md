@@ -40,14 +40,26 @@ as written do not change; playback and bounce adapt them as they play.
 
 `region.normalize_params` writes what plays into the notes (with the region's other parameters).
 
+## MIDI effects
+
+The Arpeggiator and Chord Trigger have a *From chord track* switch (`from_chord_track`):
+
+- **Chord Trigger**: a key plays the chord sounding when it is struck, upwards from that chord's root at or below the
+  key, and holds it until the key is let go.
+- **Arpeggiator**: each step takes the chord sounding then, above the lowest held key. Hold one note and the pattern
+  moves with the song.
+
+Where there is no chord they work as without the switch.
+
 ## Limits
 
 - A note takes the chord sounding when it starts, and keeps that pitch to its end.
 - Where there is no chord, notes play as written. Poly aftertouch is not moved.
 - Two notes may land on the same key.
-- Audio regions can't follow. Pattern regions follow as the MIDI regions they are.
+- Audio regions can't follow. Pattern regions and Clip Grid cells follow as the MIDI regions they are; a cell takes
+  the chord of the place on the timeline where it plays.
 - Inserting or removing time does not move the chords.
 - Reading chords from notes recognises triads, sevenths, sus4 and half-diminished, one per bar (or half
   bar with `per: "half"`).
 - The lane is in the Studio layout; in the Classic layout use the commands.
-- The chord MIDI effect and the arpeggiator do not read the chord track yet.
+- While the transport is stopped, live playing into an effect takes the chord at the playhead.

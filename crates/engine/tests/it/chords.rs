@@ -40,3 +40,17 @@ fn chords_are_read_from_notes_and_a_region_follows_the_track() {
     assert_ne!(written, played);
     assert!(played.iter().all(|p| [2, 5, 9].contains(&(p % 12))), "{played:?}");
 }
+
+#[test]
+fn a_pattern_region_follows_the_chord_track_and_stays_a_pattern() {
+    let mut e = Engine::new(soundcraft_model::Session::default());
+    run(&mut e, "track.new", json!({"name": "Keys", "kind": "instrument"}));
+    let clip = run(&mut e, "pattern.create", json!({"track": "Keys", "at": 1}))["clip"].clone();
+    let row = run(&mut e, "pattern.get", json!({"clip": clip}))["rows"][0]["id"].clone();
+    run(&mut e, "pattern.set_steps", json!({"clip": clip, "steps": [{"row": row, "step": 0, "on": true}]}));
+    run(&mut e, "chords.add", json!({"symbol": "Db", "bar": 1}));
+    run(&mut e, "region.set_params", json!({"clips": [clip], "follow": "chords"}));
+    run(&mut e, "region.normalize_params", json!({"clips": [clip]}));
+    let played = pitches(&mut e, &clip);
+    assert!(!played.is_empty() && played.iter().all(|p| [1, 5, 8].contains(&(p % 12))), "{played:?}");
+}
