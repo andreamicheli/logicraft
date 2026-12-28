@@ -270,6 +270,7 @@ fn download(name: &str, bytes: &[u8]) -> Result<(), String> {
     opts.set_type(match ext.as_deref() {
         Some("scraftz") => "application/zip",
         Some("mid" | "midi") => "audio/midi",
+        Some("mp3") => "audio/mpeg",
         Some("svg") => "image/svg+xml",
         Some("txt") => "text/plain",
         Some("json" | "scraft") => "application/json",

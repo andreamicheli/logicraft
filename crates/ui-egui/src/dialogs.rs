@@ -28,6 +28,7 @@ pub(crate) use files::{default_dir, opened};
 use strip_silence::{AUTO_NAME_LABELS, STRIP_NAME_LABELS, StripRectangles, StripValues, auto_rename_action, strip_name_fields, strip_silence_action};
 pub use strip_silence::{StripRects, strip_silence_rectangles};
 
+pub mod bounce_mp3;
 pub mod new_tracks;
 pub mod ops_windows;
 pub mod plugin_crash;
@@ -305,6 +306,8 @@ pub struct Dialogs {
     after_save: Option<(String, Value)>,
     /// Import Audio's choice to link its file instead of copying it.
     link_audio: bool,
+    /// The MP3 the Bounce dialog writes.
+    pub mp3: bounce_mp3::Mp3Form,
     /// The bit depth Export Clips as Files writes.
     pub clip_bit_depth: String,
     /// The Media Folder Import Audio copies its file to, instead of into the session.
@@ -748,6 +751,7 @@ impl Dialogs {
                     .and_then(|p| std::path::Path::new(p).parent())
                     .filter(|d| !d.as_os_str().is_empty())
                     .map_or(home.clone(), |d| d.display().to_string());
+                self.mp3.open(&e.session().name);
                 Dialog::Bounce {
                     path: format!("{dir}/{name} Bounce.wav"),
                     format: EncodeFormat::Wav,
@@ -961,6 +965,67 @@ pub fn bounce_path(path: &str, format: EncodeFormat) -> std::path::PathBuf {
     if named == Some(format) { p.to_path_buf() } else { p.with_extension(format.extension()) }
 }
 
+/// The sample rate an MP3 of audio at `hz` gets.
+fn mp3_rate(hz: u32) -> u32 {
+    soundcraft_time::SampleRate::new(hz).map_or(hz, |r| soundcraft_engine::io::mp3_sample_rate(r).hz())
+}
+
+/// The Bounce form's format, bit depth and sample rate. Returns the rate the file gets.
+fn bounce_format_rows(
+    ui: &mut egui::Ui,
+    mp3: &mut bounce_mp3::Mp3Form,
+    format: &mut EncodeFormat,
+    bit_depth: &mut String,
+    sample_rate: &mut u32,
+) -> u32 {
+    ui.horizontal(|ui| {
+        let shown = if mp3.only { "MP3" } else { format.container().name() };
+        egui::ComboBox::from_label(crate::localization::text("Format")).selected_text(shown).show_ui(ui, |ui| {
+            for &f in EncodeFormat::ALL.iter().filter(|f| f.is_built()) {
+                if ui.selectable_label(!mp3.only && *format == f, f.container().name()).clicked() {
+                    (*format, mp3.only) = (f, false);
+                }
+            }
+            ui.selectable_value(&mut mp3.only, true, "MP3");
+        });
+        // An MP3 has no bit depth.
+        ui.add_enabled_ui(!mp3.only, |ui| bit_depth_combo(ui, bit_depth));
+    });
+    // An MP3 can have only some rates; the one picked for the other formats stays theirs.
+    let mut rate = if mp3.only { mp3_rate(*sample_rate) } else { *sample_rate };
+    let before = rate;
+    ui.horizontal(|ui| {
+        let label = ui.label(crate::localization::text("Sample Rate"));
+        let presets = egui::ComboBox::from_id_salt("bounce_sample_rate").selected_text(format!("{rate} Hz")).show_ui(ui, |ui| {
+            for preset in soundcraft_time::SampleRate::COMMON.into_iter().filter(|r| !mp3.only || mp3_rate(*r) == *r) {
+                ui.selectable_value(&mut rate, preset, format!("{preset} Hz"));
+            }
+        });
+        presets.response.labelled_by(label.id);
+        let custom = ui.label(crate::localization::text("Custom"));
+        ui.add_enabled(!mp3.only, egui::DragValue::new(&mut rate).range(8_000..=768_000).suffix(" Hz")).labelled_by(custom.id);
+    });
+    if rate != before {
+        *sample_rate = rate;
+    }
+    rate
+}
+
+/// The question before a bounce replaces the files `existing`: its own, the MP3 beside it, or both.
+fn replace_warning(existing: &[std::path::PathBuf]) -> String {
+    let name = |p: &std::path::PathBuf| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    match existing {
+        [first, second] => {
+            crate::localized_format!(
+                "“{first}” and “{second}” already exist. Do you want to replace them?",
+                first = name(first),
+                second = name(second)
+            )
+        }
+        _ => crate::localized_format!("“{}” already exists. Do you want to replace it?", existing.first().map(name).unwrap_or_default()),
+    }
+}
+
 /// The Bounce form's file row: a path field and a Browse button that also picks the format.
 fn bounce_file_row(app: &mut SoundApp, ui: &mut egui::Ui, path: &mut String, format: &mut EncodeFormat) {
     ui.horizontal(|ui| {
@@ -973,8 +1038,11 @@ fn bounce_file_row(app: &mut SoundApp, ui: &mut egui::Ui, path: &mut String, for
             match unicode(&p) {
                 Ok(text) => {
                     *path = text.to_owned();
-                    if let Some(picked) = p.extension().and_then(std::ffi::OsStr::to_str).and_then(craft_audio::encode_format_for) {
-                        *format = picked;
+                    let ext = p.extension().and_then(std::ffi::OsStr::to_str);
+                    if let Some(picked) = ext.and_then(craft_audio::encode_format_for) {
+                        (*format, app.dialogs.mp3.only) = (picked, false);
+                    } else if ext.is_some_and(soundcraft_engine::io::is_mp3) {
+                        app.dialogs.mp3.only = true;
                     }
                 }
                 Err(e) => app.ui.say(crate::localization::error_text(&e.to_string())),
@@ -1478,42 +1546,31 @@ pub fn show(app: &mut SoundApp, ui: &mut egui::Ui) {
                 }
                 Dialog::Bounce { path, format, bit_depth, sample_rate, normalize, dither } => {
                     bounce_file_row(app, ui, path, format);
-                    ui.horizontal(|ui| {
-                        egui::ComboBox::from_label(crate::localization::text("Format")).selected_text(format.container().name()).show_ui(ui, |ui| {
-                            for &f in EncodeFormat::ALL {
-                                ui.selectable_value(format, f, f.container().name());
-                            }
-                        });
-                        bit_depth_combo(ui, bit_depth);
-                    });
-                    ui.horizontal(|ui| {
-                        let label = ui.label(crate::localization::text("Sample Rate"));
-                        let presets = egui::ComboBox::from_id_salt("bounce_sample_rate").selected_text(format!("{sample_rate} Hz")).show_ui(ui, |ui| {
-                            for rate in soundcraft_time::SampleRate::COMMON {
-                                ui.selectable_value(sample_rate, rate, format!("{rate} Hz"));
-                            }
-                        });
-                        presets.response.labelled_by(label.id);
-                        let custom = ui.label(crate::localization::text("Custom"));
-                        ui.add(egui::DragValue::new(sample_rate).range(8_000..=768_000).suffix(" Hz")).labelled_by(custom.id);
-                    });
+                    let mp3 = &mut app.dialogs.mp3;
+                    let rate = bounce_format_rows(ui, mp3, format, bit_depth, sample_rate);
                     crate::widgets::checkbox(ui, normalize, crate::localization::text("Normalize to -0.1 dBFS"));
                     // 32-bit float keeps every sample as it is: there is nothing to dither. Disabled in place, not in a
                     // scope of its own, so a drag from Normalize still reaches it.
-                    crate::widgets::checkbox_enabled(ui, bit_depth.as_str() != "32f", dither, crate::localization::text("Dither (TPDF)"))
+                    crate::widgets::checkbox_enabled(ui, !mp3.only && bit_depth.as_str() != "32f", dither, crate::localization::text("Dither (TPDF)"))
                         .on_hover_text(crate::localization::text("Adds ±1 LSB triangular dither when writing 16- or 24-bit files. Leave it off when the master chain already dithers."));
+                    mp3.show(ui);
                     ui.label(
                         egui::RichText::new(crate::localization::text("Bounces the edit selection, or the whole session when nothing is selected."))
                             .small()
                             .color(Tokens::current().text_dim),
                     );
-                    let p = bounce_path(path, *format);
-                    let replace = !cfg!(target_arch = "wasm32") && std::fs::symlink_metadata(&p).is_ok();
+                    let mp3_file = mp3.file(path);
+                    let destination = mp3_file.clone().filter(|_| mp3.only).unwrap_or_else(|| bounce_path(path, *format));
+                    // The files that are there already: the bounce's own and the MP3's.
+                    let there = |p: &std::path::PathBuf| !cfg!(target_arch = "wasm32") && std::fs::symlink_metadata(p).is_ok();
+                    let mp3_file = mp3_file.filter(|_| !mp3.only);
+                    let existing: Vec<_> = [Some(destination.clone()), mp3_file].into_iter().flatten().filter(there).collect();
+                    let replace = !existing.is_empty();
                     // A change away from focus (including editing the path) must be heard, not just painted.
                     let previous = &mut app.dialogs.bounce_replace_announced;
-                    if replace {
-                        let warning = crate::localized_format!("“{}” already exists. Do you want to replace it?", p.file_name().unwrap_or_default().to_string_lossy());
-                        if previous.as_ref() != Some(&p) {
+                    if let Some(p) = existing.last() {
+                        let warning = replace_warning(&existing);
+                        if previous.as_ref() != Some(p) {
                             announce(ctx, warning.clone(), Politeness::Polite);
                             *previous = Some(p.clone());
                         }
@@ -1524,9 +1581,10 @@ pub fn show(app: &mut SoundApp, ui: &mut egui::Ui) {
                     // Enter never replaces a file by itself, so the focus doesn't start on Replace.
                     let (ok, focus) = if replace { ("Replace", DialogFocus::Cancel) } else { ("Bounce", DialogFocus::Ok) };
                     if buttons_with_focus(ui, ok, enter && !replace, true, focus) {
-                        let mut params = json!({"path": p.to_string_lossy(), "format": format.extension(), "bit_depth": bit_depth, "normalize": normalize, "dither": *dither && bit_depth.as_str() != "32f", "replace": replace});
-                        if *sample_rate != app.engine.session().sample_rate.hz() {
-                            params["sample_rate"] = json!(sample_rate);
+                        let mut params = json!({"path": destination.to_string_lossy(), "format": format.extension(), "bit_depth": bit_depth, "normalize": normalize, "dither": *dither && bit_depth.as_str() != "32f", "replace": replace});
+                        app.dialogs.mp3.add_params(&mut params);
+                        if rate != app.engine.session().sample_rate.hz() {
+                            params["sample_rate"] = json!(rate);
                         }
                         bounce_params = Some(params);
                     }

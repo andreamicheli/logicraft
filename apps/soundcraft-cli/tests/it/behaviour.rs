@@ -274,8 +274,37 @@ fn convert_input_and_output_errors() {
     assert_fails(&invoke(&dir, &["convert", "nope.wav", "o.wav"]), &format!("nope.wav: {}", not_found()));
     assert_fails(
         &invoke(&dir, &["convert", "in.wav", "o.xyz"]),
-        "o.xyz: cannot write `.xyz` files (supported: wav, wave, bwf, aif, aiff, aifc, flac)",
+        "o.xyz: cannot write `.xyz` files (supported: wav, wave, bwf, aif, aiff, aifc, flac, mp3)",
     );
+}
+
+#[test]
+fn mp3_files_have_the_bit_rate_asked_for() {
+    let dir = sandbox("mp3");
+    let seconds = craft_audio::AudioBuffer { sample_rate: 22_050, channels: vec![(0..22_050).map(|i| (i as f32 * 0.1).sin() * 0.5).collect()] };
+    let wav = craft_audio::encode(&seconds, &craft_audio::EncodeOptions::new(craft_audio::EncodeFormat::Wav)).unwrap();
+    std::fs::write(dir.join("tone.wav"), wav).unwrap();
+    let size = |name: &str| std::fs::metadata(dir.join(name)).unwrap().len();
+    // An MP3 cannot have the file's rate.
+    assert_eq!(invoke(&dir, &["convert", "tone.wav", "a.mp3"]).stdout, "wrote a.mp3 (1 ch, 44100 Hz, 1.00 s)\n");
+    assert_eq!(rate_of(&dir, "a.mp3"), 44_100);
+    for (name, flags) in [("b.mp3", ["--mp3-bitrate", "128"]), ("c.mp3", ["--mp3-quality", "4"])] {
+        let got = invoke(&dir, &["convert", "tone.wav", name, flags[0], flags[1]]);
+        assert_eq!(got.code, 0, "{}", got.stderr);
+        assert!(size(name) < size("a.mp3"));
+    }
+    for args in [
+        &["convert", "tone.wav", "no.mp3", "--mp3-bitrate", "100"][..],
+        &["convert", "tone.wav", "no.mp3", "--rate", "22050"],
+        &["convert", "tone.wav", "no.wav", "--mp3-quality", "2"],
+        &["run", "--demo", "--bounce", "no.wav", "--end", "0.1", "--mp3-quality", "2"],
+    ] {
+        assert_eq!(invoke(&dir, args).code, 1, "{args:?}");
+    }
+    assert!(!dir.join("no.mp3").exists() && !dir.join("no.wav").exists());
+    let got = invoke(&dir, &["run", "--demo", "--bounce", "mix.mp3", "--end", "1", "--mp3-bitrate", "192"]);
+    assert_eq!(got.code, 0, "{}", got.stderr);
+    assert!(rate_of(&dir, "mix.mp3") >= 44_100);
 }
 
 #[test]

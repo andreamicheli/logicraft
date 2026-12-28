@@ -6781,6 +6781,7 @@ dependencies = [
  "soundcraft-clap-host",
  "soundcraft-dsp",
  "soundcraft-engine",
+ "soundcraft-mp3",
  "soundcraft-vst3-host",
  "thiserror 2.0.21",
 ]
@@ -6826,6 +6827,7 @@ dependencies = [
  "soundcraft-midi",
  "soundcraft-mix",
  "soundcraft-model",
+ "soundcraft-mp3",
  "soundcraft-time",
  "soundcraft-video",
  "soundcraft-vst3-host",
@@ -6891,6 +6893,15 @@ dependencies = [
  "craft-scraft-format",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "soundcraft-mp3"
+version = "0.21.0"
+dependencies = [
+ "craft-audio",
+ "rustfft",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

@@ -323,7 +323,7 @@ fn services() -> Services {
 /// preset has no extension of its own.
 fn save_filter(purpose: &str) -> Option<(&'static str, &'static [&'static str])> {
     match purpose {
-        "file.bounce_mix" => Some(("Audio", craft_audio::ENCODE_EXTENSIONS)),
+        "file.bounce_mix" => Some(("Audio", soundcraft_engine::io::BOUNCE_EXTENSIONS)),
         "file.export_midi" => Some(("MIDI", &["mid", "midi", "smf"])),
         "file.export_sibelius" => Some(("MusicXML", &["musicxml"])),
         "file.print_score" => Some(("SVG", &["svg"])),
