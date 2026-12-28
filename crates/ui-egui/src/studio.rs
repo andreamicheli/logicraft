@@ -79,6 +79,14 @@ const TOOLBAR_H: f32 = 42.0;
 /// The tracks never get less than this, whatever the panes around them ask for.
 const ARRANGE_MIN: egui::Vec2 = vec2(420.0, 200.0);
 
+/// Record-enables the selected audio or instrument track, when there is exactly one. Whether it did.
+pub(crate) fn arm_selected(app: &mut crate::SoundApp) -> bool {
+    let session = app.engine.session();
+    let [id] = session.edit.selected_tracks[..] else { return false };
+    let records = session.track(id).is_some_and(|t| !t.inactive && (t.kind.is_midi() || t.kind == soundcraft_model::TrackKind::Audio));
+    records && app.run("mix.record_arm", serde_json::json!({"tracks": [id.0], "value": true})).is_ok()
+}
+
 /// Whether the main window draws the Studio layout.
 pub(crate) fn on(app: &SoundApp) -> bool {
     app.ui.layout == LayoutStyle::Studio
