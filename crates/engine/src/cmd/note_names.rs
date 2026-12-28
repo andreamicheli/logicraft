@@ -13,7 +13,7 @@ const FIRST_SLICE: f32 = 36.0;
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![cmd!(
-        noundo
+        query
         "midi.note_names",
         "Names of an Instrument's Keys",
         [],
