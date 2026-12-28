@@ -12,6 +12,7 @@ use soundcraft_engine::demo::demo_engine;
 use soundcraft_ui_egui::dialogs::Dialog;
 use soundcraft_ui_egui::localization::Language;
 use soundcraft_ui_egui::menus::{self, dynamic};
+use soundcraft_ui_egui::mix_window::category_name;
 use soundcraft_ui_egui::{MainWindow, Services, SoundApp};
 
 fn harness(engine: Engine, set: impl FnOnce(&mut SoundApp)) -> Harness<'static, SoundApp> {
@@ -112,7 +113,7 @@ fn a_refusal_from_a_dialog_or_a_menu_is_heard_in_the_interface_language() {
     let slot = Language::Spanish.text("Insert {} for {}").replacen("{}", "A", 1).replacen("{}", "Group", 1);
     h.get_by_label(&slot).click_secondary();
     h.run_steps(3);
-    h.get_by_label_contains(Language::Spanish.text(&format!("{:?}", plugin.category))).hover();
+    h.get_by_label_contains(Language::Spanish.text(category_name(plugin.category))).hover();
     h.run_steps(3);
     h.get_by_label(plugin.name).click();
     h.run_steps(3);

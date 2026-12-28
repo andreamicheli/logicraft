@@ -87,7 +87,7 @@ pub(super) fn plugin_menu_with_search(app: &mut SoundApp, ui: &mut Ui, id: Track
 }
 
 /// A category's submenu name, as the plugin browser names it.
-fn category_name(c: soundcraft_dsp::Category) -> &'static str {
+pub fn category_name(c: soundcraft_dsp::Category) -> &'static str {
     use soundcraft_dsp::Category as C;
     crate::plugin_manager::category_label(match c {
         C::Eq => "eq",

@@ -5,6 +5,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::json;
 use soundcraft_model::{AutoParam, Insert, Route, Track, TrackId};
 use soundcraft_ui_egui::edit_window::HEADER_W;
+use soundcraft_ui_egui::mix_window::category_name;
 use soundcraft_ui_egui::{Gesture, MainWindow, Services, SoundApp};
 
 const CMD: Modifiers = Modifiers { mac_cmd: true, command: true, ..Modifiers::NONE };
@@ -144,7 +145,7 @@ fn edit_window_insert_slots_open_change_and_add_plugins() {
 
     let plugin = soundcraft_dsp::plugins().iter().find(|p| !p.is_instrument).unwrap();
     press(&mut h, slot(2), PointerButton::Secondary, Modifiers::NONE);
-    let category = h.get_by_label(&format!("{:?}", plugin.category)).rect().center();
+    let category = h.get_by_label(category_name(plugin.category)).rect().center();
     h.state_mut().synthetic.push(Event::PointerMoved(category));
     for _ in 0..10 {
         step(&mut h);
@@ -274,7 +275,7 @@ fn short_tracks_show_insert_slots_as_squares() {
     step(&mut h);
     press(&mut h, square(4), PointerButton::Secondary, Modifiers::NONE);
     let plugin = soundcraft_dsp::plugins().iter().find(|p| !p.is_instrument).unwrap();
-    assert!(h.query_by_label(&format!("{:?}", plugin.category)).is_some());
+    assert!(h.query_by_label(category_name(plugin.category)).is_some());
 }
 
 /// A plugin's parameter submenu in the track view selector is a bounded scroll list, so a

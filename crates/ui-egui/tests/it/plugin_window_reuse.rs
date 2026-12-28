@@ -8,6 +8,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::{Value, json};
 use soundcraft_model::TrackId;
+use soundcraft_ui_egui::mix_window::category_name;
 use soundcraft_ui_egui::{MainWindow, Services, SoundApp};
 
 /// Vox and Gtr, each with a built-in effect in inserts A and B.
@@ -443,7 +444,7 @@ fn closing_a_window_returns_focus_to_its_insert() {
     let other = soundcraft_dsp::plugins().iter().find(|p| p.category == first.category && p.id != first.id).unwrap();
     h.get_by_label("Insert B for Vox").click_secondary();
     h.run_steps(3);
-    h.get_by_label(&format!("{:?}", first.category)).hover();
+    h.get_by_label(&category_name(first.category).to_string()).hover();
     h.run_steps(3);
     h.get_by_label(other.name).click();
     h.run_steps(4);
