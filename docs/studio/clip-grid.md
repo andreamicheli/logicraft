@@ -55,7 +55,7 @@ writes it as regions.
 
 ```sh
 soundcraft-cli run --demo --cmd 'grid.cell_new={"track":"Keys","scene":1,"kind":"pattern"}' \
-  --cmd 'grid.render={"path":"/tmp/grid.wav","end":"9|1|000","launches":[{"scene":1}]}'
+  --cmd 'grid.render={"path":"/tmp/grid.wav","start":0,"end":"9|1|000","launches":[{"scene":1}]}'
 ```
 
 ## How it is kept and played

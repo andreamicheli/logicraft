@@ -49,8 +49,8 @@ fn midi(s: &mut Session) -> (TrackId, Clip) {
     let t = s.add_track(TrackKind::Instrument, ChannelFormat::Stereo, None);
     s.track_mut(t).unwrap().instrument = Some(Insert::new("subtractive_synth"));
     let note = |pitch, start, length| Note { pitch, velocity: 100, release_velocity: 64, channel: 0, start, length };
-    let mut sequence = Sequence::default();
-    sequence.notes = vec![note(48, 0, 700), note(55, 960, 300), note(60, 1920, 240), note(63, 3300, 540)];
+    let notes = vec![note(48, 0, 700), note(55, 960, 300), note(60, 1920, 240), note(63, 3300, 540)];
+    let mut sequence = Sequence { notes, ..Default::default() };
     sequence.ctrls.push(CtrlEvent { tick: 1000, channel: 0, kind: CtrlKind::PitchBend, value: 900 });
     sequence.ctrls.push(CtrlEvent { tick: 3000, channel: 0, kind: CtrlKind::PitchBend, value: 0 });
     (t, Clip::midi(ClipId(0), "notes", 0, BAR_LEN, sequence))
@@ -221,4 +221,21 @@ fn notes_of_a_cell_go_through_the_midi_effects_and_end_with_it() {
     let (got, _) = play(&s, range, &[(0, launch(t, cell)), (BAR_LEN + 100, stop)]);
     assert_same(&got, &render_range(&up, range, 512), Range::new(0, BAR_LEN), "through the effects");
     assert_eq!(peak(&got, Range::new(3 * BAR_LEN, 4 * BAR_LEN)), 0.0, "no note hangs");
+}
+
+#[test]
+fn a_cell_that_joins_in_plays_as_if_it_had_begun_before() {
+    for make in [audio, midi] {
+        let mut s = Session::default();
+        let (t, clip) = make(&mut s);
+        let cell = add_cell(&mut s, t, clip, Cell::new(1, BAR));
+        let range = Range::new(0, 4 * BAR_LEN);
+        let (all, _) = play(&s, range, &[(BAR_LEN, launch(t, cell))]);
+        // A bar and a bit later, as a cell that was just recorded does.
+        let at = 2 * BAR_LEN + 9_000;
+        let (got, events) = play(&s, range, &[(at, GridAsk::Join { track: t, cell, began: BAR })]);
+        let [GridEvent { at: began, kind: GridEventKind::Start { into, .. }, .. }] = events[..] else { panic!("one start: {events:?}") };
+        assert!((at..at + 1_024).contains(&began) && into > 0, "at once: {events:?}");
+        assert_same(&got, &all, Range::new(3 * BAR_LEN, 4 * BAR_LEN), "in its beat");
+    }
 }
