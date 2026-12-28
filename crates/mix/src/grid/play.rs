@@ -4,7 +4,7 @@
 //! The grid counts ticks on its own clock, which goes on when the timeline jumps back at the end of a cycle:
 //! `clock = tick of the timeline + shift`.
 
-use super::{Cell, GridAsk, GridEvent, GridEventKind, GridFeed, PlayFrom, Quantize, TrackState, find_cell, global_quantize, ticks_long};
+use super::{Cell, GridAsk, GridEvent, GridEventKind, GridFeed, PlayFrom, Quantize, Then, TrackState, find_cell, global_quantize, ticks_long};
 use crate::clips::{ClipFx, OTHER_HAND, Ramp, clip_fx_params, render_clip_ramped};
 use crate::live_midi::LiveNotes;
 use crate::midi::{ctrl_message, midi_offset};
@@ -62,6 +62,9 @@ pub(crate) struct StripGrid {
     /// How loud the regions are: they fade when the cells take over.
     regions: f32,
     queued: Option<Queued>,
+    /// The cell started last and the clock when it was, until something else is asked of the track: what follows it counts
+    /// from there.
+    since: Option<(ClipId, i64)>,
     /// The tick the cell that waits is taken to have begun at.
     join: Option<i64>,
     /// Something else plays from this block on.
@@ -91,6 +94,7 @@ impl StripGrid {
             tail: None,
             regions: 1.0,
             queued: None,
+            since: None,
             join: None,
             turn: false,
             round: false,
@@ -169,6 +173,7 @@ impl StripGrid {
             q.at = None;
         }
         self.tail = None;
+        self.since = None;
         self.regions = if self.cells { 0.0 } else { 1.0 };
         self.offs = [NOT_HELD; 128];
         self.pedal = false;
@@ -298,7 +303,12 @@ impl GridPlayer {
             }
             _ => {
                 self.shift = 0;
-                strips.values_mut().filter_map(|strip| strip.grid.queued.as_mut()).for_each(|q| q.at = None);
+                for g in strips.values_mut().map(|strip| &mut strip.grid) {
+                    g.since = None;
+                    if let Some(q) = &mut g.queued {
+                        q.at = None;
+                    }
+                }
             }
         }
         let mut limit: Option<Samples> = None;
@@ -311,7 +321,8 @@ impl GridPlayer {
             self.bring(s, *id, strip, (pos, here), retimed);
             let g = &strip.grid;
             let ends = g.voice.map(|v| v.began.saturating_add(v.cell.length));
-            for at in ends.into_iter().chain(g.queued.and_then(|q| q.at)) {
+            let follows = s.track(*id).and_then(|t| g.follows(s, t)).map(|(at, ..)| at).filter(|at| *at > g.from);
+            for at in ends.into_iter().chain(g.queued.and_then(|q| q.at)).chain(follows) {
                 let at = s.tempo.tick_to_samples(at.saturating_sub(self.shift), s.sample_rate).saturating_add(g.offset);
                 let away = at.saturating_sub(pos).max(1);
                 limit = Some(limit.map_or(away, |l| l.min(away)));
@@ -353,6 +364,12 @@ impl GridPlayer {
                 }
             }
         }
+        if let Some((at, id, cell)) = g.follows(s, t).filter(|(at, ..)| *at <= g.from) {
+            g.since = None;
+            let chance = at.unsigned_abs() ^ id.0.rotate_left(32);
+            let next = cell.then.after(s, t, (id, cell), chance).map_or(Next::Silence, Next::Cell);
+            g.queued = Some(Queued { next, quantize: Quantize::Off, at: Some(g.from) });
+        }
         if let Some(q) = &mut g.queued {
             let quantize = if q.quantize == Quantize::Global { global_quantize(s) } else { q.quantize };
             let bar = s.tempo.meter_at_tick(here).ticks_per_bar().max(1);
@@ -372,11 +389,13 @@ impl GridPlayer {
                         }
                     }
                     Next::Silence => {
+                        g.since = None;
                         g.end_voice();
                         g.cells = true;
                         say(GridEventKind::Stop);
                     }
                     Next::Regions => {
+                        g.since = None;
                         g.end_voice();
                         g.cells = false;
                         strip.chase = true;
@@ -447,6 +466,15 @@ impl GridPlayer {
 }
 
 impl StripGrid {
+    /// When something follows the cell started last, by the clock, and that cell. Not while the track waits for what was
+    /// asked for.
+    fn follows(&self, s: &Session, t: &Track) -> Option<(i64, ClipId, Cell)> {
+        let (id, since) = self.since.filter(|_| self.queued.is_none())?;
+        let (_, cell) = find_cell(t, id).filter(|(_, cell)| cell.then != Then::Nothing)?;
+        let bar = s.tempo.meter_at_tick(since.saturating_sub(self.shift)).ticks_per_bar().max(1);
+        Some((since.saturating_add(bar.saturating_mul(cell.after)), id, cell))
+    }
+
     /// The cell stops: it fades out, or its notes end.
     fn end_voice(&mut self) {
         if let Some(v) = self.voice.take() {
@@ -478,6 +506,7 @@ fn start(s: &Session, g: &mut StripGrid, id: ClipId, cell: Cell, here: i64) -> i
     let into = into.rem_euclid(cell.length.max(1));
     g.end_voice();
     g.cells = true;
+    g.since = Some((id, g.from.saturating_sub(g.late)));
     let hand = g.tail.is_some_and(|v| !v.hand);
     let at = ticks_long(s, here, cell.start.saturating_add(into));
     g.voice = Some(Voice { id, cell, began: g.from.saturating_sub(g.late).saturating_sub(into), at, level: if at == 0 { 1.0 } else { 0.0 }, hand });

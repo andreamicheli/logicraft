@@ -310,3 +310,27 @@ fn a_cell_stays_on_its_beat_when_the_tempo_changes_while_it_plays() {
         assert!((state.into - tick.rem_euclid(BAR)).rem_euclid(BAR) <= 1, "block {block}: {} and {tick}", state.into);
     }
 }
+
+#[test]
+fn cells_go_on_to_what_follows_them() {
+    let mut s = Session::default();
+    let (t, clip) = audio(&mut s);
+    let of = |scene, then, after| Cell { then, after, ..Cell::new(scene, BAR) };
+    let a = add_cell(&mut s, t, clip.clone(), of(1, Then::Next, 2));
+    // Over after one bar, and what follows still comes on time.
+    let b = add_cell(&mut s, t, clip.clone(), Cell { looped: false, ..of(3, Then::Random, 2) });
+    let c = add_cell(&mut s, t, clip.clone(), of(4, Then::Stop, 1));
+    let range = Range::new(0, 12 * BAR_LEN);
+    let starts = |asks: &[(Samples, GridAsk)]| -> Vec<(i64, Option<ClipId>)> {
+        let (_, events) = play(&s, range, asks);
+        events.iter().map(|e| (e.at / BAR_LEN, if let GridEventKind::Start { cell, .. } = e.kind { Some(cell) } else { None })).collect()
+    };
+    let played = starts(&[(0, launch(t, a))]);
+    assert_eq!(played[..3], [(0, Some(a)), (2, Some(b)), (3, None)]);
+    let (at, next) = played[3];
+    assert!(at == 4 && (next == Some(a) || next == Some(c)), "another one: {played:?}");
+    assert_eq!(played, starts(&[(0, launch(t, a))]), "the same every time");
+    assert_eq!(starts(&[(0, launch(t, c))]), [(0, Some(c)), (1, None)]);
+    // What was asked for goes first.
+    assert_eq!(starts(&[(0, launch(t, c)), (100, launch(t, b))])[..2], [(0, Some(c)), (1, Some(b))]);
+}

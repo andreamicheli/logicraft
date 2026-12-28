@@ -9,7 +9,7 @@ use crate::{Engine, Result, TransportRequest, cmd, io};
 use craft_audio::AudioBuffer;
 use serde_json::{Value, json};
 use soundcraft_midi::Sequence;
-use soundcraft_mix::{CELL_LENGTH, Cell, GridAsk, GridEventKind, PlayFrom, PlayMode, Quantize, RangeRender, cells, global_quantize, has_cells};
+use soundcraft_mix::{CELL_LENGTH, Cell, GridAsk, GridEventKind, PlayFrom, PlayMode, Quantize, RangeRender, Then, cells, global_quantize, has_cells};
 use soundcraft_model::{ChannelFormat, Clip, ClipContent, ClipId, MAX_NAME_CHARS, Session, TrackId, TrackKind, truncate_chars};
 use soundcraft_time::Samples;
 
@@ -23,7 +23,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Get Clip Grid",
             [],
             None,
-            "{} → {quantize, recording, scenes: [{id, name}], tracks: [{track, name, plays: cells|regions, playing?, into?: ticks, queued?, stopping, switching, cells: [{clip, scene, name, kind, loop, length: ticks, start: ticks, quantize, mode, from, follow_tempo?}]}]}",
+            "{} → {quantize, recording, scenes: [{id, name}], tracks: [{track, name, plays: cells|regions, playing?, into?: ticks, queued?, stopping, switching, cells: [{clip, scene, name, kind, loop, length: ticks, start: ticks, quantize, mode, from, follow_tempo?, then?, after?: bars}]}]}",
             always,
             get
         ),
@@ -73,7 +73,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Set Cell Properties",
             [],
             None,
-            "{cell?/cells?, loop?, length?: ticks, bars?: length in bars, start?: ticks, quantize?: as grid.set_quantize or global, mode?: start_stop|momentary|retrigger, from?: start|stop_position|playing_position, follow_tempo?: bool (audio: fitted to the tempo again when it changes)}",
+            "{cell?/cells?, loop?, length?: ticks, bars?: length in bars, start?: ticks, quantize?: as grid.set_quantize or global, mode?: start_stop|momentary|retrigger, from?: start|stop_position|playing_position, follow_tempo?: bool (audio: fitted to the tempo again when it changes), then?: nothing|next|previous|first|random|again|stop (what the track plays after `after` bars of it), after?: 1..256 (4)}",
             always,
             cell_set
         ),
@@ -504,6 +504,8 @@ fn cell_set(e: &mut Engine, p: &Value) -> Result<Value> {
     let quantize = quantize_param(CMD, p)?;
     let mode = word(CMD, p, "mode", PlayMode::from_id)?;
     let from = word(CMD, p, "from", PlayFrom::from_id)?;
+    let then = word(CMD, p, "then", Then::from_id)?;
+    let after = whole(CMD, p, "after", soundcraft_mix::AFTER_BARS)?;
     for id in ids {
         let Some((_, _, was)) = cell(e.session(), id) else { continue };
         let now = Cell {
@@ -515,6 +517,8 @@ fn cell_set(e: &mut Engine, p: &Value) -> Result<Value> {
             mode: mode.unwrap_or(was.mode),
             from: from.unwrap_or(was.from),
             follow: follow.or(was.follow),
+            then: then.unwrap_or(was.then),
+            after: after.unwrap_or(was.after),
         };
         if now != was
             && let Some(c) = e.session_mut().find_clip_mut(id)

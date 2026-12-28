@@ -9,7 +9,10 @@ use soundcraft_model::{Clip, ClipId, Extensions, Session, Track, TrackKind};
 use soundcraft_time::{Samples, TICKS_PER_QUARTER};
 
 mod feed;
+mod next;
 pub(crate) mod play;
+
+pub use next::{AFTER_BARS, Then};
 
 pub use feed::{GridAsk, GridEvent, GridEventKind, GridFeed, TrackState};
 
@@ -149,12 +152,26 @@ pub struct Cell {
     pub from: PlayFrom,
     /// Whether its audio is fitted to the tempo again whenever that changes. `None`: as the regions of its track are.
     pub follow: Option<bool>,
+    /// What the track plays after `after` bars of it.
+    pub then: Then,
+    pub after: i64,
 }
 
 impl Cell {
     pub fn new(scene: u64, length: i64) -> Cell {
         let length = length.clamp(*CELL_LENGTH.start(), *CELL_LENGTH.end());
-        Cell { scene, looped: true, length, start: 0, quantize: Quantize::Global, mode: PlayMode::StartStop, from: PlayFrom::Start, follow: None }
+        Cell {
+            scene,
+            looped: true,
+            length,
+            start: 0,
+            quantize: Quantize::Global,
+            mode: PlayMode::StartStop,
+            from: PlayFrom::Start,
+            follow: None,
+            then: Then::Nothing,
+            after: 4,
+        }
     }
 
     /// The settings in `x`, `None` when its clip is no cell. What can't be used counts as its default. Does not allocate.
@@ -168,6 +185,8 @@ impl Cell {
         cell.quantize = word("quantize").and_then(Quantize::from_id).unwrap_or_default();
         cell.mode = word("mode").and_then(PlayMode::from_id).unwrap_or_default();
         cell.follow = v.get("follow_tempo").and_then(Value::as_bool);
+        cell.then = word("then").and_then(Then::from_id).unwrap_or_default();
+        cell.after = whole("after").unwrap_or(cell.after).clamp(*AFTER_BARS.start(), *AFTER_BARS.end());
         cell.from = word("from").and_then(PlayFrom::from_id).unwrap_or_default();
         Some(cell)
     }
@@ -182,6 +201,9 @@ impl Cell {
             "mode": self.mode.id(),
             "from": self.from.id(),
         });
+        if self.then != Then::Nothing {
+            (v["then"], v["after"]) = (self.then.id().into(), self.after.into());
+        }
         if let Some(follow) = self.follow {
             v["follow_tempo"] = follow.into();
         }

@@ -105,8 +105,8 @@ use automation::{
     with_level,
 };
 pub use grid::{
-    CELL_KEY, CELL_LENGTH, Cell, GRID_KEY, GridAsk, GridEvent, GridEventKind, GridFeed, PlayFrom, PlayMode, Quantize, TrackState, cell_playlist,
-    cells, find_cell, global_quantize, has_cells,
+    AFTER_BARS, CELL_KEY, CELL_LENGTH, Cell, GRID_KEY, GridAsk, GridEvent, GridEventKind, GridFeed, PlayFrom, PlayMode, Quantize, Then, TrackState,
+    cell_playlist, cells, find_cell, global_quantize, has_cells,
 };
 pub use instances::{
     INSTRUMENT_SLOT, InstanceSpec, NewInstance, PluginFailures, PreparedInstance, create_instance, create_spec_instance, instance_channels,
