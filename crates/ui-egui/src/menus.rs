@@ -53,6 +53,7 @@ pub const UI_COMMANDS: &[(&str, &str, &str, Option<&str>)] = &[
     ("studio.control_bar", "Customize Control Bar", "", None),
     ("studio.new_stack", "New Track Stack...", "", None),
     ("studio.solos", "Clear or Restore Solos", "", None),
+    ("studio.add_plugin", "Search and Add Plug-in...", "", None),
     ("studio.track_zoom", "Height of Every Track", "", None),
     ("studio.editor", "Open a Studio Editor", "", None),
     ("studio.cycle_move", "Move the Cycle by Its Length", "", None),
