@@ -371,11 +371,26 @@ const REGION: Items = &[
     ("Set Cycle to Selection", "studio.cycle_selection", "{}"),
 ];
 
+/// Edit › Section: the cycle range, or else the selection, of every track or the selected ones.
+const SECTION: Items = &[
+    ("Cut Section", "section.cut", "{}"),
+    ("Copy Section", "section.copy", "{}"),
+    ("Insert Section at Playhead", "section.insert", "{}"),
+    ("Repeat Section...", "section.repeat", "{}"),
+    ("Insert Silent Section", "section.insert_silence", "{}"),
+    ("", "", ""),
+    ("Cut Section of Selected Tracks", "section.cut", r#"{"selected": true}"#),
+    ("Copy Section of Selected Tracks", "section.copy", r#"{"selected": true}"#),
+    ("Repeat Section on Selected Tracks...", "section.repeat_selected", "{}"),
+    ("Insert Silence on Selected Tracks", "section.insert_silence", r#"{"selected": true}"#),
+];
+
 /// Edit, with the automation switch as an item that is on or off.
 fn edit_items(app: &mut SoundApp, ui: &mut Ui) {
     items(app, ui, EDIT);
     ui.menu_button(crate::localization::text("Select"), |ui| items(app, ui, SELECT));
     ui.menu_button(crate::localization::text("Move"), |ui| items(app, ui, MOVE));
+    ui.menu_button(crate::localization::text("Section"), |ui| items(app, ui, SECTION));
     ui.separator();
     let follows = app.engine.session().edit.automation_follows_edit;
     if ui.selectable_label(follows, crate::localization::text("Move Automation with Regions")).clicked() {

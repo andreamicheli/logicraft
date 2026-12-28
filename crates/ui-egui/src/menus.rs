@@ -317,6 +317,8 @@ const DIALOG_COMMANDS: &[&str] = &[
     "session.save_copy",
     "track.group",
     "edit.repeat",
+    "section.repeat",
+    "section.repeat_selected",
     "edit.shift",
     "edit.fades_create",
     "setup.session",

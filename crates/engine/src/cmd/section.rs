@@ -64,6 +64,19 @@ pub fn specs() -> Vec<CommandSpec> {
             repeat
         ),
         cmd!(
+            "section.repeat_selected",
+            "Repeat Section on Selected Tracks...",
+            ["Edit"],
+            None,
+            "{count, start?, end?} — `section.repeat` for the selected tracks only",
+            has_tracks,
+            |e, p| {
+                let mut p = p.clone();
+                p["selected"] = json!(true);
+                repeat(e, &p)
+            }
+        ),
+        cmd!(
             "section.insert_silence",
             "Insert Silent Section",
             ["Edit"],

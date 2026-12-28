@@ -777,6 +777,9 @@ impl Dialogs {
                 key: "path".into(),
             },
             "edit.repeat" => Dialog::Number { cmd: id.into(), title: "Repeat".into(), key: "count".into(), value: 2.0, suffix: "times".into() },
+            "section.repeat" | "section.repeat_selected" => {
+                Dialog::Number { cmd: id.into(), title: "Repeat Section".into(), key: "count".into(), value: 1.0, suffix: "times".into() }
+            }
             "edit.shift" => {
                 Dialog::Number { cmd: id.into(), title: "Shift (seconds)".into(), key: "by_seconds".into(), value: 1.0, suffix: "s".into() }
             }
@@ -1918,7 +1921,11 @@ fn run_dialog_action(app: &mut SoundApp, d: &mut Dialog, cmd: &str, params: Valu
 
 /// The whole-number range a number dialog's command takes, if it takes only whole numbers.
 fn whole_count(cmd: &str) -> Option<(f64, f64)> {
-    (cmd == "edit.repeat").then_some((1.0, 999.0))
+    match cmd {
+        "edit.repeat" => Some((1.0, 999.0)),
+        "section.repeat" | "section.repeat_selected" => Some((1.0, 64.0)),
+        _ => None,
+    }
 }
 
 /// The parameters a number dialog sends: a whole-number command gets its value rounded into range.
