@@ -18,6 +18,7 @@ bass that pumps with the kick, a gate on a pad that opens with the drums.
 | Plugin | Side chain |
 |---|---|
 | Built-in compressor/limiter, expander/gate, channel strip (gate and compressor), ring modulator | yes |
+| Built-in auto filter (its envelope follows the key) | yes |
 | Built-in maximizer, de-esser | no: the maximizer's ceiling depends on detecting its own input |
 | CLAP with a second audio input port | yes |
 | VST3 with a second audio input bus | yes; without a key that bus hears the track itself |

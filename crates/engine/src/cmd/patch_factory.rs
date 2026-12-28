@@ -455,6 +455,20 @@ pub(crate) fn all() -> Vec<Patch> {
             .fx("eq_7band", &[("hpf_on", 1.0), ("hpf_freq", 28.0), ("high_shelf_gain", 1.0)])
             .fx("compressor", &[("threshold", -12.0), ("ratio", 1.5), ("attack", 40.0), ("makeup", 1.0)])
             .fx("maximizer", &[("threshold", -3.0), ("ceiling", -0.5)]),
+        patch("Filter Pump", "Electronic", Aux, "speaker").fx(
+            "auto_filter",
+            &[("cutoff", 500.0), ("resonance", 45.0), ("env_amount", 0.0), ("lfo_amount", 70.0), ("lfo_shape", 2.0), ("lfo_sync", 3.0)],
+        ),
+        patch("Slow Sweep", "Electronic", Aux, "speaker").fx(
+            "auto_filter",
+            &[("cutoff", 900.0), ("resonance", 55.0), ("env_amount", 0.0), ("lfo_amount", 80.0), ("lfo_shape", 1.0), ("lfo_sync", 7.0)],
+        ),
+        patch("Touch Wah", "Electronic", Audio, "guitar").fx(
+            "auto_filter",
+            &[("mode", 1.0), ("cutoff", 350.0), ("resonance", 70.0), ("env_amount", 80.0), ("env_release", 120.0), ("drive", 6.0)],
+        ),
+        patch("Ducked Ping-Pong", "Electronic", Aux, "speaker")
+            .fx("mod_delay", &[("time", 375.0), ("feedback", 45.0), ("mix", 100.0), ("lpf", 6000.0), ("pingpong", 1.0), ("duck", 70.0)]),
         patch("Wide Space", "Bus", Aux, "speaker")
             .fx("room_reverb", &[("mix", 100.0), ("decay", 3.5), ("size", 85.0), ("width", 100.0), ("low_cut", 200.0)]),
     ]

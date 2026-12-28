@@ -139,6 +139,7 @@ fn picked(plugin: &str) -> Option<&'static [(&'static str, &'static [&'static st
         "phaser" => &[("", &["rate", "depth", "feedback", "mix"])],
         "saturator" => &[("", &["drive", "tone", "mix"])],
         "lofi" => &[("", &["bits", "sample_rate", "mix"])],
+        "auto_filter" => &[("", &["cutoff", "resonance", "env_amount", "lfo_amount", "mix"])],
         "pitch_shifter" => &[("", &["semitones", "mix"])],
         "gain" | "trim" => &[("", &["gain"])],
         _ => return None,
