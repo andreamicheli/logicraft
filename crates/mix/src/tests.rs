@@ -8126,3 +8126,25 @@ fn a_replaced_sample_goes_back_with_the_parts() {
         assert_eq!(old.is_some(), sample.is_some());
     }
 }
+
+/// An External MIDI track's clip notes go out to its port as the mixer plays them, and not while it is muted. The
+/// queue is one for the process: no other test of this crate takes from it.
+#[test]
+fn an_external_midi_track_sends_its_clip_notes_unless_muted() {
+    use soundcraft_dsp::plugins::external_midi;
+    let port = external_midi::port_key("mixer test");
+    let sent = |mute: bool| {
+        let mut s = synth_session(0.0);
+        let t = &mut s.tracks[0];
+        t.mixer.mute = mute;
+        let mut ins = Insert::new(external_midi::ID);
+        ins.params.insert("port".into(), port as f32);
+        t.instrument = Some(ins);
+        let mut eng = MixEngine::new(48_000.0, 512);
+        let mut out = vec![vec![0.0; 512]; 2];
+        eng.render(&s, 0, 512, &mut out);
+        std::iter::from_fn(external_midi::next).filter(|m| m.port == port).any(|m| m.bytes == [0x90, 60, 100])
+    };
+    assert!(sent(false));
+    assert!(!sent(true));
+}

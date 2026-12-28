@@ -174,7 +174,9 @@ pub fn specs() -> Vec<CommandSpec> {
                 let path = job.path().to_path_buf();
                 stems.finish_stem(path, job.run()?);
             }
-            Ok(stems.reply())
+            let mut reply = stems.reply();
+            super::external_midi::report_skipped(&mut reply, e.session());
+            Ok(reply)
         }),
         cmd!(noundo "file.export_midi", "MIDI...", ["File", "Export"], None, "{path, tracks?, replace?: false}", always, |e, p| {
             let path = str_param(p, "path").ok_or_else(|| bad("file.export_midi", "`path` required"))?.to_string();

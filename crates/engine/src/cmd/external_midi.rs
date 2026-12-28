@@ -92,9 +92,14 @@ fn panic(_: &mut Engine, _: &Value) -> Result<Value> {
     Ok(json!({}))
 }
 
+/// The names of the External MIDI tracks a bounce leaves out: those not muted.
+pub fn external_midi_tracks(s: &Session) -> Vec<&str> {
+    s.tracks.iter().filter(|t| !t.mixer.mute && external(s, t.id).is_some()).map(|t| t.name.as_str()).collect()
+}
+
 /// A bounce renders no External MIDI track: says so in its reply.
 pub(super) fn report_skipped(out: &mut Value, s: &Session) {
-    let names: Vec<&str> = s.tracks.iter().filter(|t| !t.mixer.mute && external(s, t.id).is_some()).map(|t| t.name.as_str()).collect();
+    let names = external_midi_tracks(s);
     let Some(o) = out.as_object_mut().filter(|_| !names.is_empty()) else { return };
     let said = format!("External MIDI tracks are not in the file: {}", names.join(", "));
     match o.get("warning").and_then(Value::as_str) {

@@ -25,6 +25,9 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
         super::clip_grid::inspector::show(app, ui, &s);
         super::region_inspector::show(app, ui, &s);
         super::track_inspector::show(app, ui, &s, track);
+        if let Some(t) = track.filter(|t| crate::external_midi::is_external(t)) {
+            section(ui, crate::localization::text("External MIDI"), true, |ui| crate::external_midi::settings(app, ui, t.id));
+        }
     });
     if (out.content_size.y - needed).abs() > 0.5 {
         ui.ctx().data_mut(|d| d.insert_temp(height_id, out.content_size.y));

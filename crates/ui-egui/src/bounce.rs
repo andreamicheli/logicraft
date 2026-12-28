@@ -206,7 +206,8 @@ pub fn step(app: &mut SoundApp, ctx: &egui::Context) {
             let missing: Vec<(&str, &str)> = done.missing_audio.iter().map(|m| (m.audio.as_str(), m.track.as_str())).collect();
             let failed: Vec<(&str, &str)> = done.failed_plugins.iter().map(|f| (f.plugin.as_str(), f.track.as_str())).collect();
             // First, so a narrow window doesn't cut it off.
-            Some([missing_audio(&missing), failed_plugins(&failed), Some(bounced)].into_iter().flatten().collect::<Vec<_>>().join(" "))
+            let external = external_midi(app);
+            Some([missing_audio(&missing), failed_plugins(&failed), external, Some(bounced)].into_iter().flatten().collect::<Vec<_>>().join(" "))
         }
         Err(e) => {
             if let Some(export) = app.stems.take() {
@@ -288,6 +289,12 @@ pub(crate) fn publication_command(app: &mut SoundApp, id: &str) -> Option<Result
 }
 
 /// The status line about plugins (each with its track) that dropped out of a bounce or a Commit.
+/// What a bounce says of the tracks that only send MIDI.
+fn external_midi(app: &SoundApp) -> Option<String> {
+    let names = soundcraft_engine::cmd::external_midi_tracks(app.engine.session());
+    (!names.is_empty()).then(|| crate::localized_format!("External MIDI tracks are not in the file: {}", names.join(", ")))
+}
+
 fn failed_plugins(failed: &[(&str, &str)]) -> Option<String> {
     match failed {
         [] => None,

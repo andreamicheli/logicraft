@@ -995,6 +995,7 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
             apply_params(inst, ins, t, INSTRUMENT_SLOT, pos);
         }
         inst.plugin.set_transport(transport);
+        inst.plugin.set_muted(t.mixer.mute || blk.soloed_out || mute_automation_at(t, None).is_some_and(|muted| muted(pos)));
         // Whether the clips' controller values were sent to the instrument for this block.
         // A start or seek: notes already sounding are struck again too (not when only a live
         // source went away, below; those notes are still held).

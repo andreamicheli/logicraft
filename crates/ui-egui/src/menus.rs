@@ -37,6 +37,7 @@ pub const UI_COMMANDS: &[(&str, &str, &str, Option<&str>)] = &[
     ("studio.bounce_in_place", "Bounce in Place...", "", None),
     ("studio.export_loop", "Export as Loop...", "", None),
     ("studio.new_tracks_dialog", "New Tracks...", "", None),
+    ("midi.output_ports", "MIDI Output Ports", "", None),
     ("studio.global_row", "Show or Size a Global Track", "", None),
     ("studio.new_marker", "New Marker at Playhead", "", None),
     ("studio.zoom_focused_track", "Zoom Focused Track", "", None),

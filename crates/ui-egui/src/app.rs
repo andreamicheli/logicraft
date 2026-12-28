@@ -74,6 +74,7 @@ impl SoundApp {
             before_first_frame: true,
             signal: Default::default(),
             midi_inputs: None,
+            midi_sender: None,
             midi_scan_at: 0.0,
             midi_take: Vec::new(),
             midi_take_lost: 0,
@@ -642,6 +643,7 @@ impl SoundApp {
         crate::studio::stack_dialog::show(self, &ctx);
         crate::studio::pointer::mark(self, &ctx);
         crate::studio::hardware::poll(self, &ctx);
+        crate::external_midi::frame(self);
         if let Some((track, slot)) = self.ui.studio.add_plugin.take() {
             crate::plugin_slot::SlotPanel::open_for_here(self, &ctx, track, slot);
         }

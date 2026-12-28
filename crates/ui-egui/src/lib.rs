@@ -26,6 +26,7 @@ pub mod dialogs;
 pub mod docking;
 pub mod edit_window;
 mod export;
+mod external_midi;
 pub mod fonts;
 pub mod framework;
 pub mod icons;
@@ -786,6 +787,8 @@ pub struct SoundApp {
     signal: app::SignalWatch,
     /// MIDI device input, opened on the first frame of an app that has an audio engine.
     pub midi_inputs: Option<soundcraft_playback::midi::MidiInputs>,
+    /// Sends what External MIDI tracks play, once a session has one.
+    midi_sender: Option<soundcraft_playback::midi_out::MidiSender>,
     /// When the MIDI ports were last looked for (app uptime, seconds).
     midi_scan_at: f64,
     /// MIDI played during the current record pass.

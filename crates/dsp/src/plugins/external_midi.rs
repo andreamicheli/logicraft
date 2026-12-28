@@ -15,7 +15,8 @@ const CLOCKS: f64 = 24.0;
 const CHANNELS: &[&str] = &["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16"];
 
 static PARAMS: [ParamInfo; 4] = [
-    lin("port", "Output Port", 0.0, 16_777_215.0, 0.0, Unit::None),
+    // A number made from the port's name: the controls of midi.external_set choose it, not a knob.
+    ParamInfo { automatable: false, ..lin("port", "Output Port", 0.0, 16_777_215.0, 0.0, Unit::None) },
     choice("channel", "Channel", CHANNELS, 0),
     toggle("clock", "Send Clock", false),
     lin("offset", "Port Delay", -200.0, 200.0, 0.0, Unit::Ms),
@@ -156,6 +157,8 @@ pub struct ExternalMidi {
     params: Params,
     sample_rate: f64,
     offline: bool,
+    /// The track is muted: no new note is struck.
+    muted: bool,
     /// Keys struck and not let go.
     held: [bool; 128],
     transport: Transport,
@@ -169,6 +172,7 @@ impl Default for ExternalMidi {
             params: Params::new(&PARAMS),
             sample_rate: 48_000.0,
             offline: false,
+            muted: false,
             held: [false; 128],
             transport: Transport::default(),
             expected: None,
@@ -206,6 +210,15 @@ impl ExternalMidi {
             let sixteenths = (quarters * 4.0).clamp(0.0, 16_383.0) as u16;
             self.send(0, [0xF2, (sixteenths & 0x7F) as u8, (sixteenths >> 7) as u8], 3);
             self.send(0, [0xFB, 0, 0], 1);
+        }
+    }
+}
+
+impl Drop for ExternalMidi {
+    /// A track taken away with keys down does not leave them sounding.
+    fn drop(&mut self) {
+        if self.held.contains(&true) {
+            self.all_notes_off();
         }
     }
 }
@@ -283,8 +296,15 @@ impl Plugin for ExternalMidi {
         }
     }
 
+    fn set_muted(&mut self, muted: bool) {
+        if muted && !self.muted {
+            self.all_notes_off();
+        }
+        self.muted = muted;
+    }
+
     fn note_on(&mut self, offset: usize, note: u8, velocity: u8) {
-        if let Some(h) = self.held.get_mut(usize::from(note)) {
+        if let Some(h) = self.held.get_mut(usize::from(note)).filter(|_| !self.muted) {
             *h = true;
             self.channel(offset, [0x90, note, velocity.max(1)]);
         }
@@ -345,6 +365,12 @@ mod tests {
         assert_eq!(got[1], [0xFB]);
         assert!(got.contains(&vec![0x92, 60, 100]) && got.contains(&vec![0x82, 60, 0]) && got.contains(&vec![0xF8]));
         assert!(got.contains(&vec![0xB2, 123, 0]) && got.contains(&vec![0xFC]));
+
+        p.set_muted(true);
+        sent(port);
+        p.note_on(0, 61, 100);
+        assert!(sent(port).is_empty(), "a muted track strikes nothing");
+        p.set_muted(false);
 
         p.set_offline(true);
         p.note_on(0, 60, 100);

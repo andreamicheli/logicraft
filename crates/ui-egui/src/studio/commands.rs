@@ -31,6 +31,7 @@ pub(crate) fn params_doc(id: &str) -> Option<&'static str> {
         "studio.zoom_focused_track" => "{} — the selected tracks tall, or back to the height they had",
         "studio.global_row" => "{row: arrangement|markers|tempo|meter|key, visible?: bool, height?: points} — one global track",
         "studio.new_marker" => "{name?} — a marker at the playhead",
+        "midi.output_ports" => "{} — the names of the MIDI outputs an External MIDI track can send to. Reply: {supported, ports}",
         "studio.new_tracks_dialog" => "{} — asks what new tracks to make: kind, number, input, output and a patch",
         "studio.bounce_in_place" => "{tracks?} — asks how to bounce those tracks, or the selected regions, to audio",
         "studio.export_loop" => "{} — asks for the name, tags and folder of a loop made of the selected regions",
@@ -81,6 +82,7 @@ pub(crate) fn run(app: &mut SoundApp, id: &str, p: &Value) -> Option<Result<Valu
         "studio.bounce_in_place" => super::bounce::open(app, p),
         "studio.export_loop" => super::bounce::open_loop(app),
         "studio.new_tracks_dialog" => super::new_tracks::open(app),
+        "midi.output_ports" => Ok(crate::external_midi::ports()),
         "studio.global_row" => super::global::set_row(app, p),
         "studio.new_marker" => {
             let mut params = p.clone();

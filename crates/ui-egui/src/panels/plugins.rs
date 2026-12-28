@@ -220,6 +220,10 @@ pub(super) fn plugin_windows(app: &mut SoundApp, ctx: &egui::Context) {
                 );
                 return;
             }
+            if instrument && ins.plugin == soundcraft_dsp::plugins::external_midi::ID {
+                crate::external_midi::settings(app, ui, tid);
+                return;
+            }
             if instrument && ins.plugin == crate::sampler_window::SAMPLER {
                 super::sampler_editor::show(app, ui, tid, &ins);
                 return;

@@ -377,6 +377,9 @@ pub trait Plugin: Send {
     /// program change) at a sample offset within the next block.
     fn midi(&mut self, _offset: usize, _msg: [u8; 3]) {}
     fn all_notes_off(&mut self) {}
+    /// Instruments whose sound does not pass the track's mute (External MIDI): told before each block whether the
+    /// track is muted or soloed out.
+    fn set_muted(&mut self, _muted: bool) {}
     /// Sample-playing instruments (the Sampler): the recorded audio to play, `None` to clear it.
     /// `false` when the plugin does not play samples. Does not allocate; sounding voices stop.
     /// The previous sample is dropped here, so hosts keep their own reference to it (the
