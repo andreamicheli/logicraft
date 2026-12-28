@@ -127,6 +127,7 @@ pub(crate) fn restore(s: &mut Session, t: TrackId, dir: Option<&Path>, patch: &P
 pub(crate) fn sweep(dir: &Path, patches: &[Patch]) {
     let used: std::collections::BTreeSet<&str> = patches
         .iter()
+        .flat_map(|p| std::iter::once(p).chain(&p.members))
         .flat_map(|p| {
             p.instrument.iter().chain(p.inserts.iter().flatten()).filter_map(|x| x.sample.as_deref()).chain(p.zone_audio.values().map(String::as_str))
         })

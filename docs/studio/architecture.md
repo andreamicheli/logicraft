@@ -104,3 +104,10 @@ inserts and instruments (from a plugin window or Quick Controls), one undo step 
 settings; Stop pressed while stopped goes to the cycle start while cycle is on, else to the start; Command on Rewind and
 Forward goes to the previous and next marker. The position's digits drag the playhead, and a double-click (or Enter) types
 one. A right-click on the bar adds the Capture Recording key (`studio.control_bar`, `event.retrospective_record`).
+
+## Track stacks
+
+A summing stack is a routing folder. A folder stack is a folder with no input bus: its members keep their outputs and are
+under its fader, mute and solo as under a VCA master (`soundcraft_mix::is_folder_stack`). `track.stack` and
+`track.unpack_stack` make and undo them (Command-Shift-G and Command-Shift-U in the Studio layout); dragging headers in and
+out of a folder moves tracks in and out of a stack. The "S" button over the headers clears the solos and brings them back.

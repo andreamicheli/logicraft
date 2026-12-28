@@ -132,3 +132,21 @@ fn a_sampler_patch_brings_its_zones_and_slices_to_an_empty_session() {
     e.execute("patch.delete", &json!({"name": "Kit"})).unwrap();
     assert!(crate::io::folder_files(&dir.join("patches").join("audio")).unwrap().is_empty());
 }
+
+#[test]
+fn a_summing_stack_is_saved_and_loaded_with_its_tracks() {
+    let dir = std::env::temp_dir().join(format!("soundcraft-stack-patches-{}", std::process::id()));
+    let mut e = crate::demo::demo_engine();
+    e.set_settings_dir(&dir);
+    let folder = e.execute("track.stack", &json!({"tracks": ["Kick", "Keys"], "name": "Band"})).unwrap()["folder"].as_u64().unwrap();
+    e.execute("patch.save", &json!({"name": "Band", "category": "Stacks", "track": folder})).unwrap();
+
+    let mut other = Engine::default();
+    other.set_settings_dir(&dir);
+    let loaded = TrackId(other.execute("patch.load", &json!({"name": "Band"})).unwrap()["track"].as_u64().unwrap());
+    let s = other.session();
+    let members: Vec<_> = s.tracks.iter().filter(|t| t.folder == Some(loaded)).collect();
+    assert_eq!(members.len(), 2);
+    let bus = s.track(loaded).unwrap().mixer.input.clone();
+    assert!(members.iter().all(|t| t.mixer.output == bus), "the members play into the stack");
+}

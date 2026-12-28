@@ -23,6 +23,7 @@ fn patch(name: &str, category: &str, kind: PatchKind, icon: &str) -> Patch {
         controls: None,
         sampler: None,
         zone_audio: Default::default(),
+        members: Vec::new(),
     }
 }
 

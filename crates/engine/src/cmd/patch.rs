@@ -28,6 +28,8 @@ pub enum PatchKind {
     Instrument,
     Audio,
     Aux,
+    /// A summing stack with its tracks.
+    Stack,
 }
 
 impl PatchKind {
@@ -36,6 +38,7 @@ impl PatchKind {
             Self::Instrument => "instrument",
             Self::Audio => "audio",
             Self::Aux => "aux",
+            Self::Stack => "stack",
         }
     }
 
@@ -43,6 +46,8 @@ impl PatchKind {
     /// that carries audio; an instrument needs an instrument track.
     pub fn fits(self, kind: TrackKind) -> bool {
         match self {
+            // A stack is always loaded as tracks of its own.
+            Self::Stack => false,
             Self::Instrument => kind == TrackKind::Instrument,
             Self::Audio | Self::Aux => matches!(kind, TrackKind::Audio | TrackKind::Aux | TrackKind::Instrument | TrackKind::Master),
         }
@@ -103,6 +108,9 @@ pub struct Patch {
     pub sampler: Option<Value>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub zone_audio: BTreeMap<String, String>,
+    /// The tracks of a stack.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<Patch>,
 }
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -249,6 +257,7 @@ fn load(e: &mut Engine, p: &Value) -> Result<Value> {
                 PatchKind::Instrument => (TrackKind::Instrument, ChannelFormat::Stereo),
                 PatchKind::Audio => (TrackKind::Audio, ChannelFormat::Mono),
                 PatchKind::Aux => (TrackKind::Aux, ChannelFormat::Stereo),
+                PatchKind::Stack => return load_stack(e, &patch),
             };
             let s = e.session_mut();
             let id = s.add_track(kind, format, Some(&patch.name));
@@ -373,6 +382,7 @@ fn capture(s: &Session, t: TrackId, name: &str, category: &str) -> Result<Patch>
         TrackKind::Instrument => PatchKind::Instrument,
         TrackKind::Audio => PatchKind::Audio,
         TrackKind::Aux | TrackKind::Master => PatchKind::Aux,
+        TrackKind::Folder if !soundcraft_mix::is_folder_stack(tr) => PatchKind::Stack,
         _ => return Err(bad(CMD, format!("`{}` has no sound of its own to save", tr.name))),
     };
     let mut inserts: Vec<Option<PatchPlugin>> = tr.mixer.inserts.iter().map(|x| x.as_ref().map(plugin_of)).collect();
@@ -400,7 +410,60 @@ fn capture(s: &Session, t: TrackId, name: &str, category: &str) -> Result<Patch>
         controls: tr.extensions.get(CONTROLS_KEY).cloned(),
         sampler: None,
         zone_audio: BTreeMap::new(),
+        members: Vec::new(),
     })
+}
+
+/// The stack of track `t` as a patch: its own strip, and each track directly in it that has a sound.
+fn capture_stack(e: &Engine, t: TrackId, name: &str, category: &str, dir: &std::path::Path, notes: &mut Vec<String>) -> Result<Patch> {
+    let s = e.session();
+    let mut patch = capture(s, t, name, category)?;
+    super::patch_audio::capture(s, t, dir, &mut patch, notes)?;
+    if patch.kind != PatchKind::Stack {
+        return Ok(patch);
+    }
+    for member in s.tracks.iter().filter(|x| x.folder == Some(t)) {
+        let Ok(mut held) = capture(s, member.id, &member.name, category) else {
+            notes.push(format!("`{}` has no sound of its own and is not in the patch", member.name));
+            continue;
+        };
+        if held.kind == PatchKind::Stack {
+            notes.push(format!("`{}` is a stack inside the stack and is not in the patch", member.name));
+            continue;
+        }
+        super::patch_audio::capture(s, member.id, dir, &mut held, notes)?;
+        patch.members.push(held);
+    }
+    if patch.members.is_empty() {
+        return Err(bad("patch.save", "the stack has no tracks with a sound to save"));
+    }
+    Ok(patch)
+}
+
+/// Makes a stack patch's tracks, stacks them and gives the stack its own strip.
+fn load_stack(e: &mut Engine, patch: &Patch) -> Result<Value> {
+    const CMD: &str = "patch.load";
+    let mut notes = Vec::new();
+    let mut members = Vec::new();
+    for member in patch.members.iter().take(MAX_MEMBERS) {
+        let (kind, format) = match member.kind {
+            PatchKind::Instrument => (TrackKind::Instrument, ChannelFormat::Stereo),
+            PatchKind::Audio => (TrackKind::Audio, ChannelFormat::Mono),
+            PatchKind::Aux => (TrackKind::Aux, ChannelFormat::Stereo),
+            PatchKind::Stack => continue,
+        };
+        let id = e.session_mut().add_track(kind, format, Some(&member.name));
+        apply(e, id, member, &mut notes)?;
+        members.push(id.0);
+    }
+    if members.is_empty() {
+        return Err(bad(CMD, "the stack patch has no tracks"));
+    }
+    let made = super::track::move_to_folder(e, &json!({"tracks": members, "name": patch.name}))?;
+    let folder = made["folder"].as_u64().map(TrackId).ok_or_else(|| bad(CMD, "no stack was made"))?;
+    apply(e, folder, patch, &mut notes)?;
+    e.session_mut().edit.selected_tracks = vec![folder];
+    Ok(json!({"track": folder, "notes": notes}))
 }
 
 fn category_of<'a>(p: &'a Value, cmd: &str) -> Result<Option<&'a str>> {
@@ -438,9 +501,10 @@ fn save(e: &mut Engine, p: &Value) -> Result<Value> {
     let existing = user_patches(e).into_iter().find(|(x, _)| x.name.eq_ignore_ascii_case(name)).map(|(_, f)| f);
     free(e, CMD, name, existing.as_ref().filter(|_| overwrite))?;
     let mut notes = Vec::new();
-    let mut patch = capture(e.session(), t, name, category)?;
+    // Refused before anything is made for a track that has no sound.
+    capture(e.session(), t, name, category)?;
     io::make_dir(&dir)?;
-    super::patch_audio::capture(e.session(), t, &dir, &mut patch, &mut notes)?;
+    let patch = capture_stack(e, t, name, category, &dir, &mut notes)?;
     let file = match existing {
         Some(f) => f,
         None => dir.join(format!("{name}.json")),
@@ -496,6 +560,7 @@ fn delete(e: &mut Engine, p: &Value) -> Result<Value> {
 
 /// The names marked as favorites.
 const FAVORITES: &str = "favorites.json";
+const MAX_MEMBERS: usize = 64;
 
 fn favorites(e: &Engine) -> Vec<String> {
     let Some(file) = e.settings_dir.as_ref().map(|d| d.join(FOLDER).join(FAVORITES)) else { return Vec::new() };

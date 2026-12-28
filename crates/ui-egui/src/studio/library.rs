@@ -268,6 +268,7 @@ fn fits(app: &SoundApp, track: u64, patch: &Value) -> bool {
     let kind = match patch["kind"].as_str() {
         Some("instrument") => PatchKind::Instrument,
         Some("audio") => PatchKind::Audio,
+        Some("stack") => PatchKind::Stack,
         _ => PatchKind::Aux,
     };
     app.engine.session().track(soundcraft_model::TrackId(track)).is_some_and(|t| kind.fits(t.kind))
@@ -278,6 +279,7 @@ fn kind_label(kind: &str) -> &'static str {
     match kind {
         "instrument" => text("Instrument"),
         "audio" => text("Effects"),
+        "stack" => text("Stack"),
         _ => text("Bus"),
     }
 }
