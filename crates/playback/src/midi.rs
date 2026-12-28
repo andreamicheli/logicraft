@@ -314,9 +314,8 @@ impl MidiFeed {
         let data = |i: usize| bytes.get(i).copied().unwrap_or(0) & 0x7F;
         let event = LiveMidi { offset: 0, port, status, data1: data(1), data2: data(2) };
         let e = pack(&event);
-        if open.is_none_or(|open| open.load(Ordering::Acquire)) {
-            self.controls.hear(status, data(1), data(2));
-        }
+        // A shut-off connection says nothing to the app either.
+        let assigned = open.is_none_or(|open| open.load(Ordering::Acquire)) && self.controls.take(status, data(1), data(2));
         let pad = {
             let mut owed = self.writers.lock().unwrap_or_else(PoisonError::into_inner);
             // Shut off under the same lock that `close_port` holds: a message is either in the
@@ -338,7 +337,7 @@ impl MidiFeed {
                 }
                 *owed &= !(1u64 << bit);
             }
-            if !pad && (*owed != 0 || !self.incoming.push(now, e)) {
+            if !pad && !assigned && (*owed != 0 || !self.incoming.push(now, e)) {
                 // The queue is full. This may be a release, so the port's notes have to go.
                 self.dropped.fetch_add(1, Ordering::Relaxed);
                 // One time for the drop and for the loss it is: the mark in the queue and the
@@ -349,7 +348,7 @@ impl MidiFeed {
                 self.port_lost_at(port, now);
                 *owed |= midi_port_bit(port);
             }
-            if !pad && self.listening.load(Ordering::Relaxed) {
+            if !pad && !assigned && self.listening.load(Ordering::Relaxed) {
                 // An editor that does not keep up misses notes; nothing sounds or is recorded from here.
                 self.heard.push(now, e);
             }
@@ -634,6 +633,12 @@ impl MidiFeed {
     /// Calls `wake` from the device thread whenever a controller message arrives.
     pub fn on_control(&self, wake: impl Fn() + Send + Sync + 'static) {
         self.controls.on_wake(Arc::new(wake));
+    }
+
+    /// UI thread: the controllers (channel, number) that are assigned; with `all`, every one. They go to
+    /// [`Self::next_control`] only.
+    pub fn want_controls(&self, assigned: &[(u8, u8)], all: bool) {
+        self.controls.want(assigned, all);
     }
 
     /// UI thread: the oldest controller message not yet taken.

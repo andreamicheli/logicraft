@@ -54,6 +54,13 @@ pub(crate) fn poll(app: &mut SoundApp, ctx: &egui::Context) {
         }
     }
     ctx.data_mut(|d| d.insert_temp(last, heard));
+    // Assigned controllers stop reaching the instruments; while one is being learned, every controller does.
+    let assigned: Vec<(u8, u8)> = bindings(app).iter().filter_map(|b| Some((byte(b, "channel")?, byte(b, "cc")?))).collect();
+    feed.want_controls(&assigned, ctx.data(|d| d.get_temp::<Learning>(learning())).is_some());
+}
+
+fn byte(v: &Value, key: &str) -> Option<u8> {
+    v.get(key)?.as_u64().and_then(|n| u8::try_from(n).ok())
 }
 
 /// Whether the session gives the controller something to do; other messages make no command.
