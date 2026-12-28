@@ -350,7 +350,12 @@ fn a_frozen_track_starts_no_cells_and_says_so() {
     let (mut e, [(audio, cell), (keys, _)]) = grid(dir.path());
     e.grid_feed().attach(true);
     run(&mut e, "grid.cell_to_tracks", json!({"cell": cell, "at": 0}));
+    // A track with cells isn't frozen, but a frozen one can be given some.
+    assert!(e.execute("track.freeze", &json!({"tracks": [audio], "value": true})).is_err());
+    run(&mut e, "grid.cell_clear", json!({"cell": cell}));
     run(&mut e, "track.freeze", json!({"tracks": [audio], "value": true}));
+    let region = e.session().track(TrackId(audio)).unwrap().clips()[0].id;
+    let cell = run(&mut e, "grid.cell_from_region", json!({"clip": region, "scene": 1}))["cells"][0].as_u64().unwrap();
     let refused = e.execute("grid.launch", &json!({"cell": cell})).unwrap_err().to_string();
     assert!(refused.contains("frozen"), "{refused}");
     // A scene starts the others.

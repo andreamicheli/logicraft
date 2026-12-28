@@ -1,6 +1,7 @@
 //! How a mix or an audio file measures (`audio.analyze`), for whoever made it without hearing it: loudness, peaks and
 //! clipping, how the energy lies over the spectrum, stereo, and how the sections and tracks compare.
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::io::PreviewSource;
 use crate::{Engine, EngineError, Result};
 use serde_json::{Value, json};
@@ -33,6 +34,7 @@ const BANDS: [(&str, f32, f32); 7] = [
     ("air", 10_000.0, 20_000.0),
 ];
 /// Sections of equal length, where the audio has none of its own.
+#[cfg(not(target_arch = "wasm32"))]
 const EQUAL_PARTS: f64 = 16.0;
 
 /// A named stretch of the song.
@@ -60,13 +62,28 @@ pub struct Job {
 }
 
 enum What {
-    File { source: PreviewSource, path: PathBuf },
-    Mix { session: Arc<Session>, range: Range, tracks: Vec<TrackId> },
+    #[cfg(not(target_arch = "wasm32"))]
+    File {
+        source: PreviewSource,
+        path: PathBuf,
+    },
+    Mix {
+        session: Arc<Session>,
+        range: Range,
+        tracks: Vec<TrackId>,
+    },
 }
 
 impl Job {
+    /// The audio file at `path`, once it may be read.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn file(path: PathBuf) -> Result<Job> {
         Ok(Job { what: What::File { source: PreviewSource::open(&path)?, path } })
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn file(_: PathBuf) -> Result<Job> {
+        Err(bad("audio files can't be measured in the browser: leave out `path` to measure the mix"))
     }
 
     /// The main mix over `range`, and each of `tracks` as it is heard alone.
@@ -82,6 +99,7 @@ impl Job {
 
     pub fn run(self) -> Result<Value> {
         match self.what {
+            #[cfg(not(target_arch = "wasm32"))]
             What::File { source, path } => file(source, &path),
             What::Mix { session, range, tracks } => mix(&session, range, &tracks),
         }
@@ -92,6 +110,7 @@ fn bad(why: impl Into<String>) -> EngineError {
     EngineError::BadParams(ID.into(), why.into())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn file(source: PreviewSource, path: &std::path::Path) -> Result<Value> {
     let failed = |why: String| EngineError::Io(format!("{}: {why}", path.display()));
     let (mut decoder, _) = source.decoder(|| true).map_err(EngineError::Io)?;
