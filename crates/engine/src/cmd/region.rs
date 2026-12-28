@@ -55,6 +55,15 @@ pub fn specs() -> Vec<CommandSpec> {
             set
         ),
         cmd!(
+            "region.quantize",
+            "Quantize Regions",
+            [],
+            None,
+            "MIDI regions: sets their quantize grid, to `grid` or else the one last used (1/16 at first). {clip?/clips?, grid?} — {regions}",
+            always,
+            quantize
+        ),
+        cmd!(
             "region.normalize_params",
             "Normalize Region Parameters",
             [],
@@ -185,6 +194,26 @@ fn patch(p: &Value) -> Result<Vec<(&'static str, i64)>> {
     if patch.is_empty() { Err(bad(SET, "give at least one parameter")) } else { Ok(patch) }
 }
 
+/// The session value that remembers the quantize grid last used, in ticks.
+const LAST_GRID: &str = "region.quantize_last";
+
+fn quantize(e: &mut Engine, p: &Value) -> Result<Value> {
+    let last = e.session().edit.values.get(LAST_GRID).map(|v| *v as i64).filter(|t| *t > 0);
+    let grid = p.get("grid").cloned().unwrap_or_else(|| grid_name(last.unwrap_or(240)));
+    let mut params = json!({"grid": grid});
+    // Of a selection, the MIDI regions are quantized; an audio region among them stays.
+    let midi: Vec<u64> = targets(e, "region.quantize", p)?
+        .into_iter()
+        .filter(|(_, id)| e.session().find_clip(*id).is_some_and(|(_, c)| matches!(c.content, ClipContent::Midi { .. })))
+        .map(|(_, id)| id.0)
+        .collect();
+    if midi.is_empty() {
+        return Err(bad("region.quantize", "select MIDI regions to quantize"));
+    }
+    params["clips"] = json!(midi);
+    set(e, &params)
+}
+
 fn set(e: &mut Engine, p: &Value) -> Result<Value> {
     let patch = patch(p)?;
     let targets = targets(e, SET, p)?;
@@ -211,6 +240,12 @@ fn set(e: &mut Engine, p: &Value) -> Result<Value> {
         if now != was {
             changed.push((*id, now));
         }
+    }
+    let used = patch.iter().find(|(name, n)| *name == "grid" && *n > 0).map(|(_, n)| *n);
+    if let Some(ticks) = used
+        && e.session().edit.values.get(LAST_GRID) != Some(&(ticks as f64))
+    {
+        e.session_mut().edit.values.insert(LAST_GRID.into(), ticks as f64);
     }
     if !changed.is_empty() {
         let s = e.session_mut();
@@ -336,4 +371,42 @@ fn to_copies(e: &mut Engine, p: &Value) -> Result<Value> {
         }
     }
     Ok(json!({"copies": copies}))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use soundcraft_time::Range;
+
+    use crate::Engine;
+    use crate::io::{MidiTakeEvent, add_midi_recording};
+
+    #[test]
+    fn quantize_uses_the_grid_last_used_and_smart_snap_follows_the_zoom() {
+        let mut e = Engine::default();
+        e.start_studio_session();
+        assert!(!e.is_dirty() && !e.can_undo(), "defaults are not work to lose");
+        let grid = |e: &Engine| e.session().grid_value(0).label();
+        e.execute("view.zoom_set", &json!({"samples_per_px": 100.0})).unwrap();
+        assert_eq!(grid(&e), "1/16 note");
+        e.execute("view.zoom_set", &json!({"samples_per_px": 1_000.0})).unwrap();
+        assert_eq!(grid(&e), "1/4 note");
+        e.execute("view.zoom_set", &json!({"samples_per_px": 8_000.0})).unwrap();
+        assert_eq!(grid(&e), "1 bar");
+        e.execute("view.grid", &json!({"value": "1/8"})).unwrap();
+        assert_eq!(grid(&e), "1/8 note", "a chosen grid ends Smart");
+
+        let t = e.execute("track.new", &json!({"name": "Keys", "kind": "instrument"})).unwrap()["tracks"][0].as_u64().unwrap();
+        e.execute("mix.record_arm", &json!({"tracks": [t], "value": true})).unwrap();
+        let ev = |at, status| MidiTakeEvent { at, device: 0, status, data1: 60, data2: 100 };
+        add_midi_recording(&mut e, Range::new(0, 48_000), &[ev(100, 0x90), ev(2_000, 0x80)], &["Keys".into()], false);
+        let clip = e.session().tracks[0].clips()[0].id.0;
+        let params = |e: &mut Engine| e.execute("region.params", &json!({"clip": clip})).unwrap()["regions"][0]["params"]["grid"].clone();
+        e.execute("region.quantize", &json!({"clips": [clip]})).unwrap();
+        assert_eq!(params(&mut e), "1/16");
+        e.execute("region.set_params", &json!({"clips": [clip], "grid": "1/8"})).unwrap();
+        e.execute("region.set_params", &json!({"clips": [clip], "grid": "off"})).unwrap();
+        e.execute("region.quantize", &json!({"clips": [clip]})).unwrap();
+        assert_eq!(params(&mut e), "1/8", "the last grid used, not \"off\"");
+    }
 }

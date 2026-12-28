@@ -1,7 +1,7 @@
 //! The session: the whole document.
 
 use crate::clip::{bound, bound_sequence};
-use crate::soundcraft_time::{FrameRate, GridScale, GridValue, Range, SampleRate, Samples, TempoMap, TimeFormat};
+use crate::soundcraft_time::{FrameRate, GridScale, GridValue, NoteValue, Range, SampleRate, Samples, TempoMap, TimeFormat};
 use crate::{
     Bus, BusId, ChannelFormat, Clip, ClipId, Group, GroupId, MarkerId, MarkerKind, MemoryLocation, OutputPath, Route, Source, SourceId, SourcePool,
     TRACK_COLORS, Track, TrackId, TrackKind, VideoSource,
@@ -33,6 +33,11 @@ pub enum BitDepthSetting {
 }
 
 /// Edit modes.
+/// The edit flag that makes the grid follow the zoom ([`Session::grid_value`]).
+pub const SNAP_SMART: &str = "snap.smart";
+/// The least two Smart snap lines are apart, in points.
+const SMART_APART: f64 = 12.0;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
 pub enum EditMode {
     Shuffle,
@@ -672,14 +677,27 @@ impl Session {
         self.snap_to_grid_excluding(position, &[])
     }
 
+    /// The grid's value in force at `at`: the chosen one, or with Smart snap the finest of a
+    /// sixteenth, a beat or a bar whose lines are far enough apart at this zoom.
+    pub fn grid_value(&self, at: Samples) -> GridValue {
+        if !self.edit.flag(SNAP_SMART) {
+            return self.edit.grid;
+        }
+        let note = |value| GridValue::Note { value, dotted: false, triplet: false };
+        let spp = self.edit.zoom.samples_per_px.max(0.01);
+        let apart = |g: &GridValue| g.step_samples(at.max(0), self.sample_rate, &self.tempo, self.frame_rate) as f64 / spp >= SMART_APART;
+        [note(NoteValue::Sixteenth), note(NoteValue::Quarter)].into_iter().find(apart).unwrap_or_else(|| note(NoteValue::Bar))
+    }
+
     /// Snap to the nearest current Grid line without using boundaries of `excluded` clips.
     pub fn snap_to_grid_excluding(&self, position: Samples, excluded: &[ClipId]) -> Samples {
         if !self.edit.grid_clips_markers {
-            if let GridValue::FeetFrames(value) = self.edit.grid {
+            let grid = self.grid_value(position);
+            if let GridValue::FeetFrames(value) = grid {
                 return value.snap(position, self.sample_rate, self.frame_rate, self.feet_frames_start());
             }
             let origin = self.grid_origin();
-            return self.edit.grid.snap(position.saturating_add(origin), self.sample_rate, &self.tempo, self.frame_rate).saturating_sub(origin);
+            return grid.snap(position.saturating_add(origin), self.sample_rate, &self.tempo, self.frame_rate).saturating_sub(origin);
         }
         let mut points = self.clip_marker_grid_points(|_| true, excluded, false);
         if !points.is_empty() {

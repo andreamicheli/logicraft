@@ -85,10 +85,14 @@ fn header_corner(app: &mut SoundApp, ui: &mut Ui, r: Rect) {
     }
 }
 
-/// `at` on the grid's nearest line, or free with Command held or snapping off.
+/// `at` as Snap leaves it: Control for the finer grid, Control-Shift (or Command on a Mac) free.
 fn snapped(app: &SoundApp, ui: &Ui, at: Samples) -> Samples {
-    let s = app.engine.session();
-    if ui.input(|i| i.modifiers.command) { at.max(0) } else { s.snap_to_grid(at.max(0)).max(0) }
+    let m = ui.input(|i| i.modifiers);
+    let at = at.max(0);
+    if m.ctrl && m.shift || m.command && !m.ctrl {
+        return at;
+    }
+    crate::edit_window::snap_to(app.engine.session(), at, m.ctrl).max(0)
 }
 
 /// The bars, and over them the strip the cycle range lies in.
@@ -317,6 +321,7 @@ const FUNCTIONS: Items = &[
     ("Loop", "studio.loop_regions", "{}"),
     ("Convert Loops to Regions", "region.loop_to_copies", "{}"),
     ("Mute/Unmute", "edit.mute_clips", "{}"),
+    ("Quantize", "region.quantize", "{}"),
     ("Rename...", "clip.rename", "{}"),
     ("Color Palette", "window.color_palette", "{}"),
     ("", "", ""),
@@ -343,6 +348,7 @@ const REGION: Items = &[
     ("Paste", "edit.paste", "{}"),
     ("Delete", "edit.clear", "{}"),
     ("", "", ""),
+    ("Quantize", "region.quantize", "{}"),
     ("Rename...", "clip.rename", "{}"),
     ("Color Palette", "window.color_palette", "{}"),
     ("Mute/Unmute", "edit.mute_clips", "{}"),
@@ -534,9 +540,11 @@ fn view_items(app: &mut SoundApp, ui: &mut Ui) {
 
 fn snap_menus(app: &mut SoundApp, ui: &mut Ui) {
     let text = crate::localization::text;
-    let (mode, relative, snap, grid) = {
+    let (mode, relative, snap, grid, smart) = {
         let s = app.engine.session();
-        (DragMode::of(s), s.edit.edit_mode == EditMode::GridRelative, super::actions::snaps(s), s.edit.grid.label())
+        let smart = s.edit.flag(soundcraft_model::SNAP_SMART);
+        let grid = s.grid_value(s.edit.zoom.scroll).label();
+        (DragMode::of(s), s.edit.edit_mode == EditMode::GridRelative, super::actions::snaps(s), grid, smart)
     };
     let name = crate::localized_format!("Drag mode: {mode}", mode = text(mode.label()));
     menu_button(ui, &crate::localized_format!("Drag: {mode}", mode = text(mode.label())), &name, |ui| {
@@ -549,7 +557,11 @@ fn snap_menus(app: &mut SoundApp, ui: &mut Ui) {
             }
         }
     });
-    let value = if snap { grid.to_string() } else { text("Off").to_owned() };
+    let value = match (snap, smart) {
+        (false, _) => text("Off").to_owned(),
+        (true, false) => grid.to_string(),
+        (true, true) => crate::localized_format!("Smart ({grid})", grid = grid),
+    };
     let label = crate::localized_format!("Snap: {value}", value = value);
     menu_button(ui, &label, &label, |ui| {
         if ui.selectable_label(snap, text("Snap to Grid")).clicked() {
@@ -562,9 +574,17 @@ fn snap_menus(app: &mut SoundApp, ui: &mut Ui) {
             ui.close();
         }
         ui.separator();
+        if ui.selectable_label(smart, text("Smart (follows zoom)")).clicked() {
+            if let Err(e) = app.run("view.grid", json!({"value": "smart"})) {
+                app.ui.say(e);
+            } else if !snap {
+                let _ = app.run("studio.snap", json!({"value": true}));
+            }
+            ui.close();
+        }
         for v in ["bar", "1/2", "1/4", "1/8", "1/16", "1/32", "1/64"] {
             let shown = if v == "bar" { text("Bar") } else { v };
-            if ui.selectable_label(grid.eq_ignore_ascii_case(v), shown).clicked() {
+            if ui.selectable_label(!smart && grid.eq_ignore_ascii_case(v), shown).clicked() {
                 if let Err(e) = app.run("view.grid", json!({"value": v})) {
                     app.ui.say(e);
                 } else if !snap {

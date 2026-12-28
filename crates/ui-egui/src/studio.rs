@@ -71,6 +71,7 @@ pub(crate) fn follow(app: &mut SoundApp) {
     if !on(app) {
         return;
     }
+    app.engine.start_studio_session();
     // There is one window: asking for the Mix window opens the mixer in it.
     if app.ui.window == MainWindow::Mix {
         app.ui.window = MainWindow::Edit;

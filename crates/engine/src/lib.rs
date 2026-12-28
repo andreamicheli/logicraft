@@ -1295,6 +1295,24 @@ impl Engine {
         Arc::clone(&self.doc)
     }
 
+    /// Gives a new, untouched session the Studio layout's musical defaults: Smart snap on, and
+    /// regions that don't overlap. Nothing to undo or save; a session that has been worked in, or
+    /// opened from a file, keeps its own.
+    pub fn start_studio_session(&mut self) {
+        const STARTED: &str = "studio.started";
+        let s = &self.doc;
+        if self.path.is_some() || self.is_dirty() || s.edit.flag(STARTED) || !s.tracks.is_empty() {
+            return;
+        }
+        let s = Arc::make_mut(&mut self.doc);
+        s.edit.set_flag(STARTED, true);
+        s.edit.set_flag(soundcraft_model::SNAP_SMART, true);
+        s.edit.edit_mode = soundcraft_model::EditMode::Grid;
+        arrange::DragMode::NoOverlap.set(s);
+        self.saved = Arc::clone(&self.doc);
+        self.revision = self.revision.wrapping_add(1);
+    }
+
     /// Mutable access (copy-on-write). Callers outside commands should prefer `execute`.
     pub fn session_mut(&mut self) -> &mut Session {
         self.revision = self.revision.wrapping_add(1);
