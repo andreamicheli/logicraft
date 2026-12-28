@@ -104,10 +104,11 @@ pub(crate) fn send_slot(app: &mut SoundApp, ui: &mut Ui, track: &Track, slot: us
                 ui.painter().rect_stroke(mark_r.shrink(0.5), 1.0, Stroke::new(1.5, t.accent), StrokeKind::Inside);
             }
             show_focus(ui.painter(), level_r, &level_resp);
-            let level_mute = mute_click(&level_resp);
+            let option = crate::studio::slot_clicks::send(app, ui, &level_resp, id, slot);
+            let level_mute = !option && mute_click(&level_resp);
             if level_mute {
                 let _ = app.run("track.mute_send", json!({"track": id.0, "slot": slot}));
-            } else if level_resp.clicked() {
+            } else if !option && level_resp.clicked() {
                 if ui.input(|i| i.modifiers.alt) {
                     set_send_level(app, id, slot, 0.0);
                 } else {
@@ -132,6 +133,16 @@ pub(crate) fn send_slot(app: &mut SoundApp, ui: &mut Ui, track: &Track, slot: us
                 fine_drag = fine_drag,
                 mute_key = mute_key
             );
+            let tip = if crate::studio::on(app) {
+                crate::localized_format!(
+                    "Send {which} to {name}: {db} dB\nClick for the send fader · drag vertically to adjust · Option-click to mute · Command-Option-click to remove · right-click for options",
+                    which = which,
+                    name = name,
+                    db = db_text(s.level_db)
+                )
+            } else {
+                tip
+            };
             let tip = match &pre_fader_description {
                 Some(description) => format!("{description}\n{tip}"),
                 None => tip,
@@ -156,7 +167,8 @@ pub(crate) fn send_slot(app: &mut SoundApp, ui: &mut Ui, track: &Track, slot: us
         route_resp
     };
     let current = snd.as_ref().map(|send| (send.target.clone(), route_name(app, &send.target)));
-    if snd.is_some() && mute_click(&route_resp) {
+    if snd.is_some() && crate::studio::slot_clicks::send(app, ui, &route_resp, id, slot) {
+    } else if snd.is_some() && mute_click(&route_resp) {
         let _ = app.run("track.mute_send", json!({"track": id.0, "slot": slot}));
     } else {
         send_route_menu(app, ui, &route_resp, id, slot, current);

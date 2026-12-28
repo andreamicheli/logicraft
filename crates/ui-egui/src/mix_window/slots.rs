@@ -244,8 +244,8 @@ pub(crate) fn insert_slot(app: &mut SoundApp, ui: &mut Ui, track: &Track, slot: 
         None
     };
     // Whether a bypass gesture takes this click, so it opens neither the plugin nor a menu.
-    let mut bypass_owns_click = false;
-    match click {
+    let mut bypass_owns_click = used && crate::studio::slot_clicks::insert(app, ui, &resp, id, slot);
+    match click.filter(|_| !bypass_owns_click) {
         Some(false) => {
             // Enter: the keys held now pick the gesture. The scope gestures reach other slots too,
             // so they may start on an empty one.

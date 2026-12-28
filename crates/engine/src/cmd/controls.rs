@@ -58,8 +58,10 @@ struct Stored {
     knobs: Vec<Knob>,
 }
 
+mod midi;
+
 pub fn specs() -> Vec<CommandSpec> {
-    vec![
+    let mut all = vec![
         cmd!(
             query "controls.get",
             "Get Quick Controls",
@@ -105,7 +107,30 @@ pub fn specs() -> Vec<CommandSpec> {
             has_selection,
             reset
         ),
-    ]
+        cmd!(
+            "controls.rename",
+            "Rename Quick Control",
+            [],
+            None,
+            "{track?, knob: index, name} — an empty name shows the parameter's own",
+            has_selection,
+            rename
+        ),
+    ];
+    all.extend(midi::specs());
+    all
+}
+
+fn rename(e: &mut Engine, p: &Value) -> Result<Value> {
+    const CMD: &str = "controls.rename";
+    let t = track_of(e, CMD, p)?;
+    let (mut knobs, _) = knobs_of(e, t)?;
+    let index = knob_index(CMD, p, knobs.len())?;
+    let name = p.get("name").and_then(Value::as_str).ok_or_else(|| bad(CMD, "`name` required"))?;
+    let knob = knobs.get_mut(index).ok_or_else(|| bad(CMD, "no such knob"))?;
+    knob.name = name.trim().chars().take(64).collect();
+    store(e, t, knobs)?;
+    Ok(json!({"track": t, "knob": index}))
 }
 
 /// The hand-picked knobs of a built-in plugin: (group, parameter ids). An empty group means the
@@ -389,6 +414,7 @@ fn unmap(e: &mut Engine, p: &Value) -> Result<Value> {
     let index = knob_index(CMD, p, knobs.len())?;
     if p.get("slot").is_none() && p.get("param").is_none() {
         knobs.remove(index);
+        midi::knob_removed(e, t, index)?;
     } else {
         let slot = match p.get("slot") {
             Some(Value::String(s)) if s.eq_ignore_ascii_case("instrument") => None,

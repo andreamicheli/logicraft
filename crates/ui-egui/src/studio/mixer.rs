@@ -108,6 +108,7 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
         let (all, _) = ui.allocate_exact_size(vec2(width, h - 1.0), Sense::hover());
         // A long session draws the strips on screen only.
         let cull = ids.len() > 64;
+        follow(ui, &ids, &s.edit.selected_tracks, all, h);
         for (i, id) in ids.iter().enumerate() {
             let r = Rect::from_min_size(pos2(all.min.x + GAP + i as f32 * (STRIP_W + GAP), all.min.y + 4.0), vec2(STRIP_W, h - 9.0));
             if cull && !ui.clip_rect().intersects(r) {
@@ -118,4 +119,18 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
             strip::show(app, &mut child, *id, rows, scroll, r);
         }
     });
+}
+
+/// Scrolls to the selected track's strip when the selection moves to another track.
+fn follow(ui: &mut Ui, ids: &[TrackId], selected: &[TrackId], all: Rect, h: f32) {
+    let key = egui::Id::unique("studio_mixer_followed");
+    let now = selected.first().copied();
+    if ui.data(|d| d.get_temp::<Option<TrackId>>(key)) == Some(now) {
+        return;
+    }
+    ui.data_mut(|d| d.insert_temp(key, now));
+    if let Some(i) = now.and_then(|id| ids.iter().position(|x| *x == id)) {
+        let r = Rect::from_min_size(pos2(all.min.x + i as f32 * (STRIP_W + GAP), all.min.y), vec2(STRIP_W + GAP * 2.0, h - 9.0));
+        ui.scroll_to_rect(r, None);
+    }
 }
