@@ -27,7 +27,11 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
     let (menu, body) = full.split_top_bottom_at_y(full.min.y + MENU_ROW_H);
     menu_row(app, ui, menu);
     let global: Vec<String> = if app.ui.studio.global_tracks { GLOBAL.map(String::from).to_vec() } else { Vec::new() };
-    let global_h = if global.is_empty() { 0.0 } else { global.iter().map(|r| crate::edit_window::ruler_height(r)).sum::<f32>() + 6.0 };
+    let global_h = if global.is_empty() {
+        0.0
+    } else {
+        global.iter().map(|r| crate::edit_window::ruler_height(r)).sum::<f32>() + super::chord_track::HEIGHT + 6.0
+    };
     let ruler_h = CYCLE_H + BARS_H + global_h;
     let header_w = app.ui.studio.size(Edge::Headers).min((body.width() - 160.0).max(190.0));
     let tl = Rect::from_min_max(body.min + vec2(header_w, ruler_h), body.max - vec2(12.0, 14.0));
@@ -43,12 +47,18 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
         let bars = Rect::from_min_max(pos2(tl.min.x, top.min.y), pos2(tl.max.x, top.min.y + CYCLE_H + BARS_H));
         ruler(app, ui, tl, bars);
         if !global.is_empty() {
-            crate::edit_window::draw_rulers(app, ui, top.with_min_y(bars.max.y), tl, &global);
+            let chords = Rect::from_min_max(pos2(tl.min.x, top.max.y - super::chord_track::HEIGHT), pos2(tl.max.x, top.max.y));
+            crate::edit_window::draw_rulers(app, ui, top.with_min_y(bars.max.y).with_max_y(chords.min.y), tl, &global);
         }
         header_corner(app, ui, Rect::from_min_max(top.min, pos2(tl.min.x, bars.max.y)));
         ui.painter().hline(top.x_range(), top.max.y - 0.5, Stroke::new(1.0, t.border));
         ui.painter().vline(tl.min.x - 0.5, top.y_range(), Stroke::new(1.0, t.border));
     });
+    // After the timeline, whose overlay over the rulers would otherwise take the lane's clicks.
+    if !global.is_empty() {
+        let chords = Rect::from_min_max(pos2(tl.min.x, top.max.y - super::chord_track::HEIGHT), pos2(tl.max.x, top.max.y));
+        super::chord_track::lane(app, ui, top.with_min_y(chords.min.y), tl, chords);
+    }
     playhead(app, ui, tl, top);
     super::gestures::overlay(app, ui, tl);
     super::automation::entry(app, ui);

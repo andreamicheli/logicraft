@@ -8,6 +8,7 @@ pub(crate) mod actions;
 pub(crate) mod arrange;
 mod automation;
 mod bottom;
+mod chord_track;
 pub(crate) mod commands;
 mod control_bar;
 mod controls;
