@@ -1451,6 +1451,12 @@ fn draw_notes(app: &SoundApp, painter: &egui::Painter, g: &Roll<'_>, base: Color
             }
         }
         let r = g.note_rect(st, ln, p).shrink2(vec2(0.0, 1.0));
+        if soundcraft_midi::is_muted(n) {
+            // Hollow and struck through, as in the piano roll.
+            painter.rect(r, 2.0, fill.gamma_multiply(0.15), Stroke::new(1.0, fill), StrokeKind::Inside);
+            painter.with_clip_rect(painter.clip_rect().intersect(r)).line_segment([r.left_bottom(), r.right_top()], Stroke::new(1.0, fill));
+            continue;
+        }
         painter.rect(r, 2.0, fill, Stroke::new(1.0, Color32::BLACK), StrokeKind::Inside);
         if names && let Ok(pitch) = u8::try_from(p) {
             draw_note_name(painter, r, pitch, fill);

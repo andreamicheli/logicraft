@@ -39,7 +39,7 @@ pub(crate) fn params_doc(id: &str) -> Option<&'static str> {
         "studio.roll" => concat!(
             "{tab?: \"piano_roll\"|\"step_sequencer\"|\"score\", tool?, command_tool?: \"pointer\"|\"pencil\"|\"eraser\"|\"scissors\"|\"glue\"|\"velocity\"|\"mute\"|\"brush\"|\"time_range\", ",
             "snap?: \"smart\"|\"bar\"|\"beat\"|\"division\"|\"ticks\"|\"off\", zoom_x?, zoom_y?, inspector?, lane?, lane_open?, quantize_grid?, strength?, swing?, ",
-            "root?, scale?, drum_view?: bool, others?: \"edit\"|\"ghost\"|\"hide\", step_input?: bool, step_length?} — the editors under the tracks; `{}` reads them. Reply: the settings"
+            "root?, scale?, drum_view?: bool, others?: \"edit\"|\"ghost\"|\"hide\", step_input?: bool, step_length?, record_steps?: bool (into a pattern region)} — the editors under the tracks; `{}` reads them. Reply: the settings"
         ),
         "studio.audio_editor" => super::audio_editor::PARAMS,
         "studio.musical_typing" => super::typing::PARAMS,

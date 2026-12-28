@@ -162,7 +162,7 @@ pub(super) fn active(app: &SoundApp) -> bool {
 
 /// Whether an editor turns what is played into notes or steps.
 fn enters_notes(app: &SoundApp) -> bool {
-    super::piano_roll::step_input_on(app)
+    super::piano_roll::step_input_on(app) || super::step_sequencer::live::on(app)
 }
 
 /// Whether a MIDI or instrument track plays the MIDI input.

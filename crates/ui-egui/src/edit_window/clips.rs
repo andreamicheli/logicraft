@@ -686,11 +686,9 @@ fn draw_midi_notes(
         } else {
             wave.gamma_multiply(0.5 + f32::from(n.velocity) / 254.0)
         };
-        p.rect_filled(
-            Rect::from_min_max(pos2(nx0, y - nh * 0.5), pos2(nx1, y + nh * 0.5)),
-            1.0,
-            if selected { Color32::from_rgb(16, 16, 16) } else { vcol },
-        );
+        let ink = if selected { Color32::from_rgb(16, 16, 16) } else { vcol };
+        let ink = if soundcraft_midi::is_muted(n) { ink.gamma_multiply(0.35) } else { ink };
+        p.rect_filled(Rect::from_min_max(pos2(nx0, y - nh * 0.5), pos2(nx1, y + nh * 0.5)), 1.0, ink);
     }
 }
 

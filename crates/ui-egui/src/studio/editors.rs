@@ -231,6 +231,9 @@ pub struct EditorsState {
     /// The pattern region whose notes were asked for: the others open in the step sequencer.
     #[serde(skip)]
     pub(super) pattern_as_notes: Option<ClipId>,
+    /// The step sequencer writes what is played.
+    #[serde(skip)]
+    pub(super) record_steps: bool,
     #[serde(skip)]
     pub(super) run: piano_roll::Run,
 }
@@ -257,6 +260,7 @@ impl Default for EditorsState {
             step_length: "1/16".to_owned(),
             audio: super::audio_editor::AudioEditor::default(),
             pattern_as_notes: None,
+            record_steps: false,
             run: piano_roll::Run::default(),
         }
     }
@@ -293,7 +297,7 @@ pub(super) fn command(app: &mut SoundApp, p: &Value) -> Result<Value, String> {
         return Err(format!("`step_length` must be one of {}", QUANTIZE_GRIDS.join(", ")));
     }
     let others = text("others")?.map(|n| parse(&Others::ALL, Others::id, n, "others")).transpose()?;
-    let (drum_view, step_input) = (flag("drum_view")?, flag("step_input")?);
+    let (drum_view, step_input, record_steps) = (flag("drum_view")?, flag("step_input")?, flag("record_steps")?);
     let scale = text("scale")?;
     if scale.is_some_and(|s| !piano_roll::SCALE_NAMES.iter().any(|x| x.0 == s)) {
         return Err("unknown `scale`".into());
@@ -371,10 +375,14 @@ pub(super) fn command(app: &mut SoundApp, p: &Value) -> Result<Value, String> {
     if let Some(on) = step_input {
         piano_roll::step_input::set(app, on)?;
     }
+    if let Some(on) = record_steps {
+        super::step_sequencer::live::set(app, on)?;
+    }
     let ed = &app.ui.studio.editor;
     let mut reply = serde_json::to_value(ed).map_err(|e| e.to_string())?;
     reply["tab"] = json!(tab_of(app).id());
     reply["step_input"] = json!(piano_roll::step_input_on(app));
+    reply["record_steps"] = json!(super::step_sequencer::live::on(app));
     Ok(reply)
 }
 
