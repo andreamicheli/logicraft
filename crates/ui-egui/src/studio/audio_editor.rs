@@ -250,7 +250,7 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, id: ClipId) {
         return;
     }
     fit(app, clip, body.width());
-    scroll_and_zoom(app, ui, clip, body);
+    scroll_and_zoom(app, ui, clip, body, rest);
     let view = view(app, ui);
     let shown = Shown { track, clip, view: &view.1, body };
     background(ui, &shown, mode);
@@ -269,7 +269,7 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, id: ClipId) {
 /// The tab with the file behind `clip`; `whole` is that file as a region of its own.
 fn file_view(app: &mut SoundApp, ui: &mut Ui, track: &Track, clip: &Clip, whole: &Clip, (ruler, body): (Rect, Rect)) {
     fit(app, whole, body.width());
-    scroll_and_zoom(app, ui, whole, body);
+    scroll_and_zoom(app, ui, whole, body, body.union(ruler));
     let view = view(app, ui);
     let shown = Shown { track, clip: whole, view: &view.1, body };
     ui.painter().rect_filled(body, 0.0, Tokens::current().studio.roll_row_black);
@@ -296,20 +296,21 @@ fn fit(app: &mut SoundApp, clip: &Clip, width: f32) {
     }
 }
 
-/// The wheel scrolls; a pinch, or the wheel with Command, zooms. Over notes the wheel also goes up and down.
-fn scroll_and_zoom(app: &mut SoundApp, ui: &Ui, clip: &Clip, body: Rect) {
-    if !ui.rect_contains_pointer(body) {
+/// The wheel scrolls and zooms (see [`crate::studio::wheel`]). Over notes it also goes up and down. `area` is the body with
+/// the ruler and the keys beside it.
+fn scroll_and_zoom(app: &mut SoundApp, ui: &Ui, clip: &Clip, body: Rect, area: Rect) {
+    if !ui.rect_contains_pointer(area) {
         return;
     }
-    let (scroll, zoom, alt) = ui.ctx().input_mut(|i| (std::mem::take(&mut i.smooth_scroll_delta), i.zoom_delta(), i.modifiers.alt));
-    let at = ui.input(|i| i.pointer.latest_pos()).map_or(0.0, |p| p.x - body.min.x);
+    let crate::studio::wheel::Wheel { scroll, zoom } = crate::studio::wheel::take(ui);
+    let at = ui.input(|i| i.pointer.latest_pos()).map_or(egui::Vec2::ZERO, |p| (p - body.min).max(egui::Vec2::ZERO));
     let tune = state(app).show == Mode::Tune && !state(app).file;
     let run = state(app).view_mut();
     if tune {
-        run.notes.scroll(scroll.y, if alt { zoom } else { 1.0 });
+        run.notes.scroll(scroll.y, zoom.y, at.y);
     }
-    if (zoom - 1.0).abs() > 0.001 && !alt {
-        zoom_to(run, clip, run.per_px / f64::from(zoom), f64::from(at), body.width());
+    if zoom.x != 1.0 {
+        zoom_to(run, clip, run.per_px / f64::from(zoom.x), f64::from(at.x), body.width());
     }
     if scroll.x != 0.0 {
         run.whole = false;

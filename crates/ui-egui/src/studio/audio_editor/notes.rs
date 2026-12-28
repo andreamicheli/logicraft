@@ -26,11 +26,12 @@ pub(super) struct NotesView {
 }
 
 impl NotesView {
-    pub(super) fn scroll(&mut self, by: f32, zoom: f32) {
+    /// The row `at` points below the top stays there when the rows zoom.
+    pub(super) fn scroll(&mut self, by: f32, zoom: f32, at: f32) {
         self.top -= by;
         if zoom != 1.0 {
             let row = (self.row * zoom).clamp(*ROWS.start(), *ROWS.end());
-            self.top *= row / self.row.max(1.0);
+            self.top = (self.top + at) * row / self.row.max(1.0) - at;
             self.row = row;
         }
     }

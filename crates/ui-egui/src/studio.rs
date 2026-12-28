@@ -52,6 +52,7 @@ mod transport_extras;
 pub(crate) mod typing;
 mod value;
 pub(crate) mod warp;
+pub(crate) mod wheel;
 pub(crate) use step_sequencer::has_keyboard as step_sequencer_has_keyboard;
 
 pub use clip_grid::GridState;

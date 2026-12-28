@@ -44,7 +44,7 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, body: Rect) {
     let Some(view) = view_of(app, &s, clip.id, grid) else { return };
     let t = Tokens::current();
 
-    scroll_and_zoom(app, ui, rows.union(lane), grid.min.x, view.rows.count);
+    scroll_and_zoom(app, ui, body, grid, view.rows.count);
     let mut view = view_of(app, &s, clip.id, grid).unwrap_or(view);
 
     let painter = ui.painter().with_clip_rect(grid);
@@ -171,24 +171,26 @@ fn view_of(app: &mut SoundApp, s: &Session, id: ClipId, grid: Rect) -> Option<Vi
     Some(View { grid, px, row: ed.zoom_y, left: ed.run.left, top: ed.run.top, base, len, rows })
 }
 
-/// The wheel scrolls; a pinch, or the wheel with Command, zooms across, and with Option too, down.
-fn scroll_and_zoom(app: &mut SoundApp, ui: &mut Ui, area: Rect, left: f32, rows: usize) {
+/// The wheel scrolls and zooms the grid (see [`crate::studio::wheel`]), also from the ruler, the keys and the lane.
+fn scroll_and_zoom(app: &mut SoundApp, ui: &mut Ui, area: Rect, grid: Rect, rows: usize) {
     if !ui.rect_contains_pointer(area) {
         return;
     }
-    let (scroll, zoom, alt) = ui.ctx().input_mut(|i| (std::mem::take(&mut i.smooth_scroll_delta), i.zoom_delta(), i.modifiers.alt));
+    let crate::studio::wheel::Wheel { scroll, zoom } = crate::studio::wheel::take(ui);
+    let pointer = ui.input(|i| i.pointer.latest_pos()).map_or(egui::Vec2::ZERO, |p| (p - grid.min).max(egui::Vec2::ZERO));
     let ed = &mut app.ui.studio.editor;
-    if (zoom - 1.0).abs() > 0.001 {
-        if alt {
-            ed.zoom_y = (ed.zoom_y * zoom).clamp(*ZOOM_Y.start(), *ZOOM_Y.end());
-        } else {
-            // What is under the pointer stays there.
-            let at = ui.input(|i| i.pointer.latest_pos()).map_or(0.0, |p| p.x - left);
-            let before = ed.zoom_x / TICKS_PER_QUARTER as f32;
-            ed.zoom_x = (ed.zoom_x * zoom).clamp(*ZOOM_X.start(), *ZOOM_X.end());
-            let after = ed.zoom_x / TICKS_PER_QUARTER as f32;
-            ed.run.left += at / before - at / after;
-        }
+    // What is under the pointer stays there.
+    if zoom.x != 1.0 {
+        let before = ed.zoom_x / TICKS_PER_QUARTER as f32;
+        ed.zoom_x = (ed.zoom_x * zoom.x).clamp(*ZOOM_X.start(), *ZOOM_X.end());
+        let after = ed.zoom_x / TICKS_PER_QUARTER as f32;
+        ed.run.left += pointer.x / before - pointer.x / after;
+    }
+    if zoom.y != 1.0 {
+        let before = ed.zoom_y;
+        ed.zoom_y = (ed.zoom_y * zoom.y).clamp(*ZOOM_Y.start(), *ZOOM_Y.end());
+        let at = pointer.y.min(grid.height());
+        ed.run.top = (ed.run.top + at) * ed.zoom_y / before.max(0.1) - at;
     }
     let px = ed.zoom_x / TICKS_PER_QUARTER as f32;
     ed.run.left -= scroll.x / px;
