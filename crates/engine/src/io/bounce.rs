@@ -159,8 +159,14 @@ pub(crate) fn export_loop(e: &Engine, cmd: &str, clips: &[ClipId], dir: &str, na
     let rate = s.sample_rate;
     let bar_at = |bar| s.tempo.samples_at_bar_beat(soundcraft_time::BarBeat { bar, beat: 1, tick: 0 }, rate);
     let first = s.tempo.bar_beat_at(used.start.saturating_add(1), rate).bar;
-    let last = s.tempo.bar_beat_at(used.end.saturating_sub(2).max(used.start), rate).bar;
-    let range = Range::new(bar_at(first).max(0), bar_at(last.saturating_add(1)));
+    // Positions are read to the nearest tick, so an end on a bar line can read as the bar after it:
+    // within a millisecond of a line is on it.
+    let slack = rate.samples(0.001);
+    let mut end_bar = s.tempo.bar_beat_at(used.end, rate).bar;
+    if bar_at(end_bar).saturating_add(slack) < used.end {
+        end_bar = end_bar.saturating_add(1);
+    }
+    let range = Range::new(bar_at(first).max(0), bar_at(end_bar.max(first.saturating_add(1))));
     fits(cmd, range, ChannelFormat::Stereo.channels())?;
     let mut heard = s.clone();
     for track in &mut heard.tracks {
