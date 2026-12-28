@@ -16,7 +16,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "New MIDI Clip",
             ["Clip"],
             None,
-            "{track, start?, end?|length?} (default: the edit selection, or 1 bar)",
+            "{track, start?, end?|length?, name?, notes?: [{pitch, start_ticks?: 0, length_ticks?: 480, velocity?: 100, channel?: 0}]} (default: the edit selection, or 1 bar; 960 ticks per quarter note, from the start of the clip) → {clip, start, end}",
             has_tracks,
             new_clip
         ),
@@ -490,23 +490,38 @@ fn new_clip(e: &mut Engine, p: &Value) -> Result<Value> {
         let start = bar.line_at_or_before(r.start, s.sample_rate, &s.tempo, s.frame_rate);
         r = soundcraft_time::Range::new(start, bar.next_line(start, s.sample_rate, &s.tempo, s.frame_rate));
     }
+    let mut notes = Vec::new();
+    if let Some(v) = p.get("notes").filter(|v| !v.is_null()) {
+        let list = v.as_array().ok_or_else(|| bad("midi.new_clip", "`notes` must be a list"))?;
+        for (i, n) in list.iter().enumerate() {
+            let pitch = n.get("pitch").and_then(Value::as_i64).filter(|n| (0..=127).contains(n));
+            pitch.ok_or_else(|| bad("midi.new_clip", format!("`notes[{i}].pitch` must be 0 to 127")))?;
+            notes.push(note_of(n));
+        }
+    }
     let s = e.session_mut();
     let id = s.new_clip_id();
-    let name = s.track(t).map(|x| x.name.clone()).unwrap_or_default();
-    crate::edit::place_clip(s, t, Clip::midi(id, name, r.start, r.len(), Sequence::default()));
+    let name = str_param(p, "name").map_or_else(|| s.track(t).map(|x| x.name.clone()).unwrap_or_default(), str::to_owned);
+    let mut sequence = Sequence { notes, ..Default::default() };
+    sort_tracked(&mut sequence);
+    crate::edit::place_clip(s, t, Clip::midi(id, name, r.start, r.len(), sequence));
     Ok(json!({"clip": id, "start": r.start, "end": r.end}))
 }
 
-fn note_add(e: &mut Engine, p: &Value) -> Result<Value> {
-    let id = clip_id(p, "midi.note_add")?;
-    let n = Note {
+fn note_of(p: &Value) -> Note {
+    Note {
         pitch: i64_or(p, "pitch", 60).clamp(0, 127) as u8,
         velocity: i64_or(p, "velocity", 100).clamp(1, 127) as u8,
         release_velocity: 64,
         channel: i64_or(p, "channel", 0).clamp(0, 15) as u8,
         start: i64_or(p, "start_ticks", 0).max(0),
         length: i64_or(p, "length_ticks", TICKS_PER_QUARTER / 2).max(1),
-    };
+    }
+}
+
+fn note_add(e: &mut Engine, p: &Value) -> Result<Value> {
+    let id = clip_id(p, "midi.note_add")?;
+    let n = note_of(p);
     let seq = seq_mut(e, id, "midi.note_add")?;
     let added = seq.notes.len();
     seq.notes.push(n);

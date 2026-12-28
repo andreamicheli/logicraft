@@ -55,9 +55,9 @@ pub(in crate::studio) fn show(app: &mut SoundApp, ui: &mut Ui, s: &Session) {
             }
         });
         if found.iter().all(|(c, _)| c.is_audio()) {
-            field(ui, text("Follow Tempo"), |ui| {
+            field(ui, text("Fit Tempo"), |ui| {
                 let now = common(found.iter().map(|(c, _)| s.find_clip(c.id).and_then(|(t, _)| algorithm_of(s.track(t)?, c)).is_some()));
-                if let Some(on) = value::tri_check(ui, Id::unique("cell_follow"), text("Follow Tempo"), "", now) {
+                if let Some(on) = value::tri_check(ui, Id::unique("cell_follow"), text("Fit Tempo"), "", now) {
                     run(app, "grid.cell_set", json!({"cells": ids, "follow_tempo": on}));
                 }
             });

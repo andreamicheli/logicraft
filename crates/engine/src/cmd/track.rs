@@ -20,7 +20,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "New...",
             ["Track"],
             Some("Cmd+Shift+N"),
-            "{count?: 1, format?: mono|stereo|5.1…, kind?: audio|aux|master|midi|instrument|vca|folder, name?, timebase?: samples|ticks, instrument?: plugin id, rows?: [objects with the same fields] (1–128 tracks total)}",
+            "{count?: 1, format?: mono|stereo|5.1…, kind?: audio|aux|master|midi|instrument|vca|folder, name?, timebase?: samples|ticks, instrument?: plugin id, rows?: [objects with the same fields] (1–128 tracks total)} → {tracks: ids, names: as given, or with a number where the name is taken or only the kind's own}",
             always,
             new_track
         ),
@@ -421,7 +421,9 @@ pub(super) fn new_track(e: &mut Engine, p: &Value) -> Result<Value> {
     };
     place_after_selection(e.session_mut(), &ids);
     e.session_mut().edit.selected_tracks = ids.clone();
-    Ok(json!({"tracks": ids}))
+    let s = e.session();
+    let names: Vec<&str> = ids.iter().filter_map(|id| s.track(*id)).map(|t| t.name.as_str()).collect();
+    Ok(json!({"tracks": ids, "names": names}))
 }
 
 /// All rows run inside one command, so failures roll back and Undo covers the whole creation.
@@ -449,7 +451,7 @@ fn new_track_row(e: &mut Engine, p: &Value, inputs: &mut NewTrackInputs) -> Resu
         Some(value) => {
             let id = value.as_str().ok_or_else(|| bad("track.new", "`instrument` must be a plugin id string"))?;
             if kind == TrackKind::Instrument {
-                let info = super::clap::plugin_info(id).ok_or_else(|| bad("track.new", format!("unknown plugin `{id}`")))?;
+                let info = super::clap::plugin_info(id).ok_or_else(|| bad("track.new", super::names::unknown_plugin(id)))?;
                 if !info.is_instrument {
                     return Err(bad("track.new", format!("`{id}` is not an instrument")));
                 }

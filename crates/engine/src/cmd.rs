@@ -44,6 +44,7 @@ mod midi_set;
 mod midifx;
 mod mix;
 pub(crate) mod more_util;
+pub(crate) mod names;
 mod options;
 mod param_key;
 mod pattern;

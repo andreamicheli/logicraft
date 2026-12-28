@@ -156,7 +156,7 @@ pub fn new_scheme_id(s: &Session) -> u64 {
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum EngineError {
-    #[error("unknown command `{0}`")]
+    #[error("unknown command `{0}`{hint}", hint = cmd::names::hint(.0))]
     UnknownCommand(String),
     #[error("`{0}` is not available: {1}")]
     Disabled(String, String),
@@ -2153,6 +2153,7 @@ impl Engine {
         if self.blocked_while_recording(id) {
             return Err(EngineError::Disabled(id.to_string(), "stop recording first".into()));
         }
+        let params = &*cmd::names::resolved(self, id, params)?;
         if let Err(reason) = (spec.enabled)(self) {
             // A call that names its targets (tracks, clips, a range) does not need a selection;
             // the command itself validates them.

@@ -1,0 +1,71 @@
+# A 32-bar electronic track made from nothing, with commands alone. In an empty folder:
+#
+#   soundcraft-cli script electronic-track.txt --save track.scraft
+#
+# It writes break.wav (what the sampler slices), grid.wav (a scene of the Clip Grid) and track.wav (the song).
+# `soundcraft-cli describe <command>` explains each command; an MCP client sends the same ones.
+
+# --- Tempo and tracks
+event.tempo {"bpm": 124}
+event.meter {"numerator": 4, "denominator": 4}
+track.new {"name": "Drums", "kind": "instrument", "format": "stereo", "instrument": "drum_synth"}
+track.new {"name": "Chords", "kind": "instrument", "format": "stereo", "instrument": "subtractive_synth"}
+track.new {"name": "Bass", "kind": "instrument", "format": "stereo", "instrument": "subtractive_synth"}
+
+# --- A drum pattern of one bar, over bars 1 to 8. A template's rows are numbered from 0: kick, snare, clap, closed hat...
+pattern.create {"track": "Drums", "at": "1|1|000", "bars": 2, "template": "drums", "name": "Beat"}
+pattern.set {"clip": "Beat", "swing": 12}
+pattern.set_steps {"clip": "Beat", "steps": [{"row": 0, "step": 0, "on": true, "velocity": 120}, {"row": 0, "step": 4, "on": true, "velocity": 116}, {"row": 0, "step": 8, "on": true, "velocity": 120}, {"row": 0, "step": 12, "on": true, "velocity": 116}, {"row": 2, "step": 4, "on": true, "velocity": 100}, {"row": 2, "step": 12, "on": true, "velocity": 104}, {"row": 4, "step": 2, "on": true, "velocity": 84}, {"row": 4, "step": 6, "on": true, "velocity": 84}, {"row": 4, "step": 10, "on": true, "velocity": 84}, {"row": 4, "step": 14, "on": true, "velocity": 90}]}
+pattern.randomize_row {"clip": "Beat", "row": 3, "density": 60, "seed": 7}
+pattern.row_set {"clip": "Beat", "row": 7, "length": 12}
+pattern.randomize_row {"clip": "Beat", "row": 7, "density": 40, "seed": 3}
+
+# --- Its first two bars as audio, sliced by a sampler, which plays them in another order later
+file.bounce_mix {"path": "break.wav", "start": "1|1|000", "end": "3|1|000", "replace": true}
+sampler.create_track {"path": "break.wav", "name": "Slices", "mode": "slice"}
+sampler.slice {"track": "Slices", "by": "beats", "division": "1/8", "bpm": 124}
+midi.new_clip {"track": "Slices", "name": "Chop", "start": "17|1|000", "end": "19|1|000", "notes": [{"pitch": 36, "start_ticks": 0}, {"pitch": 39, "start_ticks": 720, "length_ticks": 240}, {"pitch": 38, "start_ticks": 960}, {"pitch": 45, "start_ticks": 1920, "length_ticks": 240}, {"pitch": 45, "start_ticks": 2160, "length_ticks": 240}, {"pitch": 42, "start_ticks": 2880}, {"pitch": 36, "start_ticks": 3840}, {"pitch": 47, "start_ticks": 4800}, {"pitch": 40, "start_ticks": 5760}, {"pitch": 51, "start_ticks": 6720}]}
+
+# --- One note at a time on the synth; the MIDI effect makes minor chords of them
+mix.instrument_param {"track": "Chords", "param": "cutoff", "value": 900}
+midifx.add {"track": "Chords", "type": "chord", "params": {"mode": "scale", "key": "A", "scale": "minor", "steps": [0, 2, 4, 6]}}
+midi.new_clip {"track": "Chords", "name": "Harmony", "start": "5|1|000", "end": "9|1|000", "notes": [{"pitch": 57, "start_ticks": 0, "length_ticks": 3600}, {"pitch": 53, "start_ticks": 3840, "length_ticks": 3600}, {"pitch": 60, "start_ticks": 7680, "length_ticks": 3600}, {"pitch": 55, "start_ticks": 11520, "length_ticks": 3600}]}
+midi.new_clip {"track": "Bass", "name": "Low", "start": "9|1|000", "end": "13|1|000", "notes": [{"pitch": 33, "start_ticks": 480}, {"pitch": 33, "start_ticks": 1440}, {"pitch": 33, "start_ticks": 2400}, {"pitch": 33, "start_ticks": 3360}, {"pitch": 29, "start_ticks": 4320}, {"pitch": 29, "start_ticks": 5280}, {"pitch": 29, "start_ticks": 6240}, {"pitch": 29, "start_ticks": 7200}, {"pitch": 36, "start_ticks": 8160}, {"pitch": 36, "start_ticks": 9120}, {"pitch": 36, "start_ticks": 10080}, {"pitch": 36, "start_ticks": 11040}, {"pitch": 31, "start_ticks": 12000}, {"pitch": 31, "start_ticks": 12960}, {"pitch": 31, "start_ticks": 13920}, {"pitch": 31, "start_ticks": 14880}]}
+
+# --- Regions repeat to the end of their part
+arrange.loop {"clip": "Beat", "until": "33|1|000"}
+arrange.loop {"clip": "Harmony", "until": "33|1|000"}
+arrange.loop {"clip": "Low", "until": "33|1|000"}
+arrange.loop {"clip": "Chop", "until": "25|1|000"}
+
+# --- The break as audio on a track with Warp: one hit comes later, and it keeps to the bars
+loops.insert {"path": "break.wav", "bar": 25}
+clip.rename {"clip": "break", "name": "Fill"}
+track.rename {"track": "break", "name": "Fill"}
+warp.track {"tracks": ["Fill"], "algorithm": "slicing"}
+warp.marker_move {"clip": "Fill", "from": "25|3|000", "to": "25|3|240", "neighbours": true}
+
+# --- Automation: the filter opens over bars 5 to 17, and the chords fade at the end
+arrange.automation {"track": "Chords", "param": "plugin:instrument:cutoff", "start": "5|1|000", "end": "33|1|000", "points": [["5|1|000", 400], ["17|1|000", 6000], ["33|1|000", 1200]]}
+arrange.automation {"track": "Chords", "start": "29|1|000", "end": "33|1|000", "points": [["29|1|000", -6], ["33|1|000", -24]]}
+
+# --- A reverb that three tracks send to
+mix.new_bus {"name": "Space Bus"}
+track.new {"name": "Space", "kind": "aux", "format": "stereo"}
+mix.insert {"track": "Space", "slot": "a", "plugin": "plate_reverb", "params": {"mix": 100}}
+track.input {"tracks": ["Space"], "input": "Space Bus"}
+mix.send {"track": "Chords", "slot": "a", "bus": "Space Bus", "level_db": -10}
+mix.send {"track": "Slices", "slot": "a", "bus": "Space Bus", "level_db": -16}
+mix.send {"track": "Fill", "slot": "a", "bus": "Space Bus", "level_db": -12}
+mix.volume {"tracks": ["Bass"], "db": -4}
+mix.volume {"tracks": ["Slices"], "db": -3}
+
+# --- A scene of the Clip Grid with the parts, heard on its own
+grid.cell_from_region {"clips": ["Beat", "Harmony", "Low"], "scene": 1}
+grid.cell_set {"cells": ["Beat", "Low"], "then": "again", "after": 4}
+grid.render {"path": "grid.wav", "start": "1|1|000", "end": "9|1|000", "launches": [{"scene": 1}], "replace": true}
+
+# --- The song
+track.new {"name": "Main Fader", "kind": "master", "format": "stereo"}
+mix.insert {"track": "Main Fader", "slot": "a", "plugin": "maximizer", "params": {"threshold": -7}}
+file.bounce_mix {"path": "track.wav", "start": "1|1|000", "end": "33|1|000", "target_lufs": -17, "replace": true}

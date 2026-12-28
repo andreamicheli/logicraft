@@ -67,7 +67,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Set Sampler",
             [],
             None,
-            "{track?, mode?: classic|one_shot|slice, params?: {id: value}}: several settings in one undo step (ids: plugins.describe sampler)",
+            "{track?, mode?: classic|one_shot|slice, params?: {id: value}}: several settings in one undo step (ids: `mix.plugin_params` with `slot` \"instrument\")",
             always,
             set
         ),
