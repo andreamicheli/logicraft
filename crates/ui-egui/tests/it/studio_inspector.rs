@@ -351,7 +351,7 @@ fn a_plugin_turned_or_moved_on_one_selected_strip_follows_on_the_others() {
 
     run(&mut h, "window.plugin_close", json!({"track": "Kick", "slot": 0}));
     run(&mut h, "studio.toggle_pane", json!({"pane": "mixer", "value": true}));
-    let mut slot = |label: &str| h.query_all_by_label_contains(label).last().unwrap().rect().center();
+    let slot = |label: &str| h.query_all_by_label_contains(label).last().unwrap().rect().center();
     let (from, to) = (slot("Insert A for Kick"), slot("Insert C for Kick"));
     drag(&mut h, from, to);
     for name in ["Kick", "Snare"] {
