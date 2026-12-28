@@ -51,6 +51,16 @@ The Arpeggiator and Chord Trigger have a *From chord track* switch (`from_chord_
 
 Where there is no chord they work as without the switch.
 
+## Next chord, bass and pad
+
+- **Next chord** (`chords.next`, lane menu *Add Next Chord*): the chords that usually follow the last one in the key,
+  likeliest first. These are fixed rules of common practice, not analysis of the song.
+- **Write Bass and Pad** (`chords.write_parts`): writes the whole chord track as two ordinary MIDI regions, on the
+  tracks *Chord Bass* (factory patch *Round Sub*) and *Chord Pad* (*Chord Pad*), made when missing. The bass plays the
+  bass note on the beats with the fifth on the third (`bass_style`: `beats`, `sustain` or `offbeat`); the pad keeps its
+  voices close from chord to chord. The notes are a copy: after changing chords, write them again, which replaces what
+  lies there (including your edits in that span).
+
 ## Limits
 
 - A note takes the chord sounding when it starts, and keeps that pitch to its end.

@@ -54,3 +54,27 @@ fn a_pattern_region_follows_the_chord_track_and_stays_a_pattern() {
     let played = pitches(&mut e, &clip);
     assert!(!played.is_empty() && played.iter().all(|p| [1, 5, 8].contains(&(p % 12))), "{played:?}");
 }
+
+#[test]
+fn the_chord_track_is_written_out_as_a_bass_line_and_a_pad_in_one_step() {
+    let mut e = Engine::new(soundcraft_model::Session::default());
+    run(&mut e, "chords.add", json!({"symbol": "C", "bar": 1}));
+    run(&mut e, "chords.add", json!({"symbol": "G/B", "bar": 2}));
+    let ideas = run(&mut e, "chords.next", json!({}));
+    assert!(ideas["chords"].as_array().unwrap().iter().any(|c| c == "C"), "the dominant leads home: {ideas}");
+
+    let made = run(&mut e, "chords.write_parts", json!({}));
+    let (bass, pad) = (made["clips"][0].clone(), made["clips"][1].clone());
+    let bass = pitches(&mut e, &bass);
+    assert!(bass.iter().all(|p| *p < 48), "{bass:?}");
+    assert_eq!((bass[0] % 12, bass[4] % 12), (0, 11), "C, then the B under the G");
+    let pad = pitches(&mut e, &pad);
+    assert!(pad.len() == 6 && pad.iter().all(|p| [0, 4, 7, 11, 2].contains(&(p % 12))), "{pad:?}");
+    let tracks = e.session().tracks.len();
+    // Written again, the parts are replaced where they are.
+    run(&mut e, "chords.write_parts", json!({}));
+    assert_eq!(e.session().tracks.len(), tracks);
+    run(&mut e, "edit.undo", json!({}));
+    run(&mut e, "edit.undo", json!({}));
+    assert!(e.session().tracks.is_empty(), "one step each");
+}
