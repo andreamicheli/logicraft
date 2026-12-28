@@ -444,7 +444,7 @@ fn closing_a_window_returns_focus_to_its_insert() {
     let other = soundcraft_dsp::plugins().iter().find(|p| p.category == first.category && p.id != first.id).unwrap();
     h.get_by_label("Insert B for Vox").click_secondary();
     h.run_steps(3);
-    h.get_by_label(&category_name(first.category).to_string()).hover();
+    h.get_by_label(category_name(first.category)).hover();
     h.run_steps(3);
     h.get_by_label(other.name).click();
     h.run_steps(4);
