@@ -95,7 +95,7 @@ pub fn instance_specs(s: &Session) -> Vec<InstanceSpec> {
     let mut out = Vec::new();
     for t in &s.tracks {
         let ch = strip_channels(t, main_ch);
-        for (i, ins) in t.mixer.inserts.iter().enumerate() {
+        for (i, ins) in t.loaded_inserts().iter().enumerate() {
             if let Some(ins) = ins
                 && made_outside(ins)
             {
@@ -106,7 +106,7 @@ pub fn instance_specs(s: &Session) -> Vec<InstanceSpec> {
                 out.push(InstanceSpec { track: t.id, slot: i, id: ins.plugin.clone(), ch, state, impulse });
             }
         }
-        if let Some(ins) = &t.instrument
+        if let Some(ins) = t.loaded_instrument()
             && is_third_party(&ins.plugin)
         {
             out.push(InstanceSpec {

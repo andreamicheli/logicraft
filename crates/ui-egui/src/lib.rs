@@ -506,6 +506,8 @@ pub(crate) struct WritePass {
     /// The pass has written a point: the pass and what is dragged during it stay one undo step
     /// until Stop, through rounds where nothing is touched.
     pub(crate) wrote: bool,
+    /// The values other than fader levels, as the pass has seen them.
+    pub(crate) watch: app::auto_record::Watch,
 }
 
 /// What an automation pass holds for one send: its entries in [`WritePass`] and whether Latch has it touched.
