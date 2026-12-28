@@ -558,7 +558,7 @@ fn indices(p: &Value) -> Vec<usize> {
     p.get("indices").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_u64).map(|x| x as usize).collect()).unwrap_or_default()
 }
 
-fn note_delete(e: &mut Engine, p: &Value) -> Result<Value> {
+pub(super) fn note_delete(e: &mut Engine, p: &Value) -> Result<Value> {
     let id = clip_id(p, "midi.note_delete")?;
     let idx = indices(p);
     let seq = seq_mut(e, id, "midi.note_delete")?;

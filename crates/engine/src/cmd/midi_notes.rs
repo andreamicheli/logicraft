@@ -14,7 +14,7 @@ const MAX_NOTES: usize = 100_000;
 const MAX_CLIPS: usize = 1_000;
 
 /// The note commands `midi.notes_each` runs on several regions.
-const EACH: [&str; 13] = [
+const EACH: [&str; 16] = [
     "midi.notes_move",
     "midi.notes_set",
     "midi.notes_velocity",
@@ -28,6 +28,9 @@ const EACH: [&str; 13] = [
     "midi.notes_fix_overlaps",
     "midi.notes_glue",
     "midi.range_delete",
+    "midi.notes_delete_duplicates",
+    "midi.notes_delete_outside",
+    "midi.notes_stretch",
 ];
 
 pub fn specs() -> Vec<CommandSpec> {

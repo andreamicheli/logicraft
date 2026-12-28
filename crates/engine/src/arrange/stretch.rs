@@ -3,6 +3,7 @@
 
 use super::{DragMode, Edges, settle_edges};
 use crate::edit::locked;
+use crate::note_quantize;
 use crate::warp::{self, Clock, Place, TRACK_KEY, WarpClip};
 use soundcraft_midi::Sequence;
 use soundcraft_model::{Clip, ClipContent, ClipId, Session, TrackId};
@@ -105,12 +106,14 @@ fn one(s: &mut Session, track: TrackId, c: &Clip, new: Range) -> Result<(), Stri
             }
         }
         ClipContent::Midi { sequence } => {
+            let moved = note_quantize::read(c).into_iter().map(|(i, by)| (i, (by as f64 * ratio).round() as i64)).collect();
             scale(sequence, ratio);
             if let Some(played) = s.midi_originals.get_mut(&c.id.0) {
                 scale(played, ratio);
             }
             n.sync_point = scaled(c.sync_point);
             n.gain_env.iter_mut().for_each(|p| p.0 = scaled(p.0));
+            note_quantize::write(&mut n, &moved);
         }
         ClipContent::Video { .. } => {}
     }

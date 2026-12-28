@@ -13,7 +13,7 @@ pub fn specs() -> Vec<CommandSpec> {
         "Set Note Properties",
         [],
         None,
-        "{clip, indices: [n], pitch?, length_ticks? | length_add? | start_add? (moves the start, the end stays; neither relative change runs into a neighbour of the same pitch), velocity? | velocity_add? | velocity_percent? | velocity_ramp?: [from, to], release_velocity?, channel?: 0..15}",
+        "{clip, indices: [n], pitch?, length_ticks? | end_ticks? (all end there; a note that starts later stays) | length_add? | start_add? (moves the start, the end stays; neither relative change runs into a neighbour of the same pitch), velocity? | velocity_add? | velocity_percent? | velocity_ramp?: [from, to], release_velocity?, channel?: 0..15}",
         always,
         notes_set
     )]
@@ -44,15 +44,6 @@ fn store(e: &mut Engine, id: ClipId, sequence: Sequence) -> bool {
         *old = sequence;
     }
     true
-}
-
-/// Sort as [`super::midi::sort_tracked`] does and say where the marked notes end up. Matching by value would
-/// pick the wrong one of two equal notes.
-fn sort_marked(sequence: &mut Sequence, marked: Vec<bool>) -> Vec<usize> {
-    let new_of = super::midi::sort_tracked(sequence);
-    let mut indices: Vec<usize> = new_of.into_iter().zip(marked).filter(|n| n.1).map(|n| n.0).collect();
-    indices.sort_unstable();
-    indices
 }
 
 /// For each note, how far a relative change may grow it: back to the end of an earlier note of its
@@ -105,6 +96,7 @@ fn notes_set(e: &mut Engine, p: &Value) -> Result<Value> {
         .ok_or_else(|| bad(CMD, "`indices` must be a list of note numbers"))?;
     let pitch = within(p, "pitch", 0, 127, CMD)?;
     let length = within(p, "length_ticks", 1, i64::MAX, CMD)?;
+    let end_at = within(p, "end_ticks", 0, i64::MAX, CMD)?;
     let length_add = within(p, "length_add", i64::MIN, i64::MAX, CMD)?;
     let start_add = within(p, "start_add", i64::MIN, i64::MAX, CMD)?;
     let velocity = within(p, "velocity", 1, 127, CMD)?;
@@ -126,10 +118,10 @@ fn notes_set(e: &mut Engine, p: &Value) -> Result<Value> {
     if [velocity.is_some(), add.is_some(), percent.is_some(), ramp.is_some()].iter().filter(|x| **x).count() > 1 {
         return Err(bad(CMD, "give only one of `velocity`, `velocity_add`, `velocity_percent` or `velocity_ramp`"));
     }
-    if [length, length_add, start_add].iter().flatten().count() > 1 {
-        return Err(bad(CMD, "give only one of `length_ticks`, `length_add` or `start_add`"));
+    if [length, end_at, length_add, start_add].iter().flatten().count() > 1 {
+        return Err(bad(CMD, "give only one of `length_ticks`, `end_ticks`, `length_add` or `start_add`"));
     }
-    if ramp.is_none() && [pitch, length, length_add, start_add, velocity, add, percent, release, channel].iter().all(Option::is_none) {
+    if ramp.is_none() && [pitch, length, end_at, length_add, start_add, velocity, add, percent, release, channel].iter().all(Option::is_none) {
         return Err(bad(CMD, "name at least one property to set"));
     }
     let mut sequence = sequence_of(e, id, CMD)?;
@@ -143,7 +135,6 @@ fn notes_set(e: &mut Engine, p: &Value) -> Result<Value> {
         })
     };
     let marked_len = sequence.notes.len();
-    let marked: Vec<bool> = (0..marked_len).map(|i| idx.contains(&i)).collect();
     // Room is measured where the notes will be: a new pitch or channel brings new neighbours.
     let placed: Vec<Note> = sequence
         .notes
@@ -182,6 +173,7 @@ fn notes_set(e: &mut Engine, p: &Value) -> Result<Value> {
             pitch: pitch.map_or(n.pitch, |x| x as u8),
             // A relative change never shrinks a note away.
             length: length
+                .or(end_at.filter(|end| *end > n.start).map(|end| end.saturating_sub(n.start)))
                 .or(length_add.map(|d| n.length.saturating_add(d).min(on.max(end).saturating_sub(n.start)).max(1)))
                 .or(start_add.map(|_| end.saturating_sub(start)))
                 .unwrap_or(n.length),
@@ -196,12 +188,14 @@ fn notes_set(e: &mut Engine, p: &Value) -> Result<Value> {
     }
     // Only a start trim keeps the ends, and then the aftertouch keeps its time.
     super::midi::pressure_follows(&mut sequence.ctrls, &before, &sequence.notes, start_add.is_some());
-    let mut indices = sort_marked(&mut sequence, marked);
+    let mut new_of = super::midi::sort_tracked(&mut sequence);
     if !store(e, id, sequence) {
         // Nothing was written, so the notes are where they were.
-        indices = idx.into_iter().take_while(|i| *i < marked_len).collect();
+        new_of = (0..marked_len).collect();
     }
-    Ok(json!({"changed": changed, "indices": indices}))
+    let mut indices: Vec<usize> = idx.iter().filter_map(|&i| new_of.get(i).copied()).collect();
+    indices.sort_unstable();
+    Ok(json!({"changed": changed, "indices": indices, "note_map": [super::midi::note_map(id, new_of.into_iter().map(Some))]}))
 }
 
 #[cfg(test)]

@@ -48,6 +48,7 @@ mod mp3_bounce;
 mod muted_clip_audio;
 mod muted_midi_export;
 mod new_track_rows;
+mod note_editing;
 mod paste_tracks;
 mod playlist_copies;
 mod plugin_presets;

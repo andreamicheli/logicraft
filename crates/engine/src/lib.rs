@@ -33,6 +33,7 @@ pub mod loops;
 #[cfg(any(unix, windows))]
 pub use io::managed;
 pub mod no_input;
+mod note_quantize;
 pub mod pattern;
 pub mod plugin_catalog;
 pub mod plugin_scan;
@@ -2346,6 +2347,7 @@ impl Engine {
                         self.message(pattern::DETACHED_MESSAGE);
                     }
                     pattern::lanes::follow(&before, &mut self.doc);
+                    note_quantize::follow(&before, &mut self.doc, &v);
                     // Warped regions are rendered anew where the edit calls for it, in the same step too.
                     let tasks = self.follow_warp(&before, outermost, Self::goes(again.as_ref()));
                     if !tasks.is_empty() {

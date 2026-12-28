@@ -7,6 +7,7 @@ use soundcraft_model::{ClipId, TrackId};
 use soundcraft_time::{Range, Samples};
 use std::sync::OnceLock;
 
+pub use midi_select::{Pick, stretched};
 pub use track_paths::{PathRef, PathView, feeds_output, path_view, tracks_using_path};
 
 mod aaf;
@@ -48,6 +49,7 @@ mod midi_notes;
 mod midi_overlaps;
 mod midi_range;
 mod midi_roll;
+mod midi_select;
 mod midi_set;
 mod midifx;
 mod mix;
@@ -257,6 +259,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(midi_notes::specs());
         v.extend(note_names::specs());
         v.extend(midi_overlaps::specs());
+        v.extend(midi_select::specs());
         v.extend(midi_set::specs());
         v.extend(midi_roll::specs());
         v.extend(steps::specs());

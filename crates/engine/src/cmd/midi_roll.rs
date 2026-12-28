@@ -4,7 +4,7 @@
 use super::event::{ClipPlace, quantize_in_clip};
 use super::midi::{note_map, pressure_follows, seq_mut, sort_tracked};
 use super::{CommandSpec, always, bad, clip_id};
-use crate::{Engine, Result, cmd};
+use crate::{Engine, Result, cmd, note_quantize};
 use serde_json::{Value, json};
 use soundcraft_midi::ops::QuantizeOptions;
 use soundcraft_midi::{CtrlEvent, CtrlKind, Note, Sequence};
@@ -38,7 +38,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Quantize Selected Notes",
             [],
             None,
-            "{clip, indices: [n], grid?: 1/16 | ticks, strength?: 100, swing?: 0} → {indices, note_map}",
+            "{clip, indices: [n], grid?: 1/16 | ticks | off, strength?: 100, swing?: 0} — starts from where the notes were before Quantize moved them, and `off` puts them back there → {indices, note_map}",
             always,
             quantize
         ),
@@ -137,15 +137,36 @@ fn quantize(e: &mut Engine, p: &Value) -> Result<Value> {
     let s = e.session();
     let Some(place) = ClipPlace::of(s, id) else { return Err(bad(CMD, "no such clip")) };
     let before = seq.notes.clone();
-    let mut chosen: Vec<Note> = idx.iter().filter_map(|&i| before.get(i).copied()).collect();
-    quantize_in_clip(&mut chosen, place, &s.tempo, s.sample_rate, &opts);
-    for (&i, n) in idx.iter().zip(chosen) {
+    let mut moved = s.find_clip(id).map(|(_, c)| note_quantize::read(c)).unwrap_or_default();
+    let was = moved.clone();
+    let mut chosen: Vec<Note> = Vec::with_capacity(idx.len());
+    for &i in &idx {
+        let by = moved.remove(&i).unwrap_or(0);
+        chosen.extend(before.get(i).map(|n| Note { start: n.start.saturating_sub(by).max(0), ..*n }));
+    }
+    let played: Vec<i64> = chosen.iter().map(|n| n.start).collect();
+    if p.get("grid").and_then(Value::as_str) != Some("off") {
+        quantize_in_clip(&mut chosen, place, &s.tempo, s.sample_rate, &opts);
+    }
+    for ((&i, n), played) in idx.iter().zip(chosen).zip(played) {
         if let Some(to) = seq.notes.get_mut(i) {
             *to = n;
+            moved.insert(i, n.start.saturating_sub(played));
         }
     }
+    moved.retain(|_, by| *by != 0);
     pressure_follows(&mut seq.ctrls, &before, &seq.notes, false);
-    Ok(finish(e, id, seq, &idx, CMD)?.0)
+    let new_of = sort_tracked(&mut seq);
+    let to = |i: usize| new_of.get(i).copied();
+    let mut now: Vec<usize> = idx.iter().filter_map(|&i| to(i)).collect();
+    now.sort_unstable();
+    if store(e, id, seq, CMD)? || moved != was {
+        let moved = moved.iter().filter_map(|(i, by)| Some((to(*i)?, *by))).collect();
+        if let Some(c) = e.session_mut().find_clip_mut(id) {
+            note_quantize::write(c, &moved);
+        }
+    }
+    Ok(json!({"indices": now, "note_map": [note_map(id, new_of.into_iter().map(Some))]}))
 }
 
 /// The pitch of `scale` over `root` nearest `pitch`; of two as near, the lower.
