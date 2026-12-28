@@ -384,6 +384,12 @@ fn pressed(app: &mut SoundApp, here: &At<'_>) {
         }
         return;
     }
+    if here.tool == ArrangeTool::Solo {
+        if let Some(clip) = here.zone.clip() {
+            super::solo::press(app, clip, here.sample());
+        }
+        return;
+    }
     if !matches!(here.tool, ArrangeTool::Pointer | ArrangeTool::Pencil | ArrangeTool::Text | ArrangeTool::Gain | ArrangeTool::Fade) {
         return;
     }
@@ -502,6 +508,7 @@ fn clicked(app: &mut SoundApp, here: &At<'_>, double: bool) {
     let clip = here.zone.clip();
     let regions = |c: ClipId| targets(&s, track, c);
     match (here.tool, clip) {
+        (ArrangeTool::Solo, _) => {}
         (ArrangeTool::Pointer | ArrangeTool::Pencil, Some(c)) if double => {
             select(app, &whole(track, c));
             act(app, "studio.toggle_pane", json!({"pane": "editors", "value": true}));

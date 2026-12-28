@@ -37,6 +37,7 @@ pub mod record_safe;
 pub mod recovery;
 pub mod score;
 mod selection_repeat;
+pub mod solo_region;
 pub mod takes;
 mod undo_options;
 
@@ -768,6 +769,8 @@ pub struct Engine {
     /// Recording over a region makes a take folder unless the session says otherwise. The window
     /// sets it in the layout that shows folders.
     pub prefers_take_folders: bool,
+    /// The region the Solo tool is playing alone ([`solo_region`]).
+    pub region_solo: Option<solo_region::RegionSolo>,
     /// That output has stopped asking for audio, and has not asked since: `file.preview_audio` then
     /// says that nothing was sent. The window sets it.
     pub output_stalled: bool,
@@ -1053,6 +1056,7 @@ impl Engine {
             note_clipboard: NoteClipboard::default(),
             transport_requests: Vec::new(),
             prefers_take_folders: false,
+            region_solo: None,
             transport: TransportStatus::default(),
             live_audio: false,
             output_stalled: false,
