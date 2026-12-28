@@ -23,6 +23,10 @@ pub(crate) const MAX_BITS: usize = 4095;
 /// Gains whose noise is remembered per band, around the first one tried.
 const CACHED: usize = 64;
 
+/// How many gains finer than its finest a band may end up, because of the bands around it, before
+/// its largest value is too large to code.
+const ROOM: i32 = 12;
+
 /// Boundaries of the bands of a granule: 22 long ones, or 13 times three windows.
 pub(crate) type Edges = [Vec<u16>; 2];
 
@@ -120,8 +124,7 @@ impl Granule {
             let band = &g.size[usize::from(w[0])..usize::from(w[1])];
             g.energy[b] = band.iter().map(|v| v * v).sum();
             let largest = band.iter().copied().fold(0.0, f32::max);
-            // (largest / step)^(3/4) has to stay codable, with room for `preflag` to make the step
-            // up to 12 gains finer than asked for.
+            // (largest / step)^(3/4) has to stay codable, with [`ROOM`] below.
             g.finest[b] = UNITY + (4.0 * (largest.max(1e-12) / 20_000.0).log2()).ceil() as i32;
         }
         g
@@ -223,7 +226,7 @@ impl Granule {
         for b in 0..self.bands {
             wanted[b] = self.coarsest(b, self.allowed[b] * factor, self.first[b] + shift, edges);
         }
-        let gains = Search::new(&wanted, edges, self.block == Block::Short).gains();
+        let gains = Search::new(&wanted, &self.finest, edges, self.block == Block::Short).gains();
         let mut ix = [0u16; GRANULE];
         for (w, gain) in edges.windows(2).zip(&gains.effective) {
             let Some(gain) = gain else { continue };
@@ -287,6 +290,8 @@ struct Search {
     short: bool,
     /// The gain each band should have at most, or [`ANY`].
     wanted: [i32; 39],
+    /// The gain below which a band's largest value is too large to code.
+    floor: [i32; 39],
     /// Lines of each band, 0 for a band that is zero.
     lines: [f32; 39],
 }
@@ -307,11 +312,13 @@ impl Choice {
 }
 
 impl Search {
-    fn new(wanted: &[Option<i32>; 39], edges: &[u16], short: bool) -> Search {
-        let mut s = Search { bands: edges.len() - 1, split: if short { 18 } else { 11 }, short, wanted: [ANY; 39], lines: [0.0; 39] };
+    fn new(wanted: &[Option<i32>; 39], finest: &[i32; 39], edges: &[u16], short: bool) -> Search {
+        let split = if short { 18 } else { 11 };
+        let mut s = Search { bands: edges.len() - 1, split, short, wanted: [ANY; 39], floor: [i32::MIN; 39], lines: [0.0; 39] };
         for (b, w) in edges.windows(2).enumerate() {
             if let Some(gain) = wanted[b] {
                 s.wanted[b] = gain;
+                s.floor[b] = finest[b] - ROOM;
                 s.lines[b] = f32::from(w[1] - w[0]);
             }
         }
@@ -349,6 +356,9 @@ impl Search {
                 continue;
             }
             let (sf, gain) = self.band(c, b);
+            if gain < self.floor[b] {
+                return f32::INFINITY;
+            }
             let finer = (self.wanted[b] - gain) as f32;
             lines += self.lines[b] * finer.max(-COARSER * finer);
             let part = usize::from(b >= self.split);
@@ -359,6 +369,11 @@ impl Search {
 
     fn compression(&self, most: [i32; 2]) -> (u16, u8) {
         compressions()[usize::from(self.short)][most[0] as usize & 15][most[1] as usize & 7]
+    }
+
+    /// The gain the bands `of` have to start from at least for all of them to be codable.
+    fn lowest(&self, of: impl Iterator<Item = usize>) -> i32 {
+        of.map(|b| self.floor[b]).fold(0, i32::max)
     }
 
     /// The coarsest gain that the bands `of` can start from and still all get their own.
@@ -375,7 +390,7 @@ impl Search {
         let mut best: Option<(f32, Choice)> = None;
         let mut offer = |c: Choice| {
             let cost = self.cost(&c);
-            if best.is_none_or(|b| cost < b.0) {
+            if cost.is_finite() && best.is_none_or(|b| cost < b.0) {
                 best = Some((cost, c));
             }
         };
@@ -383,19 +398,27 @@ impl Search {
             let mut c = Choice { global: 0, coarse, preflag, subblock: [0; 3] };
             if !self.short {
                 let Some(highest) = self.highest(0..22, c.unit(), preflag) else { break };
-                for down in 0..=GLOBALS {
+                let lowest = self.lowest(0..22);
+                let highest = highest.max(lowest);
+                for down in 0..=GLOBALS.min(highest - lowest) {
                     offer(Choice { global: (highest - down).clamp(0, 255), ..c });
                 }
             } else if !preflag {
                 // Each window starts from the global gain less its subblock gain: 8 at a time, and
                 // at most 7 times.
                 let tops: [Option<i32>; 3] = std::array::from_fn(|w| self.highest((w..39).step_by(3), c.unit(), false));
+                let floors: [i32; 3] = std::array::from_fn(|w| self.lowest((w..39).step_by(3)));
                 let Some(top) = tops.iter().flatten().max() else { break };
-                let highest = tops.iter().flatten().map(|t| t + 56).fold(*top, i32::min);
-                for down in 0..=GLOBALS {
+                let lowest = floors.into_iter().fold(0, i32::max);
+                let highest = tops.iter().flatten().map(|t| t + 56).fold(*top, i32::min).max(lowest);
+                for down in 0..=GLOBALS.min(highest - lowest) {
                     c.global = (highest - down).clamp(0, 255);
-                    // Rounded up: a window that starts too coarse has no way back in its last band.
-                    c.subblock = tops.map(|t| t.map_or(0, |t| ((c.global - t).max(0) + 7) / 8).min(7));
+                    // Rounded up, if the window stays codable: one that starts too coarse has no
+                    // way back in its last band.
+                    c.subblock = std::array::from_fn(|w| {
+                        let up = tops[w].map_or(0, |t| ((c.global - t).max(0) + 7) / 8);
+                        up.min((c.global - floors[w]) / 8).clamp(0, 7)
+                    });
                     offer(c);
                 }
             }

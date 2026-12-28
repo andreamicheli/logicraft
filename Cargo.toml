@@ -144,6 +144,9 @@ opt-level = 1
 [profile.dev.package.soundcraft-mix]
 opt-level = 1
 
+[profile.dev.package.soundcraft-mp3]
+opt-level = 2
+
 # symphonia's FLAC decoder overflows an i32 add on 32-bit LPC FLAC; the wrapped value is correct
 # (craft-audio README, "symphonia").
 [profile.dev.package.symphonia-bundle-flac]
