@@ -624,6 +624,8 @@ impl SoundApp {
         // the batch pending, and inject the same edit/navigation/cut again next frame.
         let received_synthetic = self.pass_received_synthetic(&ctx);
         shortcuts::clipboard_keys(&ctx, &self.scripted_key_press_indices());
+        crate::studio::solo::frame(self, &ctx);
+        crate::studio::auto_select::keys(self, &ctx);
         shortcuts::handle(self, &ctx);
         self.sample_drop_targets.clear();
         self.file_drops.begin_frame();

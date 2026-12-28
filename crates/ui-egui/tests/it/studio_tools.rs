@@ -1,0 +1,143 @@
+//! The Solo and Automation Select tools, with a pointer.
+
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2, vec2};
+use egui_kittest::Harness;
+use serde_json::{Value, json};
+use soundcraft_model::{AutoParam, TrackId};
+use soundcraft_ui_egui::edit_window::{rect, x_of};
+use soundcraft_ui_egui::studio::{ArrangeTool, LayoutStyle};
+use soundcraft_ui_egui::{Services, SoundApp};
+
+type H = Harness<'static, SoundApp>;
+
+fn run(h: &mut H, id: &str, params: Value) {
+    h.state_mut().run(id, params).unwrap_or_else(|e| panic!("{id}: {e}"));
+    h.run_steps(3);
+}
+
+/// The demo song with the Kick's volume line shown, four points on it.
+fn set_up() -> (H, TrackId) {
+    let mut app = SoundApp::new(soundcraft_engine::demo::demo_engine(), None, Services::default());
+    app.ui.layout = LayoutStyle::Studio;
+    let mut h = Harness::builder()
+        .with_context_setup(soundcraft_ui_egui::framework::install_headless)
+        .with_size(vec2(1500.0, 950.0))
+        .with_step_dt(1.0 / 60.0)
+        .build_ui_state(
+            |ui, app: &mut SoundApp| {
+                app.logic(&ui.ctx().clone());
+                app.ui(ui);
+            },
+            app,
+        );
+    h.run_steps(4);
+    let kick = h.state().engine.session().track_by_name("Kick").unwrap().id;
+    let rate = h.state().engine.session().sample_rate.as_f64() as i64;
+    run(&mut h, "edit.mode", json!({"mode": "slip"}));
+    run(&mut h, "track.height", json!({"tracks": [kick.0], "height": 120}));
+    run(&mut h, "view.zoom_set", json!({"samples_per_px": rate as f64 / 150.0}));
+    for (i, db) in [(1, -6.0), (2, -12.0), (3, -6.0), (4, -12.0)] {
+        run(&mut h, "automation.set_point", json!({"track": kick.0, "param": "volume", "at": i * rate, "value": db}));
+    }
+    run(&mut h, "edit.select", json!({"tracks": [kick.0], "clips": []}));
+    run(&mut h, "studio.automation_view", json!({"value": true}));
+    (h, kick)
+}
+
+fn points(h: &H, track: TrackId) -> Vec<(i64, f32)> {
+    let s = h.state().engine.session();
+    s.track(track).unwrap().lane(&AutoParam::Volume).unwrap().points.iter().map(|p| (p.at, p.value)).collect()
+}
+
+/// The point of the track's lane at `at`, `down` of the way from its top.
+fn spot(h: &H, track: TrackId, at: i64, down: f32) -> Pos2 {
+    let app = h.state();
+    let tl = rect(app.edit_layout.timeline);
+    let row = rect(app.edit_layout.rows.iter().find(|(id, _)| *id == track.0).unwrap().1);
+    pos2(x_of(app.engine.session(), tl, at), row.min.y + row.height() * down)
+}
+
+fn button(h: &mut H, pos: Pos2, pressed: bool) {
+    h.event(Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+    h.run_steps(1);
+}
+
+fn drag(h: &mut H, from: Pos2, to: Pos2) {
+    h.hover_at(from);
+    h.run_steps(2);
+    button(h, from, true);
+    for k in [0.3, 0.7, 1.0] {
+        h.hover_at(from + (to - from) * k);
+        h.run_steps(1);
+    }
+    button(h, to, false);
+    h.run_steps(3);
+}
+
+#[test]
+fn a_rubber_band_picks_points_that_move_and_go_together() {
+    let (mut h, kick) = set_up();
+    run(&mut h, "studio.tool", json!({"tool": ArrangeTool::AutomationSelect.id()}));
+    let before = points(&h, kick);
+    let (second, third) = (before[1].0, before[2].0);
+    let from = spot(&h, kick, second - 12_000, 0.3);
+    let to = spot(&h, kick, third + 12_000, 0.99);
+    drag(&mut h, from, to);
+    assert_eq!(points(&h, kick), before, "picking changes nothing");
+    let steps = h.state().engine.undo_history().len();
+    h.key_press(Key::ArrowUp);
+    h.run_steps(3);
+    let nudged = points(&h, kick);
+    assert_eq!(h.state().engine.undo_history().len(), steps + 1);
+    assert!(nudged[1].1 > before[1].1 && nudged[2].1 > before[2].1);
+    assert_eq!((nudged[0], nudged[3]), (before[0], before[3]));
+    h.key_press(Key::Delete);
+    h.run_steps(3);
+    assert_eq!(points(&h, kick), vec![before[0], before[3]]);
+}
+
+#[test]
+fn a_held_region_is_heard_alone_until_it_is_let_go() {
+    let (mut h, kick) = set_up();
+    run(&mut h, "studio.automation_view", json!({"value": false}));
+    run(&mut h, "studio.tool", json!({"tool": ArrangeTool::Solo.id()}));
+    let clip = h.state().engine.session().track(kick).unwrap().clips()[0].clone();
+    run(&mut h, "view.scroll", json!({"to": clip.start}));
+    let at = spot(&h, kick, clip.start + 24_000, 0.6);
+    h.hover_at(at);
+    h.run_steps(2);
+    button(&mut h, at, true);
+    assert_eq!(h.state().engine.region_solo.map(|s| s.clip), Some(clip.id));
+    button(&mut h, at, false);
+    h.run_steps(3);
+    assert_eq!(h.state().engine.region_solo, None);
+}
+
+#[test]
+fn a_dragged_region_lands_on_the_smart_grid_and_control_goes_finer() {
+    let (mut h, kick) = set_up();
+    run(&mut h, "studio.automation_view", json!({"value": false}));
+    run(&mut h, "edit.mode", json!({"mode": "grid"}));
+    run(&mut h, "view.grid", json!({"value": "smart"}));
+    let rate = h.state().engine.session().sample_rate.as_f64();
+    // Far enough out that sixteenths are too close together, so Smart snaps to beats.
+    run(&mut h, "view.zoom_set", json!({"samples_per_px": rate / 50.0}));
+    let beat = h.state().engine.session().grid_value(0).step_samples(
+        0,
+        h.state().engine.session().sample_rate,
+        &h.state().engine.session().tempo,
+        h.state().engine.session().frame_rate,
+    );
+    let clip = |h: &H| h.state().engine.session().track(kick).unwrap().clips()[0].clone();
+    let start = clip(&h).start;
+    let from = spot(&h, kick, start + beat / 2, 0.6);
+    drag(&mut h, from, from + vec2(45.0, 0.0));
+    let moved = clip(&h).start;
+    assert_ne!(moved, start);
+    assert_eq!(h.state().engine.session().snap_to_grid(moved), moved, "on a Smart grid line");
+    run(&mut h, "edit.undo", json!({}));
+    h.event(Event::ModifiersChanged(Modifiers::CTRL));
+    drag(&mut h, from, from + vec2(38.0, 0.0));
+    h.event(Event::ModifiersChanged(Modifiers::NONE));
+    assert_ne!(h.state().engine.session().snap_to_grid(clip(&h).start), clip(&h).start, "between the Smart lines");
+}

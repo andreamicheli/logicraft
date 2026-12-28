@@ -147,6 +147,7 @@ mod strip_silence_sliders;
 mod studio;
 mod studio_gestures;
 mod studio_piano_roll;
+mod studio_tools;
 mod sub_counter;
 mod surround_panner;
 mod take_folders;

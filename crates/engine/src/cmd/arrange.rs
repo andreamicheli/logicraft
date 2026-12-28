@@ -228,7 +228,7 @@ fn nudge(e: &mut Engine, p: &Value) -> Result<Value> {
     let note = |value| GridValue::Note { value, dotted: false, triplet: false };
     let step = match str_param(p, "step").unwrap_or("nudge") {
         "nudge" => ops::step_at(s, s.edit.nudge, start),
-        "division" => ops::step_at(s, s.edit.grid, start),
+        "division" => ops::step_at(s, s.grid_value(start), start),
         "beat" => ops::step_at(s, note(NoteValue::Quarter), start),
         "bar" => ops::step_at(s, note(NoteValue::Bar), start),
         "tick" => {

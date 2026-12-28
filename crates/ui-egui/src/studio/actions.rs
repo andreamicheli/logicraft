@@ -207,7 +207,7 @@ fn nudge_length(app: &mut SoundApp, by: i64) -> Result<Value, String> {
     let clips: Vec<ClipId> = s.edit.selected_clips.clone();
     let clip = *clips.first().ok_or("select a region first")?;
     let end = s.find_clip(clip).map(|(_, c)| c.end()).ok_or("the region is gone")?;
-    let step = soundcraft_engine::arrange::step_at(s, s.edit.grid, end).max(1);
+    let step = soundcraft_engine::arrange::step_at(s, s.grid_value(end), end).max(1);
     let ids: Vec<u64> = clips.iter().map(|c| c.0).collect();
     app.run("arrange.resize", json!({"clip": clip.0, "clips": ids, "edge": "end", "to": end.saturating_add(step.saturating_mul(by))}))
 }

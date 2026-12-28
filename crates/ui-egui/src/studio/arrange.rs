@@ -442,22 +442,17 @@ fn tool_menu(app: &mut SoundApp, ui: &mut Ui, r: Rect, alternate: bool) {
     let open = popup.show(|ui| {
         // T again goes back to the Pointer; the letter beside a tool chooses it.
         let pressed = |k: egui::Key| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
-        let typed = ArrangeTool::ALL.into_iter().filter(|t| !opened && t.refusal().is_none()).find(|t| pressed(t.key()));
+        let typed = ArrangeTool::ALL.into_iter().filter(|_| !opened).find(|t| pressed(t.key()));
         if let Some(tool) = typed {
             let _ = app.run("studio.tool", json!({"tool": tool.id(), "alternate": alternate}));
             ui.close();
         }
         for tool in ArrangeTool::ALL {
             ui.horizontal(|ui| {
-                let refusal = tool.refusal();
                 let (at, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
-                tools::draw(ui.painter(), at, tool, if refusal.is_some() { t.text_dim } else { t.text });
+                tools::draw(ui.painter(), at, tool, t.text);
                 let item = egui::Button::selectable(tool == now, crate::localization::text(tool.label())).shortcut_text(tool.key().name());
-                let mut resp = ui.add_enabled(refusal.is_none(), item);
-                if let Some(why) = refusal {
-                    resp = resp.on_disabled_hover_text(crate::localization::text(why));
-                }
-                if resp.clicked() {
+                if ui.add(item).clicked() {
                     let _ = app.run("studio.tool", json!({"tool": tool.id(), "alternate": alternate}));
                     ui.close();
                 }

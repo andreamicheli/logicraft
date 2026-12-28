@@ -233,7 +233,6 @@ impl SoundApp {
             return;
         }
         let mut claimed = false;
-        crate::studio::solo::frame(self, ctx);
         let mut drops = std::mem::take(&mut self.pending_drops);
         // Several audio files on the empty tracks area are asked about, all together.
         if !self.opening.pending() {

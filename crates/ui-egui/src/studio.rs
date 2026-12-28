@@ -6,6 +6,7 @@
 
 pub(crate) mod actions;
 pub(crate) mod arrange;
+pub(crate) mod auto_select;
 mod automation;
 mod bottom;
 pub(crate) mod commands;

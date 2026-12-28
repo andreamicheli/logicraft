@@ -28,7 +28,7 @@ pub(super) enum Grab {
 }
 
 /// Where one parameter's line is drawn.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Line {
     pub track: TrackId,
     pub param: AutoParam,
@@ -71,6 +71,16 @@ pub(super) enum Edit {
     Selected(Range),
     Curve,
     Draw(Vec<(Samples, f32)>),
+    /// The Automation Select tool's rubber band, with what was picked before it.
+    Band {
+        kept: Vec<Samples>,
+    },
+    /// The picked points move together; `grabbed` is the one under the pointer.
+    Picked {
+        from: Vec<Samples>,
+        grabbed: Samples,
+        slid: bool,
+    },
 }
 
 /// The automation a drag leaves: `points` in the place of those from `start` to `end`.
@@ -118,6 +128,13 @@ impl Edit {
         let next = points.partition_point(|q| q.at <= pull.pressed);
         let ends = (next.checked_sub(1).and_then(|i| points.get(i)), points.get(next));
         match self {
+            Edit::Band { .. } => None,
+            Edit::Picked { from, grabbed, slid } => {
+                *slid |= (pull.p.x - pull.origin.x).abs() >= 3.0;
+                let to = grabbed.saturating_add(pull.at.saturating_sub(pull.pressed));
+                let dt = if *slid { snap_to(s, to, pull.fine).saturating_sub(*grabbed) } else { 0 };
+                super::auto_select::moved(track, line, from, dt, by).map(|(change, _)| change)
+            }
             Edit::Point { from, value, slid } => {
                 let i = points.iter().position(|q| q.at == *from)?;
                 *slid |= (pull.p.x - pull.origin.x).abs() >= 3.0;
