@@ -633,6 +633,8 @@ fn main() -> eframe::Result {
         for n in &engine.plugin_crashes {
             log::warn!("the last run ended inside plugin {} ({}): {:?}", n.plugin, n.format, n.action);
         }
+        // Before the first of them is loaded: a session that uses one opens without it, and the notice says so.
+        engine.plugin_crashes.iter().for_each(soundcraft_dsp::plugin_hold::after_crash);
         let plugin_crash_notices = engine.plugin_crashes.clone();
         let player = if no_audio {
             None
