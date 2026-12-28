@@ -1,6 +1,6 @@
 //! The Studio inspector, strips and Quick Controls under a real pointer: drags, menus and reordering.
 
-use egui::{Event, Modifiers, PointerButton, Pos2, Rect, vec2};
+use egui::{Event, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use serde_json::{Value, json};
@@ -292,4 +292,38 @@ fn a_selected_strips_pan_and_sends_move_the_other_selected_ones_by_as_much() {
     assert!(mixer(&h, "Snare").sends[0].as_ref().is_some_and(|s| s.mute), "the other selected send mutes too");
     run(&mut h, "edit.undo", json!({}));
     assert!([mixer(&h, "Kick"), mixer(&h, "Snare")].iter().all(|m| !m.sends[0].as_ref().unwrap().mute), "in one step");
+}
+
+#[test]
+fn dragging_the_bar_number_up_moves_the_playhead() {
+    let mut h = harness(vec2(1440.0, 900.0));
+    let r = h.get_by_label_contains("bar 1").rect();
+    let at = pos2(r.min.x + 30.0, r.center().y);
+    drag(&mut h, at, at - vec2(0.0, 30.0));
+    assert!(h.state().position() > 0);
+}
+
+#[test]
+fn right_clicking_the_metronome_opens_its_settings() {
+    let mut h = harness(vec2(1440.0, 900.0));
+    assert!(h.query_by_label("Click Settings...").is_none());
+    h.get_by_label_contains("Metronome").click_secondary();
+    h.run_steps(4);
+    assert!(h.query_by_label("Click Settings...").is_some());
+}
+
+#[test]
+fn dragging_a_selected_strips_pan_turns_the_others_by_as_much() {
+    let mut h = harness(vec2(1440.0, 900.0));
+    run(&mut h, "studio.toggle_pane", json!({"pane": "mixer", "value": true}));
+    run(&mut h, "mix.pan", json!({"track": "Snare", "pan": 0.25}));
+    run(&mut h, "edit.select", json!({"tracks": ["Kick", "Snare"]}));
+    let pan = |h: &Harness<'_, SoundApp>, name: &str| h.state().engine.session().track_by_name(name).unwrap().mixer.pan[0];
+    let at = h.query_all_by_label_contains("Kick pan 1").last().unwrap().rect().center();
+    drag(&mut h, at, at - vec2(0.0, 30.0));
+    let by = pan(&h, "Kick");
+    assert!(by > 0.0);
+    assert!((pan(&h, "Snare") - (0.25 + by).min(1.0)).abs() < 1e-3);
+    run(&mut h, "edit.undo", json!({}));
+    assert_eq!((pan(&h, "Kick"), pan(&h, "Snare")), (0.0, 0.25));
 }
