@@ -75,6 +75,99 @@ const fn bit(semitones: u8) -> u16 {
     1 << semitones
 }
 
+/// A chord's intervals while its symbol is read, one word at a time.
+struct Tones {
+    third: Option<u8>,
+    fifth: Option<u8>,
+    seventh: Option<u8>,
+    extra: u16,
+    /// `maj` was read: the extensions that follow take the major seventh.
+    major: bool,
+}
+
+/// What follows the first of `words` that `rest` starts with.
+fn after<'a>(rest: &'a str, words: &[&str]) -> Option<&'a str> {
+    words.iter().find_map(|w| rest.strip_prefix(w))
+}
+
+impl Tones {
+    /// Words that change the third, the fifth or the seventh.
+    fn quality<'a>(&mut self, rest: &'a str) -> Option<&'a str> {
+        if let Some(r) = after(rest, &["(", ")", " ", ","]) {
+            Some(r)
+        } else if let Some(r) = after(rest, &["maj", "M", "Δ"]) {
+            self.major = true;
+            Some(r)
+        } else if let Some(r) = after(rest, &["dim", "o", "°"]) {
+            (self.third, self.fifth) = (Some(3), Some(6));
+            let seventh = r.strip_prefix('7');
+            if seventh.is_some() {
+                self.seventh = Some(9);
+            }
+            Some(seventh.unwrap_or(r))
+        } else if let Some(r) = after(rest, &["ø"]) {
+            (self.third, self.fifth, self.seventh) = (Some(3), Some(6), Some(10));
+            Some(r.strip_prefix('7').unwrap_or(r))
+        } else if let Some(r) = after(rest, &["aug", "+", "#5"]) {
+            self.fifth = Some(8);
+            Some(r)
+        } else if let Some(r) = after(rest, &["b5"]) {
+            self.fifth = Some(6);
+            Some(r)
+        } else if let Some(r) = after(rest, &["sus2"]) {
+            (self.third, self.extra) = (None, self.extra | bit(2));
+            Some(r)
+        } else {
+            let r = after(rest, &["sus4", "sus"])?;
+            (self.third, self.extra) = (None, self.extra | bit(5));
+            Some(r)
+        }
+    }
+
+    /// Added and altered notes.
+    fn added<'a>(&mut self, rest: &'a str) -> Option<&'a str> {
+        // The words, the notes they take out and the notes they put in.
+        const WORDS: [(&[&str], u16, u16); 8] = [
+            (&["6/9", "69"], 0, bit(9) | bit(2)),
+            (&["add9", "add2"], 0, bit(2)),
+            (&["add11", "add4"], 0, bit(5)),
+            (&["add13", "add6"], 0, bit(9)),
+            (&["b9"], bit(2), bit(1)),
+            (&["#9"], bit(2), bit(3)),
+            (&["#11"], bit(5), bit(6)),
+            (&["b13"], 0, bit(8)),
+        ];
+        let (r, out, notes) = WORDS.iter().find_map(|(words, out, notes)| Some((after(rest, words)?, *out, *notes)))?;
+        self.extra = (self.extra & !out) | notes;
+        Some(r)
+    }
+
+    /// The numbers: sevenths and what is stacked on them, the sixth and the fifth alone.
+    fn extension<'a>(&mut self, rest: &'a str) -> Option<&'a str> {
+        let seventh = Some(if self.major { 11 } else { 10 });
+        if let Some(r) = after(rest, &["13"]) {
+            (self.seventh, self.extra) = (seventh, self.extra | bit(2) | bit(9));
+            Some(r)
+        } else if let Some(r) = after(rest, &["11"]) {
+            (self.seventh, self.extra) = (seventh, self.extra | bit(2) | bit(5));
+            Some(r)
+        } else if let Some(r) = after(rest, &["9"]) {
+            (self.seventh, self.extra) = (seventh, self.extra | bit(2));
+            Some(r)
+        } else if let Some(r) = after(rest, &["7"]) {
+            self.seventh = seventh;
+            Some(r)
+        } else if let Some(r) = after(rest, &["6"]) {
+            self.extra |= bit(9);
+            Some(r)
+        } else {
+            let r = after(rest, &["5"])?;
+            self.third = None;
+            Some(r)
+        }
+    }
+}
+
 impl Chord {
     /// Reads a symbol such as `C`, `F#m7/E`, `Bbmaj9`, `Gsus4`, `Am7b5` or `D7#9`.
     pub fn parse(symbol: &str) -> Option<Chord> {
@@ -86,80 +179,21 @@ impl Chord {
         {
             (bass, rest) = (note, head);
         }
-        let (mut third, mut fifth, mut seventh) = (Some(4u8), Some(7u8), None::<u8>);
-        let mut extra = 0u16;
+        let mut tones = Tones { third: Some(4), fifth: Some(7), seventh: None, extra: 0, major: false };
         // Minor first, so that the `m` of `maj` is not taken for it.
-        if !rest.starts_with("maj") {
-            for minor in ["min", "mi", "m", "-"] {
-                if let Some(after) = rest.strip_prefix(minor) {
-                    (third, rest) = (Some(3), after);
-                    break;
-                }
-            }
+        if !rest.starts_with("maj")
+            && let Some(after) = ["min", "mi", "m", "-"].iter().find_map(|minor| rest.strip_prefix(minor))
+        {
+            (tones.third, rest) = (Some(3), after);
         }
-        let mut major_seventh = false;
+        // A bare `Δ` is a major seventh chord.
+        if rest == "Δ" {
+            (tones.seventh, rest) = (Some(11), "");
+        }
         while !rest.is_empty() {
-            let mut take = |word: &str| rest.strip_prefix(word).map(|after| rest = after).is_some();
-            if take("(") || take(")") || take(" ") || take(",") {
-                continue;
-            } else if take("maj") || take("M") || take("Δ") {
-                major_seventh = true;
-                if rest.is_empty() && symbol.contains('Δ') {
-                    seventh = Some(11);
-                }
-            } else if take("dim") || take("o") || take("°") {
-                (third, fifth) = (Some(3), Some(6));
-                if take("7") {
-                    seventh = Some(9);
-                }
-            } else if take("ø") {
-                let _ = take("7");
-                (third, fifth, seventh) = (Some(3), Some(6), Some(10));
-            } else if take("aug") || take("+") {
-                fifth = Some(8);
-            } else if take("sus2") {
-                (third, extra) = (None, extra | bit(2));
-            } else if take("sus4") || take("sus") {
-                (third, extra) = (None, extra | bit(5));
-            } else if take("6/9") || take("69") {
-                extra |= bit(9) | bit(2);
-            } else if take("add9") || take("add2") {
-                extra |= bit(2);
-            } else if take("add11") || take("add4") {
-                extra |= bit(5);
-            } else if take("add13") || take("add6") {
-                extra |= bit(9);
-            } else if take("b5") {
-                fifth = Some(6);
-            } else if take("#5") {
-                fifth = Some(8);
-            } else if take("b9") {
-                extra = (extra & !bit(2)) | bit(1);
-            } else if take("#9") {
-                extra = (extra & !bit(2)) | bit(3);
-            } else if take("#11") {
-                extra = (extra & !bit(5)) | bit(6);
-            } else if take("b13") {
-                extra |= bit(8);
-            } else {
-                let flat_or_major = if major_seventh { 11 } else { 10 };
-                if take("13") {
-                    (seventh, extra) = (Some(flat_or_major), extra | bit(2) | bit(9));
-                } else if take("11") {
-                    (seventh, extra) = (Some(flat_or_major), extra | bit(2) | bit(5));
-                } else if take("9") {
-                    (seventh, extra) = (Some(flat_or_major), extra | bit(2));
-                } else if take("7") {
-                    seventh = Some(flat_or_major);
-                } else if take("6") {
-                    extra |= bit(9);
-                } else if take("5") {
-                    third = None;
-                } else {
-                    return None;
-                }
-            }
+            rest = tones.quality(rest).or_else(|| tones.added(rest)).or_else(|| tones.extension(rest))?;
         }
+        let Tones { third, fifth, seventh, extra, .. } = tones;
         let tones = [Some(0), third, fifth, seventh].into_iter().flatten().fold(extra, |m, i| m | bit(i));
         Some(Chord { root, intervals: tones, bass })
     }

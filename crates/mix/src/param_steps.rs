@@ -61,8 +61,7 @@ pub(crate) fn run_plugin(
     t: &Track,
     i: usize,
     (clock, frames, playing): (Clock, usize, bool),
-    buf: &mut [Vec<f32>],
-    steps: &mut [Vec<f32>],
+    (buf, steps): (&mut [Vec<f32>], &mut [Vec<f32>]),
     // The side chain of this block, and room for one step of it.
     mut key: Option<(&[Vec<f32>], &mut [Vec<f32>])>,
 ) -> Ran {

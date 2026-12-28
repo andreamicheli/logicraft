@@ -1085,7 +1085,7 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
         let steps = &mut strip.steps;
         let mut run = |inst: &mut PluginSlot, buf: &mut [Vec<f32>]| match &t.instrument {
             Some(ins) => {
-                run_plugin(inst, ins, t, INSTRUMENT_SLOT, (pos.into(), frames, transport.playing), buf, steps, None);
+                run_plugin(inst, ins, t, INSTRUMENT_SLOT, (pos.into(), frames, transport.playing), (buf, steps), None);
             }
             None => inst.plugin.process(buf, frames),
         };
@@ -1250,8 +1250,7 @@ fn run_inserts(t: &Track, strip: &mut Strip, blk: Block, transport: &Transport, 
             t,
             i,
             (clock, frames, transport.playing),
-            &mut strip.buf,
-            &mut strip.steps,
+            (&mut strip.buf, &mut strip.steps),
             key.as_deref_mut().map(|k| (k.buf.as_slice(), k.steps.as_mut_slice())),
         );
         if let Some(key) = key.filter(|_| ins.sidechain.as_ref().is_some_and(|c| c.listen)) {

@@ -113,6 +113,7 @@ fn functions_menu(app: &mut SoundApp, ui: &mut Ui, clip: Option<&Edited>) {
 fn view_menu(app: &mut SoundApp, ui: &mut Ui) {
     let ed = &app.ui.studio.editor;
     let (inspector, lane_open, lane) = (ed.inspector, ed.lane_open, ed.lane);
+    let chord_tones = ed.chord_tones;
     let names = soundcraft_engine::cmd::midi_editor_note_names(app.engine.session());
     let toggle = |ui: &mut Ui, on: bool, label: &'static str| {
         let clicked = ui.selectable_label(on, text(label)).clicked();
@@ -129,6 +130,9 @@ fn view_menu(app: &mut SoundApp, ui: &mut Ui) {
     }
     if toggle(ui, names, "Note Names") {
         run(app, "midi.editor_note_names", json!({}));
+    }
+    if toggle(ui, chord_tones, "Chord Tones") {
+        run(app, "studio.roll", json!({"chord_tones": !chord_tones}));
     }
     ui.separator();
     for other in crate::studio::editors::Lane::ALL {

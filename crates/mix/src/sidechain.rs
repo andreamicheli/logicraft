@@ -14,6 +14,7 @@
 //!
 //! Everything a block needs is made in `sync` or ahead of it ([`KeyState`], [`Tap`]); rendering allocates nothing.
 
+use super::parts::Offered;
 use super::routing::usual_order;
 use super::strip::{DelayLine, PluginSlot, Strip};
 use super::{BusBuf, MAX_CHANNELS, routing};
@@ -504,5 +505,31 @@ impl InsertRun<'_> {
             }
         }
         Some(state)
+    }
+}
+
+/// Fits the strips' side chains to the session and makes the taps of the tracks they listen to. Allocates.
+pub(crate) fn sync(s: &Session, strips: &mut std::collections::HashMap<TrackId, Strip>, keys: &mut Keys, offered: &mut Offered, mb: usize) {
+    for strip in strips.values_mut() {
+        strip.tapped = false;
+    }
+    for t in &s.tracks {
+        let Some(strip) = strips.get_mut(&t.id) else { continue };
+        let ch = strip.buf.len();
+        if fit(strip, t, ch, mb, |i| offered.key(t.id, i)) {
+            offered.made_here();
+        }
+    }
+    for ins in s.tracks.iter().flat_map(|t| t.mixer.inserts.iter().flatten()) {
+        let Some(KeySource::Track(src)) = source_of(s, ins) else { continue };
+        let Some(source) = strips.get_mut(src) else { continue };
+        source.tapped = true;
+        if !keys.taps.contains_key(src) {
+            let tap = offered.tap(*src).unwrap_or_else(|| {
+                offered.made_here();
+                Tap::new(mb)
+            });
+            keys.taps.insert(*src, tap);
+        }
     }
 }

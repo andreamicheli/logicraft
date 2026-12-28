@@ -17,8 +17,9 @@ copied to both sides of a split.
 | `dynamics` | 0 to 400 percent | 100 | Moves velocities towards 64, or away from it above 100 |
 | `gate` | 1 to 1000 percent | 100 | Length of the notes |
 | `delay` | -9600 to 9600 ticks (960 in a quarter note) | 0 | Moves notes and controllers |
+| `follow` | `off`, `chords`, `bass`, `scale` | `off` | Adapts pitches to the chord track, see [chord-track.md](chord-track.md) |
 
-They apply in this order: quantize, dynamics, velocity, transpose, gate, delay. The track's MIDI real-time
+They apply in this order: quantize, dynamics, velocity, transpose, follow, gate, delay. The track's MIDI real-time
 properties come next, then its [MIDI effects](midi-effects.md).
 
 Audio regions on a track with [Warp](warp.md) on take `grid`, `swing` and `strength`, which move their transients. They have

@@ -40,7 +40,7 @@ pub(crate) fn params_doc(id: &str) -> Option<&'static str> {
         "studio.midifx_window" => "{track, id, open?: true} — the editor window of a MIDI effect",
         "studio.roll" => concat!(
             "{tab?: \"piano_roll\"|\"step_sequencer\"|\"score\", tool?, command_tool?: \"pointer\"|\"pencil\"|\"eraser\"|\"scissors\"|\"glue\"|\"velocity\", ",
-            "snap?: \"smart\"|\"bar\"|\"beat\"|\"division\"|\"ticks\"|\"off\", zoom_x?, zoom_y?, inspector?, lane?, lane_open?, quantize_grid?, strength?, swing?, ",
+            "snap?: \"smart\"|\"bar\"|\"beat\"|\"division\"|\"ticks\"|\"off\", zoom_x?, zoom_y?, inspector?, lane?, lane_open?, chord_tones?, quantize_grid?, strength?, swing?, ",
             "root?, scale?} — the editors under the tracks; `{}` reads them. Reply: the settings"
         ),
         "studio.audio_editor" => super::audio_editor::PARAMS,

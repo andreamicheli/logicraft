@@ -921,30 +921,7 @@ impl MixEngine {
             sync_sample(t, strip, want, s, cx.offered);
         }
         self.keyed = sidechain::has_sources(s);
-        for strip in self.strips.values_mut() {
-            strip.tapped = false;
-        }
-        for t in &s.tracks {
-            let Some(strip) = self.strips.get_mut(&t.id) else { continue };
-            let ch = strip.buf.len();
-            if sidechain::fit(strip, t, ch, mb, |i| cx.offered.key(t.id, i)) {
-                cx.offered.made_here();
-            }
-        }
-        for t in &s.tracks {
-            for ins in t.mixer.inserts.iter().flatten() {
-                let Some(soundcraft_model::KeySource::Track(src)) = sidechain::source_of(s, ins) else { continue };
-                let Some(source) = self.strips.get_mut(src) else { continue };
-                source.tapped = true;
-                if !self.keys.taps.contains_key(src) {
-                    let tap = cx.offered.tap(*src).unwrap_or_else(|| {
-                        cx.offered.made_here();
-                        sidechain::Tap::new(mb)
-                    });
-                    self.keys.taps.insert(*src, tap);
-                }
-            }
-        }
+        sidechain::sync(s, &mut self.strips, &mut self.keys, cx.offered, mb);
         // Instances nobody claimed (the session changed again before they arrived).
         for (_, p) in cx.adopt.drain() {
             cx.offered.hand_back_name(p.id);
@@ -1518,8 +1495,7 @@ impl MixEngine {
                             t,
                             i,
                             (clock, frames, transport.playing),
-                            &mut strip.buf,
-                            &mut strip.steps,
+                            (&mut strip.buf, &mut strip.steps),
                             key.as_deref_mut().map(|k| (k.buf.as_slice(), k.steps.as_mut_slice())),
                         );
                         if let Some(key) = key.filter(|_| ins.sidechain.as_ref().is_some_and(|c| c.listen)) {

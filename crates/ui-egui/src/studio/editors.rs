@@ -180,6 +180,8 @@ pub struct EditorsState {
     /// Height of a note row, in points.
     pub zoom_y: f32,
     pub lane_open: bool,
+    /// Rows of the chord track's tones are tinted.
+    pub chord_tones: bool,
     pub lane: Lane,
     pub quantize_grid: String,
     pub strength: f32,
@@ -205,6 +207,7 @@ impl Default for EditorsState {
             zoom_x: 90.0,
             zoom_y: 12.0,
             lane_open: true,
+            chord_tones: false,
             lane: Lane::Velocity,
             quantize_grid: "1/16".to_owned(),
             strength: 100.0,
@@ -257,6 +260,7 @@ pub(super) fn command(app: &mut SoundApp, p: &Value) -> Result<Value, String> {
     }
     let (zoom_x, zoom_y, strength, swing) = (number("zoom_x")?, number("zoom_y")?, number("strength")?, number("swing")?);
     let (inspector, lane_open) = (flag("inspector")?, flag("lane_open")?);
+    let chord_tones = flag("chord_tones")?;
     let root = number("root")?;
     if root.is_some_and(|r| r.fract() != 0.0 || !(0.0..12.0).contains(&r)) {
         return Err("`root` must be 0-11".into());
@@ -274,6 +278,9 @@ pub(super) fn command(app: &mut SoundApp, p: &Value) -> Result<Value, String> {
     if let Some(l) = lane {
         ed.lane = l;
         ed.lane_open = true;
+    }
+    if let Some(v) = chord_tones {
+        ed.chord_tones = v;
     }
     if let Some(v) = lane_open {
         ed.lane_open = v;

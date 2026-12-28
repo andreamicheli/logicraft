@@ -45,6 +45,9 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, body: Rect) {
 
     let painter = ui.painter().with_clip_rect(grid);
     background(&painter, &s, &view);
+    if app.ui.studio.editor.chord_tones {
+        chord_rows(&painter, &s, &view);
+    }
     other_regions(&painter, &s, &view, &clip);
 
     // The grid's widget, under the notes it draws.
@@ -160,6 +163,25 @@ fn grid_name(app: &SoundApp, s: &Session, clip: &Edited) -> String {
             describe(s, s.find_clip(clip.id).map_or(0, |c| s.tempo.samples_to_ticks(c.1.start, s.sample_rate)) + n.start, n.pitch)
         ),
         None => name,
+    }
+}
+
+/// The chord track's tones as tinted rows, with each chord's name where it starts.
+fn chord_rows(p: &egui::Painter, s: &Session, v: &View) {
+    use soundcraft_model::chords::{Chord, events};
+    let t = Tokens::current();
+    let g = v.grid;
+    for (_, at, len, symbol) in events(&s.extensions) {
+        let span = Rect::from_min_max(pos2(v.x(at), g.min.y), pos2(v.x(at.saturating_add(len)), g.max.y)).intersect(g);
+        let Some(chord) = Chord::parse(symbol).filter(|_| span.is_positive()) else { continue };
+        for pitch in v.pitch(g.max.y)..=v.pitch(g.min.y) {
+            if chord.pitches() & (1 << (pitch % 12)) != 0 {
+                let y = v.y(i32::from(pitch));
+                let strength = if pitch % 12 == chord.root.pc { 0.4 } else { 0.22 };
+                p.rect_filled(Rect::from_min_max(pos2(span.min.x, y), pos2(span.max.x, y + v.row - 1.0)), 0.0, t.accent.gamma_multiply(strength));
+            }
+        }
+        p.text(pos2(span.min.x + 3.0, g.min.y + 2.0), egui::Align2::LEFT_TOP, symbol, crate::theme::bold(10.5), t.text);
     }
 }
 
