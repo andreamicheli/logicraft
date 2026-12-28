@@ -23,6 +23,7 @@ pub(super) fn items(app: &mut SoundApp, ui: &mut Ui, track: TrackId) {
     }
     ui.separator();
     if ui.button(text("Copy Setting")).clicked() {
+        read_states(app, track);
         if let Some(copied) = run(app, "strip.copy", json!({"tracks": tracks})) {
             ui.data_mut(|d| d.insert_temp(clipboard(), copied["setting"].clone()));
         }
@@ -39,5 +40,17 @@ pub(super) fn items(app: &mut SoundApp, ui: &mut Ui, track: TrackId) {
             run(app, "strip.clear", json!({"tracks": tracks, "what": what}));
             ui.close();
         }
+    }
+}
+
+/// Reads the hosted plug-ins' own states from their instances, so a copy carries them; says when one gives none.
+fn read_states(app: &mut SoundApp, track: TrackId) {
+    let hosted: Vec<(TrackId, usize)> = app.engine.session().track(track).map_or_else(Vec::new, |t| {
+        let inserts = t.mixer.inserts.iter().enumerate().filter_map(|(i, x)| Some((i, x.as_ref()?)));
+        let all = inserts.chain(t.instrument.as_ref().map(|x| (soundcraft_mix::INSTRUMENT_SLOT, x)));
+        all.filter(|(_, x)| soundcraft_mix::is_third_party(&x.plugin)).map(|(i, _)| (track, i)).collect()
+    });
+    if !app.capture_plugin_states_of(&hosted, false).is_empty() {
+        app.ui.say(crate::localization::text("A plug-in's own state could not be read: only its parameters are copied").to_owned());
     }
 }

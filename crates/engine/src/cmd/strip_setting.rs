@@ -35,6 +35,15 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             has_selection,
             clear
         ),
+        cmd!(
+            "strip.paste_plugin",
+            "Paste Plug-in Setting",
+            [],
+            None,
+            "{track?, slot: 0..9 | \"instrument\", plugin: the id the setting was taken from, params: {id: number}, state?: base64 (a hosted plug-in's own), preset?} — sets all of it on the same plug-in, as one undo step",
+            has_selection,
+            paste_plugin
+        ),
     ]
 }
 
@@ -87,7 +96,42 @@ fn paste(e: &mut Engine, p: &Value) -> Result<Value> {
             };
         }
     }
+    // The players load the pasted states into new instances.
+    for id in &tracks {
+        for slot in (0..soundcraft_model::INSERT_SLOTS).chain([soundcraft_mix::INSTRUMENT_SLOT]) {
+            e.replace_plugin_state(*id, slot);
+        }
+    }
     Ok(json!({"pasted": tracks.len()}))
+}
+
+fn paste_plugin(e: &mut Engine, p: &Value) -> Result<Value> {
+    const CMD: &str = "strip.paste_plugin";
+    let id = *tracks_required(e, CMD, p)?.first().ok_or_else(|| bad(CMD, "no track"))?;
+    let slot = match p.get("slot") {
+        Some(Value::String(s)) if s == "instrument" => soundcraft_mix::INSTRUMENT_SLOT,
+        v => v.and_then(Value::as_u64).and_then(|v| usize::try_from(v).ok()).ok_or_else(|| bad(CMD, "`slot` must be 0..9 or \"instrument\""))?,
+    };
+    let params: std::collections::BTreeMap<String, f32> =
+        Deserialize::deserialize(p.get("params").unwrap_or(&Value::Null)).map_err(|err: serde_json::Error| bad(CMD, format!("`params`: {err}")))?;
+    let state = match p.get("state") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(v.as_str().filter(|s| soundcraft_model::b64::decode(s).is_some()).ok_or_else(|| bad(CMD, "`state` is not valid base64"))?),
+    };
+    let s = e.session_mut();
+    let t = s.track_mut(id).ok_or_else(|| bad(CMD, "no such track"))?;
+    let held = if slot == soundcraft_mix::INSTRUMENT_SLOT { t.instrument.as_mut() } else { t.mixer.inserts.get_mut(slot).and_then(Option::as_mut) };
+    let held = held.ok_or_else(|| bad(CMD, "there is no plugin in that slot"))?;
+    if p.get("plugin").and_then(Value::as_str) != Some(held.plugin.as_str()) {
+        return Err(bad(CMD, "the slot holds another plugin"));
+    }
+    held.params = params.into_iter().filter(|(_, v)| v.is_finite()).collect();
+    held.state = state.map(str::to_owned);
+    if let Some(preset) = p.get("preset").and_then(Value::as_str) {
+        held.preset = preset.chars().take(128).collect();
+    }
+    e.replace_plugin_state(id, slot);
+    Ok(json!({"track": id}))
 }
 
 fn clear(e: &mut Engine, p: &Value) -> Result<Value> {
@@ -121,6 +165,9 @@ mod tests {
     #[test]
     fn a_copied_setting_pastes_onto_another_strip_and_clears_in_one_step() {
         let mut e = crate::demo::demo_engine();
+        let paste = json!({"tracks": ["Kick"], "slot": 0, "plugin": "eq_7band", "params": {}, "state": "c3RhdGU="});
+        e.execute("strip.paste_plugin", &paste).unwrap();
+        assert_eq!(e.session().track_by_name("Kick").unwrap().mixer.inserts[0].as_ref().unwrap().state.as_deref(), Some("c3RhdGU="));
         let setting = e.execute("strip.copy", &json!({"tracks": ["Kick"]})).unwrap()["setting"].clone();
         let strip = |e: &Engine, name: &str| e.session().track_by_name(name).unwrap().mixer.inserts.clone();
         let before = strip(&e, "Snare");

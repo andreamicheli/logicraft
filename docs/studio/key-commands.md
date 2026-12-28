@@ -139,8 +139,9 @@ tracks that the Classic layout has.
 
 A strip's *Setting* menu copies and pastes the whole channel (`strip.copy`, `strip.paste`), and removes all plug-ins,
 all sends, or resets the strip (`strip.clear`). A plug-in window has previous and next preset, Undo and Redo (the
-session's), Copy and Paste of the parameters between windows of the same plug-in, and *Compare* with the parameters the
-window opened with.
+session's), Copy and Paste of the setting between windows of the same plug-in, and *Compare* with the setting the window
+opened with. A setting is the parameters and, for a hosted plug-in, its own state, read from the running instance
+(`strip.paste_plugin`); the window says when a plug-in has given none.
 
 ## Hardware controls
 
