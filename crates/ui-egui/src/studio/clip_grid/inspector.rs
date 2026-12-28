@@ -43,10 +43,8 @@ pub(in crate::studio) fn show(app: &mut SoundApp, ui: &mut Ui, s: &Session) {
         });
         let show_long = |v: f64| long(bar, v);
         type Of = fn(&Cell) -> i64;
-        let numbers: [(&str, &str, &'static str, f64, f64, Of); 2] = [
-            ("Length", "Cell length", "length", STEP, bar as f64, |c| c.length),
-            ("Start", "Cell start", "start", 0.0, 0.0, |c| c.start),
-        ];
+        let numbers: [(&str, &str, &'static str, f64, f64, Of); 2] =
+            [("Length", "Cell length", "length", STEP, bar as f64, |c| c.length), ("Start", "Cell start", "start", 0.0, 0.0, |c| c.start)];
         for (name, spoken, key, min, default, of) in numbers {
             let now = common(all().map(|c| of(&c))).map(|v| v as f64);
             let spec = Spec { min, max: (bar * 64) as f64, default, per_point: STEP / 4.0, step: STEP, show: &show_long };

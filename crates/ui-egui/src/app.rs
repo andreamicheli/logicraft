@@ -8,6 +8,7 @@ use super::{
 };
 
 mod audio;
+mod cell_take;
 mod commands;
 mod control;
 mod files;
@@ -77,6 +78,7 @@ impl SoundApp {
             midi_preview: Default::default(),
             midi_take_inputs: Vec::new(),
             play_loop: None,
+            cell_pass_at: 0,
             lost_shown: 0,
             take_plan: None,
             take_tail: None,
@@ -445,6 +447,7 @@ impl SoundApp {
         // Stop the old playback before sending a replacement session to the audio thread.
         self.handle_transport(dt);
         self.engine.grid_poll();
+        self.poll_cell_take();
         // A Stop just handled can have started a punch's tail: its frame is asked for now, or an
         // idle or hidden window would finish the take only at the next idle tick, up to a second on.
         if let Some(left) = self.poll_take_tail() {

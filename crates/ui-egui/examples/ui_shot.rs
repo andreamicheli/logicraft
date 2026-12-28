@@ -124,8 +124,14 @@ fn main() {
                 harness.event(egui::Event::PointerMoved(at));
                 step(&mut harness);
                 if let Some(pressed) = v.get("down").and_then(serde_json::Value::as_bool) {
-                    harness.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers });
+                    let button = if held("secondary") { egui::PointerButton::Secondary } else { egui::PointerButton::Primary };
+                    harness.event(egui::Event::PointerButton { pos: at, button, pressed, modifiers });
                 }
+                step(&mut harness);
+                continue;
+            }
+            if let Some(key) = v.get("press").and_then(|k| k.as_str()).and_then(egui::Key::from_name) {
+                harness.key_press(key);
                 step(&mut harness);
                 continue;
             }

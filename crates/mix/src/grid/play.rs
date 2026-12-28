@@ -60,6 +60,8 @@ pub(crate) struct StripGrid {
     /// How loud the regions are: they fade when the cells take over.
     regions: f32,
     queued: Option<Queued>,
+    /// The tick the cell that waits is taken to have begun at.
+    join: Option<i64>,
     /// Something else plays from this block on.
     turn: bool,
     /// The cell starts over in this block.
@@ -83,6 +85,7 @@ impl StripGrid {
             tail: None,
             regions: 1.0,
             queued: None,
+            join: None,
             turn: false,
             round: false,
             shift: 0,
@@ -214,7 +217,7 @@ impl GridPlayer {
         while let Some(ask) = feed.next_ask() {
             let cell = |id| s.track(ask.track()).and_then(|t| find_cell(t, id)).map(|(_, cell)| cell);
             let strip = strips.get_mut(&ask.track());
-            let ready = strip.is_some() && !matches!(ask, GridAsk::Launch { cell: id, .. } if cell(id).is_none());
+            let ready = strip.is_some() && !matches!(ask, GridAsk::Launch { cell: id, .. } | GridAsk::Join { cell: id, .. } if cell(id).is_none());
             if !ready && self.waited < PATIENCE {
                 self.waited += 1;
                 return;
@@ -227,7 +230,12 @@ impl GridPlayer {
             let own = |id| cell(id).map_or(Quantize::Global, |c| c.quantize);
             let current = g.voice.map_or(Quantize::Global, |v| own(v.id));
             let queue = |next, quantize| Some(Queued { next, quantize, at: None });
+            g.join = None;
             match ask {
+                GridAsk::Join { cell: id, began, .. } => {
+                    g.queued = queue(Next::Cell(id), Quantize::Off);
+                    g.join = Some(began);
+                }
                 GridAsk::Launch { cell: id, quantize, .. } => {
                     g.queued = queue(Next::Cell(id), if quantize == Quantize::Global { own(id) } else { quantize });
                 }
@@ -411,6 +419,7 @@ impl StripGrid {
 /// Starts `cell` at `here` on the timeline, and gives how far in.
 fn start(s: &Session, g: &mut StripGrid, id: ClipId, cell: Cell, here: i64) -> i64 {
     let into = match cell.from {
+        _ if g.join.is_some() => g.join.take().map_or(0, |began| here.saturating_sub(began)),
         PlayFrom::Start => 0,
         PlayFrom::StopPosition => g.stops.iter().find(|(stopped, _)| *stopped == id).map_or(0, |(_, into)| *into),
         PlayFrom::PlayingPosition => g.voice.map_or(0, |v| g.from.saturating_sub(v.began)),

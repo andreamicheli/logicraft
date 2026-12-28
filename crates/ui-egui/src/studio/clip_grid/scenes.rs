@@ -54,10 +54,9 @@ fn whole(app: &mut SoundApp, ui: &mut Ui, r: Rect) {
     );
     child.set_clip_rect(r.intersect(ui.clip_rect()));
     child.spacing_mut().item_spacing.x = 6.0;
-    for (icon, label, id, params) in [
-        (Icon::Stop, "Stop All", "grid.stop_all", json!({})),
-        (Icon::TracksArea, "All to Regions", "grid.activate", json!({"plays": "regions"})),
-    ] {
+    for (icon, label, id, params) in
+        [(Icon::Stop, "Stop All", "grid.stop_all", json!({})), (Icon::TracksArea, "All to Regions", "grid.activate", json!({"plays": "regions"}))]
+    {
         let label = text(label);
         let galley = child.painter().layout_no_wrap(label.to_owned(), crate::theme::regular(11.5), t.text);
         let (at, resp) = child.allocate_exact_size(vec2(galley.size().x + 32.0, 24.0), Sense::click());

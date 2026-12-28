@@ -254,7 +254,7 @@ pub(crate) fn write_performance(s: &mut Session, events: &[GridEvent], end: Samp
 }
 
 /// The first tick at `at` or later, as the player counts.
-fn tick_at(s: &Session, at: Samples) -> i64 {
+pub(crate) fn tick_at(s: &Session, at: Samples) -> i64 {
     let mut tick = s.tempo.samples_to_ticks(at, s.sample_rate).saturating_sub(4);
     let last = tick.saturating_add(8);
     while s.tempo.tick_to_samples(tick, s.sample_rate) < at && tick < last {
@@ -272,6 +272,8 @@ pub(crate) struct Live {
     /// The performance being recorded.
     take: Option<Vec<GridEvent>>,
     lost: bool,
+    /// The cell being recorded.
+    pub(crate) cell: Option<crate::grid_take::CellTake>,
 }
 
 impl Engine {

@@ -54,7 +54,8 @@ fn make(s: &Session, clip: &Clip, cell: &Cell) -> Look {
         }
         ClipContent::Midi { sequence } => {
             let (from, long) = (cell.start as f32, cell.length.max(1) as f32);
-            let inside = |n: &&soundcraft_midi::Note| n.start < cell.start.saturating_add(cell.length) && n.start.saturating_add(n.length) > cell.start;
+            let inside =
+                |n: &&soundcraft_midi::Note| n.start < cell.start.saturating_add(cell.length) && n.start.saturating_add(n.length) > cell.start;
             let notes: Vec<_> = sequence.notes.iter().filter(inside).take(NOTES).collect();
             let (lo, hi) = notes.iter().fold((127_u8, 0_u8), |(lo, hi), n| (lo.min(n.pitch), hi.max(n.pitch)));
             let span = f32::from(hi.saturating_sub(lo));
@@ -72,7 +73,7 @@ fn on_ring(c: Pos2, r: f32, at: f32) -> Pos2 {
 }
 
 /// An arc from `a` to `b` of a turn.
-fn arc(p: &Painter, c: Pos2, r: f32, (a, b): (f32, f32), stroke: Stroke) {
+pub(super) fn arc(p: &Painter, c: Pos2, r: f32, (a, b): (f32, f32), stroke: Stroke) {
     let steps = (((b - a).abs() * 64.0).ceil() as usize).clamp(1, 96);
     let points = (0..=steps).map(|i| on_ring(c, r, a + (b - a) * i as f32 / steps as f32)).collect();
     p.add(Shape::line(points, stroke));
@@ -81,7 +82,8 @@ fn arc(p: &Painter, c: Pos2, r: f32, (a, b): (f32, f32), stroke: Stroke) {
 /// The cell as a disc in the circle of radius `r`: one turn is its length, from the top.
 pub(super) fn disc(p: &Painter, c: Pos2, r: f32, look: &Look, colours: &RegionColours, played: Option<f32>) {
     let (inner, outer) = (r * 0.46, r - 2.0);
-    p.circle_filled(c, r, colours.body.lerp_to_gamma(Color32::BLACK, 0.25));
+    let back = if colours.body.intensity() > 0.5 { Color32::WHITE } else { Color32::BLACK };
+    p.circle_filled(c, r, colours.body.lerp_to_gamma(back, 0.25));
     // What has played is bright, the rest is dimmer.
     let ink = |at: f32| if played.is_none_or(|to| at <= to) { colours.wave } else { colours.wave.gamma_multiply(0.5) };
     let room = outer - inner - 2.0;

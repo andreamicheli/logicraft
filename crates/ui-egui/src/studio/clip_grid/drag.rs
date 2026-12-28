@@ -51,13 +51,7 @@ fn draw(ctx: &egui::Context, p: Pos2, spot: Option<Rect>, refused: bool, label: 
 }
 
 /// A loop over the grid. False while the pointer is elsewhere.
-pub(crate) fn loop_over(
-    app: &mut SoundApp,
-    ctx: &egui::Context,
-    (path, name, kind): (&str, &str, ItemKind),
-    p: Pos2,
-    released: bool,
-) -> bool {
+pub(crate) fn loop_over(app: &mut SoundApp, ctx: &egui::Context, (path, name, kind): (&str, &str, ItemKind), p: Pos2, released: bool) -> bool {
     let Some(spot) = spot(app, p) else { return false };
     let fits = spot.track.is_none_or(|t| {
         app.engine.session().track(t).is_some_and(|t| match kind {

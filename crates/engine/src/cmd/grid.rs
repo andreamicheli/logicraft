@@ -3,6 +3,7 @@
 
 use super::{CommandSpec, always, bad, clip_ids_param, flag_param, position_param, range_param, str_param, track_param};
 use crate::grid::{self, MAX_SCENES, Scene, cell, cell_in, scenes};
+use crate::grid_take::CellTake;
 use crate::{Engine, Result, TransportRequest, cmd, io};
 use craft_audio::AudioBuffer;
 use serde_json::{Value, json};
@@ -115,6 +116,15 @@ pub fn specs() -> Vec<CommandSpec> {
             "{track?: every track with cells, plays?: cells|regions (the other one), quantize?}",
             always,
             activate
+        ),
+        cmd!(
+            live "grid.record_cell",
+            "Record into Cell",
+            [],
+            None,
+            "{track, scene, bars?: until pressed again, quantize?: the grid's} — records the record-enabled track into an empty cell, which then plays; again ends it → {recording}",
+            always,
+            record_cell
         ),
         cmd!(
             "grid.record",
@@ -701,6 +711,20 @@ fn record(e: &mut Engine, p: &Value) -> Result<Value> {
         e.message("Some of the grid performance is missing: too much happened at once");
     }
     Ok(json!({"recording": false, "clips": clips, "missing": lost}))
+}
+
+/// Asks the host to record. It says itself what its inputs can't do.
+fn record_cell(e: &mut Engine, p: &Value) -> Result<Value> {
+    const CMD: &str = "grid.record_cell";
+    if e.end_cell_take() {
+        return Ok(json!({"recording": false}));
+    }
+    let scene = scene_required(e.session(), CMD, p)?;
+    let track = track_param(e, CMD, p, "track")?.ok_or_else(|| bad(CMD, "`track` required"))?;
+    let bars = whole(CMD, p, "bars", 1..=64)?;
+    let quantize = quantize_param(CMD, p)?.unwrap_or(Quantize::Global);
+    e.begin_cell_take(CellTake::new(track, scene, bars, quantize)).map_err(|why| bad(CMD, why))?;
+    Ok(json!({"recording": true}))
 }
 
 // ---- offline -------------------------------------------------------------------------------

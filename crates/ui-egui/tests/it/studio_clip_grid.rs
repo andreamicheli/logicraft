@@ -1,0 +1,121 @@
+//! The Clip Grid in the Studio layout: by keyboard, by pointer, and what it says of itself.
+
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, vec2};
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+use serde_json::{Value, json};
+use soundcraft_engine::grid::cell_in;
+use soundcraft_model::{ClipId, TrackId};
+use soundcraft_ui_egui::studio::LayoutStyle;
+use soundcraft_ui_egui::{Services, SoundApp};
+
+type Hand = Harness<'static, SoundApp>;
+
+/// The demo song with the grid beside its tracks, and the first region of Kick in the first scene.
+fn grid() -> (Hand, TrackId, ClipId) {
+    let mut app = SoundApp::new(soundcraft_engine::demo::demo_engine(), None, Services::default());
+    app.ui.layout = LayoutStyle::Studio;
+    let mut h = Harness::builder()
+        .with_context_setup(soundcraft_ui_egui::framework::install_headless)
+        .with_size(vec2(1500.0, 950.0))
+        .with_step_dt(1.0 / 60.0)
+        .build_ui_state(
+            |ui, app: &mut SoundApp| {
+                app.logic(&ui.ctx().clone());
+                app.ui(ui);
+            },
+            app,
+        );
+    h.run_steps(4);
+    run(&mut h, "studio.clip_grid", json!({"value": true}));
+    let kick = h.state().engine.session().tracks.iter().find(|t| t.name == "Kick").unwrap();
+    let (track, region) = (kick.id, kick.clips()[0].id);
+    let made = run(&mut h, "grid.cell_from_region", json!({"clip": region.0, "scene": 1}));
+    let cell = ClipId(made["cells"][0].as_u64().unwrap());
+    (h, track, cell)
+}
+
+fn run(h: &mut Hand, id: &str, params: Value) -> Value {
+    let done = h.state_mut().run(id, params).unwrap();
+    h.run_steps(3);
+    done
+}
+
+fn at(h: &Hand, label: &str) -> Pos2 {
+    h.get_by_label(label).rect().center()
+}
+
+/// The scene the Kick cell `id` is in.
+fn scene(h: &Hand, track: TrackId, id: ClipId) -> Option<u64> {
+    soundcraft_engine::grid::cell(h.state().engine.session(), id).filter(|(t, ..)| *t == track).map(|(.., cell)| cell.scene)
+}
+
+fn button(h: &mut Hand, pos: Pos2, pressed: bool, modifiers: Modifiers) {
+    h.event(Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers });
+    h.run_steps(1);
+}
+
+fn drag(h: &mut Hand, from: Pos2, to: Pos2, modifiers: Modifiers) {
+    h.event(Event::ModifiersChanged(modifiers));
+    h.event(Event::PointerMoved(from));
+    h.run_steps(1);
+    button(h, from, true, modifiers);
+    for i in 1..=6 {
+        h.event(Event::PointerMoved(from + (to - from) * i as f32 / 6.0));
+        h.run_steps(1);
+    }
+    button(h, to, false, modifiers);
+    h.event(Event::ModifiersChanged(Modifiers::NONE));
+    h.run_steps(3);
+}
+
+#[test]
+fn the_grid_is_used_by_keyboard() {
+    let (mut h, track, cell) = grid();
+    h.get_by_label("Kick, stopped, Kick, scene 1").focus();
+    h.run_steps(3);
+    h.key_press(Key::ArrowRight);
+    h.run_steps(3);
+    assert!(h.get_by_label("Empty cell, Kick, scene 2").is_focused(), "one press is one cell");
+    h.key_press(Key::ArrowLeft);
+    h.run_steps(3);
+    assert!(h.get_by_label("Kick, stopped, Kick, scene 1").is_focused());
+    // Tab leaves the cells in one step.
+    h.key_press(Key::Tab);
+    h.run_steps(3);
+    assert!(!h.get_by_label("Kick, stopped, Kick, scene 1").is_focused());
+    assert!(!h.get_by_label("Empty cell, Kick, scene 2").is_focused());
+    h.get_by_label("Kick, stopped, Kick, scene 1").focus();
+    h.run_steps(3);
+    h.key_press(Key::Delete);
+    h.run_steps(3);
+    assert_eq!(scene(&h, track, cell), None);
+    let regions = h.state().engine.session().track(track).unwrap().clips().len();
+    assert!(regions > 0, "Delete took the cell and no region");
+}
+
+#[test]
+fn cells_are_moved_copied_and_put_on_the_tracks_by_dragging() {
+    let (mut h, track, cell) = grid();
+    // By the name, as the middle of a cell starts it.
+    let name = |h: &Hand, label: &str| h.get_by_label(label).rect().left_top() + vec2(14.0, 9.0);
+    let (from, to) = (name(&h, "Kick, stopped, Kick, scene 1"), at(&h, "Empty cell, Kick, scene 3"));
+    drag(&mut h, from, to, Modifiers::NONE);
+    assert_eq!(scene(&h, track, cell), Some(3));
+    let (from, to) = (name(&h, "Kick, stopped, Kick, scene 3"), at(&h, "Empty cell, Snare, scene 2"));
+    drag(&mut h, from, to, Modifiers::ALT);
+    assert_eq!(scene(&h, track, cell), Some(3), "Option copies");
+    let snare = h.state().engine.session().tracks.iter().find(|t| t.name == "Snare").unwrap();
+    assert!(cell_in(snare, 2).is_some());
+    let to = at(&h, "Empty cell, Keys, scene 1");
+    let from = name(&h, "Kick, stopped, Kick, scene 3");
+    drag(&mut h, from, to, Modifiers::NONE);
+    assert_eq!(scene(&h, track, cell), Some(3), "audio doesn't go on an instrument track");
+    // Into the lane of its own track, left of the first region.
+    let count = |h: &Hand| h.state().engine.session().track(track).unwrap().clips().len();
+    let before = count(&h);
+    let lanes = h.state().edit_layout.timeline;
+    let from = name(&h, "Kick, stopped, Kick, scene 3");
+    drag(&mut h, from, Pos2::new(lanes[0] + 60.0, from.y + 20.0), Modifiers::NONE);
+    assert_eq!((count(&h), scene(&h, track, cell)), (before + 1, Some(3)));
+}

@@ -56,6 +56,12 @@ impl Quantize {
         Self::ALL.iter().find(|(_, q)| *q == self).map_or("global", |(name, _)| name)
     }
 
+    /// The first line at or after `tick` of the timeline.
+    pub fn next(self, s: &Session, tick: i64) -> i64 {
+        let own = if self == Quantize::Global { global_quantize(s) } else { self };
+        own.line(s, tick, 0)
+    }
+
     /// The first line at or after `tick` of the timeline. The bars of the grid count on over a jump of the timeline, so
     /// they are `bars` ahead of the timeline's.
     fn line(self, s: &Session, tick: i64, bars: i64) -> i64 {

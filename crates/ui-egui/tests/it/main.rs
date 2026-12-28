@@ -145,6 +145,7 @@ mod strip_silence_rectangles;
 mod strip_silence_rename;
 mod strip_silence_sliders;
 mod studio;
+mod studio_clip_grid;
 mod studio_gestures;
 mod studio_piano_roll;
 mod sub_counter;

@@ -266,25 +266,26 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, s: &Session) {
         // A cell has a section of its own for how it plays.
         let cell = clips.iter().any(|c| c.extensions.contains_key(soundcraft_model::GRID_CELL_KEY));
         if !cell {
-        field(ui, text("Loop"), |ui| {
-            if let Some(on) = value::tri_check(ui, egui::Id::unique("region_loop"), text("Loop region"), "", common(clips.iter().map(|c| looped(c))))
-            {
-                // Loops made by the classic Clip > Loop command are taken off by the command that made them.
-                let classic: Vec<u64> = clips.iter().filter(|c| c.loop_id.is_some()).map(|c| c.id.0).collect();
-                let made = if !on && !classic.is_empty() {
-                    app.run("clip.unloop", json!({"clips": classic}))
-                } else {
-                    app.run("region.loop", json!({"clips": ids, "on": on}))
-                };
-                match made {
-                    Ok(v) if on && v["regions"].as_array().is_some_and(|r| r.iter().all(|r| r["repeats"] == 0)) => {
-                        app.ui.say(text("Nothing to loop up to: another region follows, or the session ends here").to_owned());
+            field(ui, text("Loop"), |ui| {
+                if let Some(on) =
+                    value::tri_check(ui, egui::Id::unique("region_loop"), text("Loop region"), "", common(clips.iter().map(|c| looped(c))))
+                {
+                    // Loops made by the classic Clip > Loop command are taken off by the command that made them.
+                    let classic: Vec<u64> = clips.iter().filter(|c| c.loop_id.is_some()).map(|c| c.id.0).collect();
+                    let made = if !on && !classic.is_empty() {
+                        app.run("clip.unloop", json!({"clips": classic}))
+                    } else {
+                        app.run("region.loop", json!({"clips": ids, "on": on}))
+                    };
+                    match made {
+                        Ok(v) if on && v["regions"].as_array().is_some_and(|r| r.iter().all(|r| r["repeats"] == 0)) => {
+                            app.ui.say(text("Nothing to loop up to: another region follows, or the session ends here").to_owned());
+                        }
+                        Ok(_) => {}
+                        Err(e) => app.ui.say(e),
                     }
-                    Ok(_) => {}
-                    Err(e) => app.ui.say(e),
                 }
-            }
-        });
+            });
         }
         let midi: Vec<&Clip> = clips.iter().copied().filter(|c| matches!(c.content, ClipContent::Midi { .. })).collect();
         let audio: Vec<&Clip> = clips.iter().copied().filter(|c| c.is_audio()).collect();

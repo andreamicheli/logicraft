@@ -139,3 +139,36 @@ fn a_pattern_cell_plays_its_steps() {
     assert!(e.execute("grid.launch", &json!({"cell": clip})).is_err());
     assert!(e.transport_requests.is_empty() && *before == *e.session());
 }
+
+/// What the host does around its record pass: the take ends up in the cell alone, and Undo takes it back whole.
+#[test]
+fn a_take_recorded_into_a_cell_is_cut_at_the_lines_and_leaves_the_regions() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut e = Engine::default();
+    let path = wav(dir.path());
+    let track = TrackId(id(&run(&mut e, "loops.insert", json!({"path": path})), "track"));
+    let regions = |e: &Engine| e.session().track(track).unwrap().clips().iter().map(|c| (c.id, c.start, c.length)).collect::<Vec<_>>();
+    let before = regions(&e);
+    let press = json!({"track": track.0, "scene": 3, "quantize": "1/4"});
+    assert!(e.execute("grid.record_cell", &press).is_err(), "nothing records here");
+    e.grid_feed().attach(true);
+    assert!(e.execute("grid.record_cell", &press).is_err(), "the track isn't record-enabled");
+    run(&mut e, "mix.record_arm", json!({"track": track.0, "value": true}));
+    run(&mut e, "grid.record_cell", press.clone());
+
+    // The pass runs from a bit before beat 2 to a bit after beat 4, and the second press comes in beat 3.
+    let beat = BAR / 4;
+    e.cell_take_begun(beat - 500, false);
+    assert_eq!(e.cell_take_end(2 * beat + 10), None, "until pressed again");
+    run(&mut e, "grid.record_cell", press);
+    assert_eq!(e.cell_take_end(2 * beat + 10), Some(3 * beat));
+    let made = soundcraft_engine::io::add_recording(&mut e, beat - 500, vec![(track, path.into())], None);
+    assert!(!made.is_empty() && regions(&e) != before, "the pass covers the region");
+    let cell_id = e.finish_cell_take(3 * beat + 900).expect("a cell");
+    assert_eq!(regions(&e), before, "the regions are back");
+    let (on, clip, of) = cell(e.session(), cell_id).unwrap();
+    assert_eq!((on, of.scene, of.looped, of.length), (track, 3, true, 2 * 960));
+    assert!((clip.length - 2 * beat).abs() <= 1 && (clip.source_offset() - 500).abs() <= 1, "from beat 2 to beat 4");
+    run(&mut e, "edit.undo", json!({}));
+    assert!(cell(e.session(), cell_id).is_none() && regions(&e) == before);
+}

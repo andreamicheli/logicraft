@@ -106,9 +106,12 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, here: &Here<'_>) {
         if resp.clicked() && ui.input(|i| i.pointer.any_released()) {
             resp.request_focus();
         }
-        if !selected {
-            let clips: Vec<u64> = found.iter().map(|(c, _)| c.id.0).collect();
-            run(app, "edit.select", json!({"tracks": [here.track.id.0], "clips": clips}));
+        if let Some((clip, _)) = found.as_ref().filter(|_| !selected) {
+            run(app, "edit.select", json!({"clips": [clip.id.0]}));
+        } else if found.is_none() && !resp.secondary_clicked() {
+            // Its menu can copy the region that is selected.
+            let at = here.s.edit.selection.start;
+            run(app, "edit.select", json!({"tracks": [here.track.id.0], "clips": [], "start": at, "end": at}));
         }
     }
     if resp.double_clicked() {
@@ -151,11 +154,45 @@ fn said(here: &Here<'_>, found: Option<&(&Clip, Cell)>, doing: Option<Doing>) ->
     crate::localized_format!("{clip}, {how}, {track}, scene {scene}", clip = clip.name, how = how, track = here.track.name, scene = here.title)
 }
 
-/// A place without a cell.
+/// A place without a cell. On a record-enabled track it has a button that records into it.
 fn empty(app: &mut SoundApp, ui: &mut Ui, here: &Here<'_>, resp: &egui::Response) {
     let t = Tokens::current();
     let edge = if resp.hovered() || app.ui.studio.grid.cursor == Some((here.track.id, here.scene)) { t.border_light } else { t.border };
     ui.painter().rect(here.r, 5.0, t.playlist_lane, Stroke::new(1.0, edge), StrokeKind::Inside);
+    let take = app.engine.cell_take().filter(|x| x.track == here.track.id && x.scene == here.scene);
+    let taking = take.is_some();
+    if !taking && !here.track.mixer.record_arm {
+        return;
+    }
+    let now = here.s.tempo.samples_to_ticks(app.engine.transport.position, here.s.sample_rate);
+    let past = take.and_then(|x| x.from).map(|from| now.saturating_sub(from)).filter(|past| *past >= 0);
+    let long = take.and_then(|x| Some(x.to?.saturating_sub(x.from?).max(1)));
+    let c = here.r.center();
+    let r = (here.r.size().min_elem() * 0.5 - 4.0).clamp(8.0, 26.0);
+    let zone = Rect::from_center_size(c, egui::Vec2::splat((r * 2.0).max(24.0)));
+    let rec = ui.interact(zone, Id::unique(("clip_grid_record", here.track.id.0, here.scene)), Sense::CLICK);
+    let name = if taking {
+        crate::localized_format!("Stop recording into {track}, scene {scene}", track = here.track.name, scene = here.title)
+    } else {
+        crate::localized_format!("Record into {track}, scene {scene}", track = here.track.name, scene = here.title)
+    };
+    rec.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, taking, &name));
+    let lit = if past.is_some() { true } else { taking && blink(ui) };
+    let ink = if lit { t.studio.record_on } else { t.text_dim };
+    ui.painter().circle_stroke(c, r, Stroke::new(1.5, if rec.hovered() { t.text } else { ink }));
+    if let Some(past) = past {
+        let long = long.unwrap_or_else(|| here.s.tempo.meter_at_tick(now).ticks_per_bar().max(1));
+        face::arc(ui.painter(), c, r, (0.0, (past as f32 / long as f32).fract()), Stroke::new(4.0, t.studio.record_on));
+    }
+    if taking {
+        ui.painter().rect_filled(Rect::from_center_size(c, egui::Vec2::splat(r * 0.7)), 1.0, ink);
+    } else {
+        ui.painter().circle_filled(c, r * 0.42, t.studio.record_on);
+    }
+    if rec.clicked() {
+        run(app, "grid.record_cell", json!({"track": here.track.id.0, "scene": here.scene}));
+    }
+    rec.on_hover_text(name);
 }
 
 /// A cell and how it stands.
@@ -220,11 +257,8 @@ fn trigger_button(app: &mut SoundApp, ui: &mut Ui, shown: &Shown<'_>, zone: Rect
     // The cell itself has the keyboard; dragging starts from its edges.
     let resp = ui.interact(zone, Id::unique(("clip_grid_trigger", clip.id.0)), Sense::CLICK | Sense::DRAG);
     let stops = matches!(doing, Doing::Plays | Doing::Ends) && cell.mode == PlayMode::StartStop;
-    let name = if stops {
-        crate::localized_format!("Stop {clip}", clip = clip.name)
-    } else {
-        crate::localized_format!("Start {clip}", clip = clip.name)
-    };
+    let name =
+        if stops { crate::localized_format!("Stop {clip}", clip = clip.name) } else { crate::localized_format!("Start {clip}", clip = clip.name) };
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, doing != Doing::Rests, &name));
     let lit = match doing {
         Doing::Rests => false,
@@ -239,6 +273,10 @@ fn trigger_button(app: &mut SoundApp, ui: &mut Ui, shown: &Shown<'_>, zone: Rect
         t.button
     };
     ui.painter().circle(zone.center(), radius, fill, Stroke::new(1.0, t.button_border));
+    if matches!(doing, Doing::Waits | Doing::Ends) {
+        // Between blinks, and for those who don't see them, a ring says that something is about to happen.
+        ui.painter().circle_stroke(zone.center(), radius + 1.5, Stroke::new(1.5, t.studio.region_edge_on));
+    }
     let icon = if stops { Icon::Stop } else { Icon::Play };
     let ink = if lit { t.ink_on(t.studio.play_on) } else { t.text };
     icons::draw(ui.painter(), Rect::from_center_size(zone.center(), egui::Vec2::splat(radius * if stops { 0.9 } else { 1.2 })), icon, ink);
@@ -272,10 +310,12 @@ pub(super) fn release(app: &mut SoundApp, ui: &Ui) {
 fn keys(app: &mut SoundApp, ui: &mut Ui, here: &Here<'_>, found: Option<&(&Clip, Cell)>, id: Id) {
     let filter = egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() };
     ui.memory_mut(|m| m.set_focus_lock_filter(id, filter));
+    // Taken, as the place the cursor goes to is drawn next and has the keyboard then.
     let pressed = |key: Key| {
-        ui.input(|i| {
-            let first = |e: &egui::Event| matches!(e, egui::Event::Key { key: k, pressed: true, repeat, modifiers, .. } if *k == key && modifiers.is_none() && (key != Key::Enter || !repeat));
-            i.events.iter().any(first)
+        ui.input_mut(|i| {
+            let first = |e: &egui::Event| matches!(e, egui::Event::Key { key: k, pressed: true, repeat: false, .. } if *k == key);
+            let new = i.events.iter().any(first);
+            i.consume_key(egui::Modifiers::NONE, key) && (new || key != Key::Enter)
         })
     };
     for (key, x, y) in [(Key::ArrowLeft, -1, 0), (Key::ArrowRight, 1, 0), (Key::ArrowUp, 0, -1), (Key::ArrowDown, 0, 1)] {
@@ -285,7 +325,11 @@ fn keys(app: &mut SoundApp, ui: &mut Ui, here: &Here<'_>, found: Option<&(&Clip,
     }
     let Some((clip, cell)) = found else {
         if pressed(Key::Enter) {
-            menu::new_cell(app, here.track, here.scene, "midi");
+            let id = json!({"track": here.track.id.0, "scene": here.scene});
+            match here.track.mixer.record_arm || app.engine.cell_take().is_some() {
+                true => drop(run(app, "grid.record_cell", id)),
+                false => menu::new_cell(app, here.track, here.scene, "midi"),
+            }
         }
         return;
     };

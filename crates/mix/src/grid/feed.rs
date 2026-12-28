@@ -23,6 +23,12 @@ pub enum GridAsk {
         cell: ClipId,
         quantize: Quantize,
     },
+    /// Go on at once with a cell as if it had begun at a tick of the timeline.
+    Join {
+        track: TrackId,
+        cell: ClipId,
+        began: i64,
+    },
     /// Stop the cell of a track. The track stays with its cells.
     Stop {
         track: TrackId,
@@ -47,6 +53,7 @@ impl GridAsk {
     pub(super) fn track(self) -> TrackId {
         match self {
             Self::Launch { track, .. }
+            | Self::Join { track, .. }
             | Self::Stop { track, .. }
             | Self::Regions { track, .. }
             | Self::Cells { track, .. }
@@ -67,6 +74,7 @@ impl GridAsk {
             Self::Regions { quantize, .. } => (2, 0, q(quantize)),
             Self::Cells { quantize, .. } => (3, 0, q(quantize)),
             Self::Cancel { .. } => (4, 0, (0, 0)),
+            Self::Join { cell, began, .. } => (5, cell.0 as i64, (0, began)),
         };
         [kind, self.track().0 as i64, cell, unit, n]
     }
@@ -84,6 +92,7 @@ impl GridAsk {
             1 => Self::Stop { track, quantize },
             2 => Self::Regions { track, quantize },
             3 => Self::Cells { track, quantize },
+            5 => Self::Join { track, cell: ClipId(cell as u64), began: n },
             _ => Self::Cancel { track },
         }
     }

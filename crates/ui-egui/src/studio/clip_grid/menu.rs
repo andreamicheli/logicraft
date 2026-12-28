@@ -112,6 +112,21 @@ fn paste(app: &mut SoundApp, ui: &mut Ui, here: &Here<'_>) {
 
 fn empty(app: &mut SoundApp, ui: &mut Ui, here: &Here<'_>) {
     let midi = here.track.kind.is_midi();
+    let armed = here.track.mixer.record_arm;
+    let place = |bars: Option<i64>| json!({"track": here.track.id.0, "scene": here.scene, "bars": bars});
+    item(app, ui, armed, "Record until Pressed Again", "grid.record_cell", place(None));
+    ui.add_enabled_ui(armed, |ui| {
+        ui.menu_button(text("Record with a Set Length"), |ui| {
+            for bars in [1, 2, 4, 8, 16] {
+                let label = crate::localized_format!("{n} bar(s)", n = bars);
+                if ui.button(label).clicked() {
+                    run(app, "grid.record_cell", place(Some(bars)));
+                    ui.close();
+                }
+            }
+        });
+    });
+    ui.separator();
     if midi {
         for (label, kind) in [("New MIDI Cell", "midi"), ("New Pattern Cell", "pattern")] {
             if ui.button(text(label)).clicked() {

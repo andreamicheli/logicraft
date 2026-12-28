@@ -52,12 +52,12 @@ pub use input::{CLIP_FADER_TRAVEL, clip_gain_icon};
 #[cfg(test)]
 use input::{clip_at, fade_midpoint};
 pub(crate) use input::{midi_clip_span, new_midi_clip, snap_to};
-pub(crate) use layout::{Column, lane_rect};
 use layout::{COLUMN_TITLES_H, gutters};
 pub use layout::{
     COLUMN_W, EditLayout, HEADER_W, LANE_H, RULER_H, edit_columns, header_width, meter_channels, meter_width, rect, sample_at, track_header_width,
     track_height, x_of,
 };
+pub(crate) use layout::{Column, lane_rect};
 use overlay::overlay;
 pub(crate) use overlay::playhead_colour;
 pub(crate) use rulers::draw_rulers;

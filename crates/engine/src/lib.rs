@@ -22,6 +22,7 @@ pub mod feature_names;
 pub mod file_access;
 pub mod folders;
 pub mod grid;
+pub mod grid_take;
 pub mod inspect;
 pub mod io;
 #[cfg(test)]
