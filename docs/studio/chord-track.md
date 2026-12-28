@@ -61,6 +61,12 @@ Where there is no chord they work as without the switch.
   voices close from chord to chord. The notes are a copy: after changing chords, write them again, which replaces what
   lies there (including your edits in that span).
 
+## Song structure
+
+Chords move with the song as tempo, keys and markers do: *Insert Time*, *Cut Time*, the section commands (cut, insert,
+repeat, insert silence, with every track) and *Move Song Start*. A chord across the point where time goes in is split
+around it. Commands on some tracks only leave the chords where they are.
+
 ## Limits
 
 - A note takes the chord sounding when it starts, and keeps that pitch to its end.

@@ -1,6 +1,6 @@
 //! Section commands on the cycle range: cut, copy, insert, repeat and silence a stretch of the
 //! song, for every track or some. With every track, what belongs to the song goes along: tempo,
-//! key signatures, markers and, where they fit the bar lines, meter changes.
+//! key signatures, chords, markers and, where they fit the bar lines, meter changes.
 
 use std::sync::Arc;
 
@@ -167,6 +167,7 @@ fn silence(e: &mut Engine, p: &Value) -> Result<Value> {
     if all {
         super::event::add_time_to_song(s, r);
         super::event::move_tempo_and_meter(s, r.start, r.start, r.end).map_err(|err| bad("section.insert_silence", err.to_string()))?;
+        super::chord_song::inserted(s, r)?;
     }
     Ok(json!({"inserted": r.len()}))
 }
@@ -199,6 +200,8 @@ fn insert(e: &mut Engine, section: &Section, at: Samples) -> Result<Value> {
     if section.all {
         super::event::add_time_to_song(s, room);
         meter_kept = carry_song(s, section, at).map_err(|why| bad(ID, why))?;
+        super::chord_song::inserted(s, room)?;
+        super::chord_song::carry(s, &section.from, section.range, at)?;
     }
     // The room is made: the paste lands in it and pushes nothing further.
     let mode = s.edit.edit_mode;

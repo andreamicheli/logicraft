@@ -78,3 +78,32 @@ fn the_chord_track_is_written_out_as_a_bass_line_and_a_pad_in_one_step() {
     run(&mut e, "edit.undo", json!({}));
     assert!(e.session().tracks.is_empty(), "one step each");
 }
+
+#[test]
+fn chords_move_with_the_songs_sections() {
+    let mut e = Engine::new(soundcraft_model::Session::default());
+    for (bar, symbol) in ["C", "F", "G"].into_iter().enumerate() {
+        run(&mut e, "chords.add", json!({"symbol": symbol, "bar": bar + 1}));
+    }
+    run(&mut e, "track.new", json!({"type": "audio"}));
+    let bar = |e: &Engine, n: i64| e.session().tempo.tick_to_samples(e.session().tempo.bar_start_tick(n), e.session().sample_rate);
+    let track = |e: &mut Engine| {
+        let got = run(e, "chords.get", json!({}));
+        let chords = got["chords"].as_array().unwrap().clone();
+        chords
+            .iter()
+            .map(|c| format!("{}@{}+{}", c["symbol"].as_str().unwrap(), c["bar"].as_f64().unwrap(), c["bars"].as_f64().unwrap()))
+            .collect::<Vec<_>>()
+    };
+    let (two, three) = (bar(&e, 2), bar(&e, 3));
+    run(&mut e, "section.repeat", json!({"start": two, "end": three, "count": 1}));
+    assert_eq!(track(&mut e), ["C@1+1", "F@2+1", "F@3+1", "G@4+1"]);
+    run(&mut e, "section.cut", json!({"start": two, "end": three}));
+    assert_eq!(track(&mut e), ["C@1+1", "F@2+1", "G@3+1"]);
+    // Time put into the middle of a chord splits it.
+    let half = (two + three) / 2;
+    run(&mut e, "event.insert_time", json!({"start": half, "length": three - two}));
+    assert_eq!(track(&mut e), ["C@1+1", "F@2+0.5", "F@3.5+0.5", "G@4+1"]);
+    run(&mut e, "edit.undo", json!({}));
+    assert_eq!(track(&mut e), ["C@1+1", "F@2+1", "G@3+1"]);
+}

@@ -16,6 +16,7 @@ mod audiosuite;
 mod auto_rename;
 mod automation_delete;
 pub mod chord_parts;
+mod chord_song;
 pub mod chords;
 pub(crate) mod clap;
 mod clip;

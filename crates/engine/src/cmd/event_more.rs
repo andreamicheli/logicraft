@@ -208,8 +208,12 @@ fn move_song_start(e: &mut Engine, p: &Value) -> Result<Value> {
         return Err(bad(id, why));
     }
     let lost = changes_before(s, removed);
-    // The tempo, meter and key changes keep their place in the song, as with Insert Time and Cut Time.
+    // The tempo, meter and key changes and the chords keep their place in the song, as with Insert Time and Cut Time.
+    super::chord_song::removed(s, Range::new(0, removed))?;
     super::event::move_tempo_and_meter(s, 0, removed, removed + delta).map_err(|err| bad(id, err.to_string()))?;
+    if delta > 0 {
+        super::chord_song::inserted(s, Range::new(0, delta))?;
+    }
     let key_at_start = s.key_signatures.iter().filter(|(at, _)| *at <= removed).max_by_key(|(at, _)| *at).cloned();
     s.key_signatures.retain(|(at, _)| *at > removed);
     for (at, _) in &mut s.key_signatures {
