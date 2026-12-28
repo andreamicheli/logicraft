@@ -614,7 +614,9 @@ impl CellBlock<'_> {
         let Some(v) = self.grid.voice else { return };
         let Some((clip, cell)) = find_cell(self.t, v.id).filter(|(c, _)| !c.muted) else { return };
         let ClipContent::Midi { sequence } = &clip.content else { return };
-        let shape = Shape::new(self.s, clip, Rtp::of(self.s, self.t.id));
+        // Where on the timeline the cell's tick 0 sounds, for notes that follow the chord track.
+        let zero = v.began.saturating_add(self.grid.late).saturating_sub(cell.start).saturating_sub(self.grid.shift);
+        let shape = Shape::new(self.s, clip, Rtp::of(self.s, self.t.id)).heard_at(zero);
         // From the clock to ticks of the clip.
         let into_clip = cell.start.saturating_sub(v.began);
         let from = self.grid.from.saturating_sub(self.grid.late).saturating_add(into_clip);

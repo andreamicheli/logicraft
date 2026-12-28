@@ -43,6 +43,7 @@ const PROP_CLASS_INFO: u32 = 0;
 const PROP_PARAMETER_LIST: u32 = 3;
 const PROP_PARAMETER_INFO: u32 = 4;
 const PROP_STREAM_FORMAT: u32 = 8;
+const PROP_ELEMENT_COUNT: u32 = 11;
 const PROP_LATENCY: u32 = 12;
 const PROP_MAX_FRAMES: u32 = 14;
 const PROP_PARAMETER_VALUE_STRINGS: u32 = 16;
@@ -619,7 +620,10 @@ pub struct RawParam {
 /// The state the input render callback reads: one buffer per channel, filled by the host before
 /// each render.
 struct InputState {
+    /// Input element 0.
     bufs: Vec<Vec<f32>>,
+    /// Input element 1, the side chain; empty when it is not connected.
+    key: Vec<Vec<f32>>,
     frames: usize,
 }
 
@@ -628,7 +632,7 @@ unsafe extern "C" fn input_callback(
     ref_con: *mut c_void,
     _action_flags: *mut u32,
     _time_stamp: *const AudioTimeStamp,
-    _bus: u32,
+    bus: u32,
     frames: u32,
     data: *mut AudioBufferListHeader,
 ) -> OSStatus {
@@ -645,10 +649,11 @@ unsafe extern "C" fn input_callback(
         let first: *mut AudioBuffer = ptr::addr_of_mut!((*data).first);
         let frames = (frames as usize).min(MAX_SLICE);
         let avail = input.frames.min(frames);
+        let bufs = if bus == 0 { &mut input.bufs } else { &mut input.key };
         for i in 0..n.min(64) {
             let b = &mut *first.add(i);
-            let last = input.bufs.len().saturating_sub(1);
-            let Some(src) = input.bufs.get_mut(i.min(last)) else { continue };
+            let last = bufs.len().saturating_sub(1);
+            let Some(src) = bufs.get_mut(i.min(last)) else { continue };
             if b.data.is_null() {
                 // Lend our buffer (the unit may process in place; it is ours to scribble on).
                 if src.len() >= frames {
@@ -683,6 +688,8 @@ pub struct Instance {
     /// never writes the property.
     offline: Option<bool>,
     channels: usize,
+    /// Channels of the side chain the last `configure` connected; 0 without one.
+    key_channels: usize,
     max_frames: usize,
     sample_rate: f64,
     sample_time: f64,
@@ -723,7 +730,7 @@ impl Instance {
         if st != 0 || unit.is_null() {
             return Err(format!("AudioComponentInstanceNew failed ({st})"));
         }
-        let input = Box::into_raw(Box::new(InputState { bufs: Vec::new(), frames: 0 }));
+        let input = Box::into_raw(Box::new(InputState { bufs: Vec::new(), key: Vec::new(), frames: 0 }));
         let time = Box::into_raw(Box::new(HostTime::new()));
         let empty = AudioBuffer { number_channels: 1, data_byte_size: 0, data: ptr::null_mut() };
         let inst = Instance {
@@ -737,6 +744,7 @@ impl Instance {
             initialized: false,
             offline: None,
             channels: 0,
+            key_channels: 0,
             max_frames: 0,
             sample_rate: 48_000.0,
             sample_time: 0.0,
@@ -769,7 +777,7 @@ impl Instance {
         unsafe { AudioUnitSetProperty(self.unit, id, scope, element, (value as *const T).cast(), std::mem::size_of::<T>() as u32) }
     }
 
-    fn format(&self, scope: u32, sample_rate: f64, channels: usize) -> OSStatus {
+    fn format(&self, scope: u32, element: u32, sample_rate: f64, channels: usize) -> OSStatus {
         let asbd = AudioStreamBasicDescription {
             sample_rate,
             format_id: FORMAT_LINEAR_PCM,
@@ -781,7 +789,32 @@ impl Instance {
             bits_per_channel: 32,
             reserved: 0,
         };
-        self.set_property(PROP_STREAM_FORMAT, scope, 0, &asbd)
+        self.set_property(PROP_STREAM_FORMAT, scope, element, &asbd)
+    }
+
+    /// Whether the unit has a second input element: a side chain.
+    fn has_second_input(&self) -> bool {
+        let mut count = 0u32;
+        let mut size = std::mem::size_of::<u32>() as u32;
+        // SAFETY: `count` is a local `u32` and `size` says so; the unit writes no more than that.
+        let st = unsafe { AudioUnitGetProperty(self.unit, PROP_ELEMENT_COUNT, SCOPE_INPUT, 0, (&raw mut count).cast(), &mut size) };
+        st == 0 && count >= 2
+    }
+
+    /// Connects the render callback to input `element`, or takes it off again.
+    fn set_input_callback(&self, element: u32, connected: bool) -> OSStatus {
+        let cb = AuRenderCallbackStruct {
+            input_proc: connected.then_some(input_callback as _),
+            input_proc_ref_con: if connected { self.input.cast() } else { ptr::null_mut() },
+        };
+        self.set_property(PROP_SET_RENDER_CALLBACK, SCOPE_INPUT, element, &cb)
+    }
+
+    /// Sets up the side chain of an uninitialized unit whose main buses have `main` channels. Returns its channel
+    /// count, or `None` when the unit takes no format or connection there.
+    fn connect_key(&self, sample_rate: f64, main: usize) -> Option<usize> {
+        let ch = crate::keybus::channel_choices(main).find(|&ch| self.format(SCOPE_INPUT, 1, sample_rate, ch) == 0)?;
+        (self.set_input_callback(1, true) == 0).then_some(ch)
     }
 
     /// Tells the unit whether it renders offline (a bounce) or in realtime, now and again each
@@ -813,9 +846,10 @@ impl Instance {
         self.max_frames = 0;
         let mf = max_frames.clamp(1, MAX_SLICE);
         let _ = self.set_property(PROP_MAX_FRAMES, SCOPE_GLOBAL, 0, &(mf as u32));
+        self.key_channels = 0;
+        let second = self.has_input && self.has_second_input();
         if self.has_input {
-            let cb = AuRenderCallbackStruct { input_proc: Some(input_callback), input_proc_ref_con: self.input.cast() };
-            let st = self.set_property(PROP_SET_RENDER_CALLBACK, SCOPE_INPUT, 0, &cb);
+            let st = self.set_input_callback(0, true);
             if st != 0 {
                 return Err(format!("cannot set the input callback ({st})"));
             }
@@ -831,14 +865,23 @@ impl Instance {
             if let Some(t) = tried.get_mut(k) {
                 *t = ch;
             }
-            let o = self.format(SCOPE_OUTPUT, sample_rate, ch);
-            let i = if self.has_input { self.format(SCOPE_INPUT, sample_rate, ch) } else { 0 };
+            let o = self.format(SCOPE_OUTPUT, 0, sample_rate, ch);
+            let i = if self.has_input { self.format(SCOPE_INPUT, 0, sample_rate, ch) } else { 0 };
             if o != 0 || i != 0 {
                 last = if o != 0 { o } else { i };
                 continue;
             }
+            let key = if second { self.connect_key(sample_rate, ch) } else { None };
             // SAFETY: the unit is live and uninitialized.
-            let st = unsafe { AudioUnitInitialize(self.unit) };
+            let mut st = unsafe { AudioUnitInitialize(self.unit) };
+            self.key_channels = key.unwrap_or(0);
+            if st != 0 && second {
+                // A side chain must not cost the unit its main buses.
+                let _ = self.set_input_callback(1, false);
+                self.key_channels = 0;
+                // SAFETY: as above; the failed initialization left the unit uninitialized.
+                st = unsafe { AudioUnitInitialize(self.unit) };
+            }
             if st == 0 {
                 ok = Some(ch);
                 break;
@@ -855,6 +898,7 @@ impl Instance {
         // (we hold `&mut self`), so this exclusive access does not alias.
         let input = unsafe { &mut *self.input };
         input.bufs = if self.has_input { (0..ch).map(|_| vec![0.0; mf]).collect() } else { Vec::new() };
+        input.key = (0..self.key_channels).map(|_| vec![0.0; mf]).collect();
         input.frames = 0;
         self.max_frames = mf;
         self.link.set_rate(Some(sample_rate));
@@ -874,6 +918,18 @@ impl Instance {
         // SAFETY: see `configure`: no render is running while we hold `&mut self`.
         let input = unsafe { &mut *self.input };
         input.bufs.get_mut(ch).map(Vec::as_mut_slice)
+    }
+
+    /// The channels of the connected side chain; 0 without one.
+    pub fn key_channels(&self) -> usize {
+        self.key_channels
+    }
+
+    /// Side chain buffer `ch`, `max_frames` long.
+    pub fn key_mut(&mut self, ch: usize) -> Option<&mut [f32]> {
+        // SAFETY: as in `input_mut`.
+        let input = unsafe { &mut *self.input };
+        input.key.get_mut(ch).map(Vec::as_mut_slice)
     }
 
     /// Renders `frames` (≤ `max_frames`) into the output buffers. Never allocates.

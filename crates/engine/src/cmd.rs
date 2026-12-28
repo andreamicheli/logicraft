@@ -15,6 +15,8 @@ mod audio_midi;
 mod audiosuite;
 mod auto_rename;
 mod automation_delete;
+pub mod chord_parts;
+mod chord_song;
 pub mod chords;
 pub(crate) mod clap;
 mod clip;
@@ -286,6 +288,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(midifx::specs());
         v.extend(sidechain::specs());
         v.extend(chords::specs());
+        v.extend(chord_parts::specs());
         v.extend(track_icon::specs());
         v.extend(controls::specs());
         v.extend(pattern::specs());
