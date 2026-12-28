@@ -17,8 +17,6 @@ const KNOWN_UNREACHED: &[&str] = &[
     "edit.paste_clip_gain",
     "event.midi_note",
     "file.bounce_stems",
-    "markers.next",
-    "markers.previous",
     "mix.clear_mutes",
     "mix.insert_move",
     "mix.phase_invert",
@@ -34,12 +32,7 @@ const KNOWN_UNREACHED: &[&str] = &[
 ];
 
 /// Plumbing with no control of its own: the features that keep data through it have theirs.
-const AGENT_ONLY: &[&str] = &[
-    "extension.set",
-    // Region commands with no pane control yet.
-    "region.loop_to_copies",
-    "region.normalize_params",
-];
+const AGENT_ONLY: &[&str] = &["extension.set", "region.normalize_params"];
 
 fn ui_source() -> String {
     fn walk(dir: &Path, out: &mut String) {

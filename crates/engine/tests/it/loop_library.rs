@@ -216,7 +216,8 @@ fn a_preview_renders_and_leaves_the_session_alone() {
     let mut e = Engine::default();
     for path in [loop_, line] {
         let r = run(&mut e, "loops.preview", json!({"path": path}));
-        assert_eq!((&r["sent"], &r["path"]), (&json!(false), &json!(path)), "there is no audio output here: {r}");
+        assert_eq!(r["sent"], false, "there is no audio output here: {r}");
+        assert_eq!(std::fs::canonicalize(r["path"].as_str().unwrap()).unwrap(), PathBuf::from(&path));
     }
     run(&mut e, "loops.preview_stop", json!({}));
     assert!(!e.can_undo() && !e.is_dirty() && e.session().tracks.is_empty());
@@ -250,8 +251,8 @@ fn a_browser_sees_one_folder_and_knows_how_long_an_insert_will_be() {
     let mut e = Engine::default();
     library(&mut e, &one);
     library(&mut e, &two);
-    let view = soundcraft_engine::loops::view(&mut e, &json!({"folder": one.str().trim_end_matches('/')})).unwrap();
-    assert_eq!(view.rows.iter().map(|r| r.path.as_str()).collect::<Vec<_>>(), [audio.as_str()]);
+    let view = soundcraft_engine::loops::view(&mut e, &json!({"folder": one.str()})).unwrap();
+    assert_eq!(view.rows.iter().map(|r| std::fs::canonicalize(&r.path).unwrap()).collect::<Vec<_>>(), [PathBuf::from(&audio)]);
     assert_eq!(view.all["total"], 2, "the tags of the whole library stay on offer");
     for path in [audio, notes] {
         let ghost = soundcraft_engine::loops::clip_length(&mut e, &path, 0).expect("the index knows");

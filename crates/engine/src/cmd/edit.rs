@@ -821,7 +821,7 @@ fn add_group_members(s: &Session, t: &mut Vec<TrackId>) {
 }
 
 /// Selecting clips also selects their range and tracks (Grabber click).
-fn select_clip_ids(s: &Session, ed: &mut soundcraft_model::EditState, c: Vec<ClipId>) {
+pub(super) fn select_clip_ids(s: &Session, ed: &mut soundcraft_model::EditState, c: Vec<ClipId>) {
     let mut range: Option<soundcraft_time::Range> = None;
     let mut trs = Vec::new();
     for id in &c {
@@ -1026,7 +1026,7 @@ fn separate_at_transients(e: &mut Engine, p: &Value) -> Result<Value> {
     Ok(json!({"separated": n}))
 }
 
-fn heal(e: &mut Engine, p: &Value) -> Result<Value> {
+pub(super) fn heal(e: &mut Engine, p: &Value) -> Result<Value> {
     let tracks = tracks_required(e, "edit.heal", p)?;
     let r = ops::heal_range(range_param(e, "edit.heal", p)?);
     let plan = ops::plan_heal(e.session(), &tracks, r);
@@ -1579,7 +1579,7 @@ fn trim_clip(e: &mut Engine, p: &Value) -> Result<Value> {
     Ok(json!({"start": c.start, "end": c.end()}))
 }
 
-fn consolidate(e: &mut Engine, p: &Value) -> Result<Value> {
+pub(super) fn consolidate(e: &mut Engine, p: &Value) -> Result<Value> {
     let mut tracks = tracks_required(e, "edit.consolidate", p)?;
     let r = range_param(e, "edit.consolidate", p)?;
     if r.is_empty() {

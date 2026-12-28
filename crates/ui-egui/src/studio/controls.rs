@@ -62,7 +62,7 @@ pub(super) fn flat_icon(ui: &mut Ui, r: Rect, icon: Icon, name: &str) -> Respons
 /// as the mute another track's solo implies, with the lit colour's outline.
 pub(super) fn letter(ui: &mut Ui, r: Rect, text: &str, on: bool, hint: bool, lit: Color32, name: &str) -> Response {
     let t = Tokens::current();
-    let resp = ui.interact(r, ui.scope_id().with(("studio_letter", name)), Sense::click());
+    let resp = ui.interact(r, ui.scope_id().with(("studio_letter", name)), Sense::click_and_drag());
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), on, name));
     let fill = if on { lit } else { t.button };
     let fill = if resp.hovered() { shade(fill, 0.1) } else { fill };

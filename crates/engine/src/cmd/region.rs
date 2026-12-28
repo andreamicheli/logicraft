@@ -263,7 +263,7 @@ fn normalize(e: &mut Engine, p: &Value) -> Result<Value> {
     Ok(json!({"normalized": maps.len(), "note_map": maps}))
 }
 
-fn set_loop(e: &mut Engine, p: &Value) -> Result<Value> {
+pub(super) fn set_loop(e: &mut Engine, p: &Value) -> Result<Value> {
     let on = match p.get("on") {
         None | Some(Value::Null | Value::Bool(true)) => true,
         Some(Value::Bool(false)) => false,

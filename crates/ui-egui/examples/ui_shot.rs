@@ -3,7 +3,8 @@
 //! `cargo run -p soundcraft-ui-egui --example ui_shot -- out.png [script.jsonl] [--blank] [--size WxH] [--system-theme light|dark|none] [--layout studio|classic]`
 //!
 //! Script lines are control requests (`{"method": "...", "params": {...}}`), `{"shot": "path.png"}`
-//! or `{"steps": n}`. `{"system_theme": "light"}` (also `"dark"` or `"none"`) changes the
+//! or `{"steps": n}`. `{"pointer": [x, y], "down": true, "alt": true}` moves the pointer there and presses (`down`
+//! true) or lets go (false) with the keys named held (`alt`, `shift`, `ctrl`, `command`), so a held drag can be shot. `{"system_theme": "light"}` (also `"dark"` or `"none"`) changes the
 //! simulated OS appearance for subsequent frames. The demo session is loaded unless `--blank`.
 //! The Studio layout is drawn, as the desktop app starts, unless `--layout classic`.
 
@@ -109,6 +110,19 @@ fn main() {
                     step(&mut harness);
                 }
                 shoot(&mut harness, p);
+                continue;
+            }
+            if let Some(at) = v.get("pointer").and_then(|p| Some(egui::pos2(p.get(0)?.as_f64()? as f32, p.get(1)?.as_f64()? as f32))) {
+                let held = |key: &str| v.get(key).and_then(serde_json::Value::as_bool).unwrap_or(false);
+                let modifiers =
+                    egui::Modifiers { alt: held("alt"), shift: held("shift"), ctrl: held("ctrl"), command: held("command"), ..Default::default() };
+                harness.event(egui::Event::ModifiersChanged(modifiers));
+                harness.event(egui::Event::PointerMoved(at));
+                step(&mut harness);
+                if let Some(pressed) = v.get("down").and_then(serde_json::Value::as_bool) {
+                    harness.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers });
+                }
+                step(&mut harness);
                 continue;
             }
             if let Some(n) = v.get("steps").and_then(|x| x.as_u64()) {

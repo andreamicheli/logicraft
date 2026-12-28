@@ -1,5 +1,6 @@
 //! What the Studio layout remembers: which panes show, how large they are and what its tools are.
 
+use super::tools::ArrangeTool;
 use soundcraft_model::Tool;
 
 /// Which interface the main window draws (`ui.layout`).
@@ -189,10 +190,12 @@ pub struct StudioState {
     pub right_w: f32,
     /// The width of the track headers.
     pub header_w: f32,
-    /// The tool of a plain press; [`Tool::Smart`] is the pointer. It follows the session's Edit tool when that changes.
-    pub tool: Tool,
+    /// The tool of a plain press. It follows the session's Edit tool when that changes.
+    #[serde(rename = "left_tool")]
+    pub tool: ArrangeTool,
     /// The tool a press with Command (Ctrl off a Mac) held uses.
-    pub command_tool: Tool,
+    #[serde(rename = "command_click_tool")]
+    pub command_tool: ArrangeTool,
     /// Which tab the List Editors show.
     pub list_tab: usize,
     /// Which tab the File Browser shows.
@@ -216,12 +219,27 @@ pub struct StudioState {
     /// The tool menu was asked for from the keyboard (T).
     #[serde(skip)]
     pub(super) tool_menu: bool,
+    /// A tool menu is open: the letters are its own.
+    #[serde(skip)]
+    pub(crate) tool_letters: bool,
+    /// The zoom `studio.zoom_fit` set, and the one before it.
+    #[serde(skip)]
+    pub(super) fitted: Option<((f64, i64), (f64, i64))>,
     /// Whether the MIDI editor was open when the shell last looked, so it can tell who changed it.
     #[serde(skip)]
     pub(super) midi_seen: bool,
     /// The same for the clip list, which the file browser hosts.
     #[serde(skip)]
     pub(super) clips_seen: Option<bool>,
+    /// The press going on added its region to the selection, so its click doesn't take it out again.
+    #[serde(skip)]
+    pub(super) press_added: bool,
+    /// An automation value being typed.
+    #[serde(skip)]
+    pub(super) entry: Option<super::automation::Entry>,
+    /// The views the Zoom tool left, to go back to.
+    #[serde(skip)]
+    pub(super) zooms: Vec<(f64, i64)>,
 }
 
 impl Default for StudioState {
@@ -238,8 +256,8 @@ impl Default for StudioState {
             bottom_h: 470.0,
             right_w: 320.0,
             header_w: 316.0,
-            tool: Tool::Smart,
-            command_tool: Tool::Selector,
+            tool: ArrangeTool::Pointer,
+            command_tool: ArrangeTool::Marquee,
             list_tab: 0,
             browser_tab: 0,
             mixer_all: true,
@@ -250,8 +268,13 @@ impl Default for StudioState {
             editor: Default::default(),
             tool_seen: None,
             tool_menu: false,
+            tool_letters: false,
+            fitted: None,
             midi_seen: false,
             clips_seen: None,
+            press_added: false,
+            entry: None,
+            zooms: Vec::new(),
         }
     }
 }

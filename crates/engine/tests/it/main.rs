@@ -1,6 +1,7 @@
 //! Integration tests, built as one test binary: each file is a module.
 
 mod armed_input_monitoring;
+mod arrange;
 mod automation_follows_slip;
 mod autosave_kill;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]

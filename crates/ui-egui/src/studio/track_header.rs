@@ -7,7 +7,7 @@ use crate::edit_window::{click_track, folder_depth, in_edit_window, shown_automa
 use crate::theme::Tokens;
 use egui::{Align2, Color32, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use serde_json::json;
-use soundcraft_model::{AutoParam, AutomationMode, Track, TrackKind};
+use soundcraft_model::{AutoParam, AutomationMode, Track, TrackId, TrackKind};
 
 const NUMBER_W: f32 = 24.0;
 const BUTTON: egui::Vec2 = vec2(22.0, 19.0);
@@ -20,10 +20,11 @@ const THREE_ROWS: f32 = 74.0;
 pub(crate) fn show(app: &mut SoundApp, ui: &mut Ui, track: &Track, head: Rect, selected: bool, head_bg: Color32) {
     let t = Tokens::current();
     let id = track.id;
-    let bg = ui.interact(head, ui.scope_id().with(("hdr", id.0)), Sense::CLICK);
+    let bg = ui.interact(head, ui.scope_id().with(("hdr", id.0)), Sense::CLICK | Sense::DRAG);
     if bg.clicked() {
-        click_track(app, id, ui.input(|i| i.modifiers), in_edit_window);
+        select(app, ui, id);
     }
+    crate::track_reorder::begin(app, &bg, id, crate::track_reorder::View::Edit);
     // What its menu opens gives the focus back to the name, because the background can't take it.
     let name_id = ui.scope_id().with(("name", id.0));
     bg.context_menu(|ui| track_context_menu(app, ui, id, name_id));
@@ -85,6 +86,19 @@ pub(crate) fn show(app: &mut SoundApp, ui: &mut Ui, track: &Track, head: Rect, s
     crate::plugin_browser::drop_target(app, ui, &bg, crate::plugin_browser::DropTarget::Track(id));
 }
 
+/// A click on a header selects its track, as `click_track` reads the keys held, and with it its regions; Option leaves
+/// the regions alone.
+fn select(app: &mut SoundApp, ui: &Ui, track: TrackId) {
+    let mods = ui.input(|i| i.modifiers);
+    click_track(app, track, mods, in_edit_window);
+    if !mods.alt {
+        let tracks = app.engine.session().edit.selected_tracks.clone();
+        if let Err(e) = super::actions::select_tracks(app, &tracks) {
+            app.ui.say(e);
+        }
+    }
+}
+
 /// The name: a click selects the track, a double-click renames it, a drag moves it.
 fn name(app: &mut SoundApp, ui: &mut Ui, track: &Track, r: Rect, id: egui::Id, selected: bool) {
     let t = Tokens::current();
@@ -105,10 +119,53 @@ fn name(app: &mut SoundApp, ui: &mut Ui, track: &Track, r: Rect, id: egui::Id, s
     if resp.double_clicked() {
         app.dialogs.open_rename_track(track.id, &track.name);
     } else if resp.clicked() {
-        click_track(app, track.id, ui.input(|i| i.modifiers), in_edit_window);
+        select(app, ui, track.id);
     }
     resp.context_menu(|ui| track_context_menu(app, ui, track.id, resp.id));
     crate::track_reorder::begin(app, &resp, track.id, crate::track_reorder::View::Edit);
+}
+
+/// A press on a header button dragged on over the others: each one of its kind it reaches is switched as the first was.
+#[derive(Clone, Copy)]
+struct Swipe {
+    what: What,
+    track: TrackId,
+    value: bool,
+    /// It has reached a second button.
+    going: bool,
+}
+
+/// Take the swipe on to the button `r` of `track`. Whether the button's own click is still to be run.
+fn swipe(app: &mut SoundApp, ui: &Ui, resp: &egui::Response, what: What, track: TrackId, on: bool) -> bool {
+    let key = egui::Id::unique("studio_header_swipe");
+    let (pressed, down, at) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down(), i.pointer.latest_pos()));
+    if pressed && resp.is_pointer_button_down_on() {
+        ui.data_mut(|d| d.insert_temp(key, Swipe { what, track, value: !on, going: false }));
+        return true;
+    }
+    let Some(mut held) = ui.data(|d| d.get_temp::<Swipe>(key)) else { return true };
+    if !down {
+        return !held.going;
+    }
+    if held.what != what || held.track == track || !at.is_some_and(|p| resp.rect.contains(p)) {
+        return true;
+    }
+    let command = match what {
+        What::Mute => "mix.mute",
+        What::Solo => "mix.solo",
+        What::Record => "mix.record_arm",
+        What::Input => "mix.input_monitor",
+    };
+    let first = (!held.going).then_some(held.track);
+    for t in first.into_iter().chain((on != held.value).then_some(track)) {
+        let set = json!({"tracks": [t.0], "value": held.value});
+        if let Err(e) = app.engine.execute_merged(command, &set, "studio:header_swipe") {
+            app.ui.say(e.to_string());
+        }
+    }
+    held.going = true;
+    ui.data_mut(|d| d.insert_temp(key, held));
+    true
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -167,7 +224,7 @@ fn buttons(app: &mut SoundApp, ui: &mut Ui, track: &Track, mut x: f32, y: f32) -
             What::Input => resp.on_hover_text(crate::solo_mute::record_input_hint(video)),
             What::Mute | What::Solo => resp.on_hover_text(name),
         };
-        if resp.clicked() {
+        if swipe(app, ui, &resp, what, id, on) && resp.clicked() {
             let mods = ui.input(|i| i.modifiers);
             match what {
                 What::Mute => crate::solo_mute::mute_click(app, id, mods),
@@ -185,22 +242,34 @@ fn automation(app: &mut SoundApp, ui: &mut Ui, track: &Track, param: &AutoParam,
     let t = Tokens::current();
     let text = crate::localization::text;
     let r = r.shrink2(vec2(0.0, 1.5));
+    super::lanes::disclosure(app, ui, track, Rect::from_center_size(pos2(r.min.x - 9.0, r.center().y), vec2(16.0, 16.0)));
     let (mode_r, rest) = r.split_left_right_at_x(r.min.x + 74.0);
     let (param_r, value_r) = rest.split_left_right_at_x((rest.max.x - 54.0).max(rest.min.x + 40.0));
     let mode = track.mixer.automation_mode;
     let id = track.id.0;
     let key = |what: &str| egui::Id::unique(("studio_automation", what.to_owned(), id));
     let name = crate::localized_format!("Automation mode for {}", track.name);
-    menu_box(ui, mode_r, key("mode"), text(mode.label()), &name, |ui| {
+    let mode_menu = |ui: &mut Ui| {
         for m in AutomationMode::ALL {
             if ui.selectable_label(m == mode, text(m.label())).clicked() {
                 let _ = app.run("mix.automation_mode", json!({"track": id, "mode": m.label()}));
             }
         }
-    });
+    };
+    tinted_menu_box(ui, mode_r, key("mode"), text(mode.label()), &name, mode_colour(&t, mode), mode_menu);
     let shown = crate::edit_window::param_label(track, param);
     let name = crate::localized_format!("Automation shown on {track}: {parameter}", track = track.name, parameter = shown);
-    menu_box(ui, param_r.with_min_x(param_r.min.x + 4.0), key("param"), &shown, &name, |ui| crate::edit_window::view_menu(app, ui, track));
+    menu_box(ui, param_r.with_min_x(param_r.min.x + 4.0), key("param"), &shown, &name, |ui| {
+        if ui.selectable_label(false, text("Show Regions")).clicked() {
+            let view = if track.kind.is_midi() { "notes" } else { "waveform" };
+            let _ = app.run("track.view", json!({"track": id, "view": view}));
+            ui.close();
+        }
+        ui.separator();
+        super::lanes::parameters(app, ui, track, &crate::edit_window::automation_id(param), |app, to| {
+            let _ = app.run("track.view", json!({"track": id, "view": to}));
+        });
+    });
     let value = value_text(param, crate::edit_window::value_at(track, param, app.position()));
     let well = value_r.with_min_x(value_r.min.x + 4.0);
     ui.painter().rect(well, 3.0, t.slot_bg, Stroke::new(1.0, t.border), StrokeKind::Inside);
@@ -217,7 +286,7 @@ fn automation(app: &mut SoundApp, ui: &mut Ui, track: &Track, param: &AutoParam,
     resp.on_hover_text(said);
 }
 
-fn value_text(param: &AutoParam, v: f32) -> String {
+pub(super) fn value_text(param: &AutoParam, v: f32) -> String {
     match param {
         AutoParam::Volume | AutoParam::SendLevel(_) => crate::widgets::db_text(v),
         AutoParam::Pan(_) | AutoParam::SendPan(_) => crate::widgets::pan_text(v),
@@ -227,16 +296,33 @@ fn value_text(param: &AutoParam, v: f32) -> String {
 }
 
 /// A box that shows a choice and opens its menu.
-fn menu_box(ui: &mut Ui, r: Rect, id: egui::Id, text: &str, name: &str, items: impl FnOnce(&mut Ui)) {
+pub(super) fn menu_box(ui: &mut Ui, r: Rect, id: egui::Id, text: &str, name: &str, items: impl FnOnce(&mut Ui)) {
+    tinted_menu_box(ui, r, id, text, name, None, items);
+}
+
+/// The colour an automation mode is known by; none while automation is off.
+fn mode_colour(t: &Tokens, mode: AutomationMode) -> Option<Color32> {
+    match mode {
+        AutomationMode::Off => None,
+        AutomationMode::Read => Some(t.studio.play_on),
+        AutomationMode::Touch | AutomationMode::TouchLatch => Some(t.studio.cycle_on),
+        AutomationMode::Latch | AutomationMode::Trim => Some(t.mute),
+        AutomationMode::Write => Some(t.studio.record_on),
+    }
+}
+
+fn tinted_menu_box(ui: &mut Ui, r: Rect, id: egui::Id, text: &str, name: &str, fill: Option<Color32>, items: impl FnOnce(&mut Ui)) {
     let t = Tokens::current();
     let resp = ui.interact(r, id, Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), name));
     let p = ui.painter();
-    p.rect(r, 3.0, if resp.hovered() { t.button_hi } else { t.button }, Stroke::new(1.0, t.button_border), StrokeKind::Inside);
+    let ground = fill.unwrap_or(if resp.hovered() { t.button_hi } else { t.button });
+    let ink = if fill.is_some() { t.ink_on(ground) } else { t.text };
+    p.rect(r, 3.0, ground, Stroke::new(1.0, t.button_border), StrokeKind::Inside);
     let font = crate::theme::regular(11.0);
     let fitted = crate::name_fit::fit_to(p, text, &font, r.width() - 22.0);
-    p.text(pos2(r.min.x + 6.0, r.center().y), Align2::LEFT_CENTER, fitted, font, t.text);
-    crate::edit_window::arrow(p, pos2(r.max.x - 8.0, r.center().y), true, t.text_dim);
+    p.text(pos2(r.min.x + 6.0, r.center().y), Align2::LEFT_CENTER, fitted, font, ink);
+    crate::edit_window::arrow(p, pos2(r.max.x - 8.0, r.center().y), true, if fill.is_some() { ink } else { t.text_dim });
     crate::widgets::show_focus(p, r, &resp);
     egui::Popup::menu(&resp).show(items);
 }

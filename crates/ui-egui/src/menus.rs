@@ -40,6 +40,83 @@ pub const UI_COMMANDS: &[(&str, &str, &str, Option<&str>)] = &[
     ("studio.automation_view", "Show Automation on Every Track", "", None),
     ("studio.track_zoom", "Height of Every Track", "", None),
     ("studio.editor", "Open a Studio Editor", "", None),
+    ("studio.cycle_move", "Move the Cycle by Its Length", "", None),
+    ("studio.select_track", "Select a Track and Its Regions", "", None),
+    ("studio.nudge_length", "Nudge the Length of Regions", "", None),
+    ("studio.zoom_fit", "Zoom to Fit the Selection, or Back", "", None),
+    ("studio.tracks_step", "Step the Height of Every Track", "", None),
+    ("studio.new_track", "New Track of a Kind", "", None),
+    ("studio.copy_track", "New Track Like the Selected One", "", None),
+    ("studio.delete_unused_tracks", "Delete Unused Tracks", "", None),
+    ("studio.rename_track", "Rename the Selected Track", "", None),
+    ("studio.snap", "Snap to Grid On or Off", "", None),
+    ("studio.library", "Show or Hide the Library", "", None),
+    ("studio.inspector", "Show or Hide the Inspector", "", None),
+    ("studio.toolbar", "Show or Hide the Toolbar", "", None),
+    ("studio.quick_controls", "Show or Hide the Quick Controls", "", None),
+    ("studio.mixer", "Show or Hide the Mixer", "", None),
+    ("studio.editors", "Show or Hide the Editors", "", None),
+    ("studio.piano_roll", "Show or Hide the Piano Roll", "", None),
+    ("studio.step_sequencer", "Show or Hide the Step Sequencer", "", None),
+    ("studio.loop_browser", "Show or Hide the Loop Browser", "", None),
+    ("studio.file_browser", "Show or Hide the File Browser", "", None),
+    ("studio.list_editors", "Show or Hide the List Editors", "", None),
+    ("studio.notes", "Show or Hide the Notes", "", None),
+    ("studio.global_tracks", "Show or Hide the Global Tracks", "", None),
+    ("studio.bar_back", "Back One Bar", "", None),
+    ("studio.bar_forward", "Forward One Bar", "", None),
+    ("studio.bars_back", "Back Eight Bars", "", None),
+    ("studio.bars_forward", "Forward Eight Bars", "", None),
+    ("studio.cycle_back", "Move the Cycle Back by Its Length", "", None),
+    ("studio.cycle_forward", "Move the Cycle Forward by Its Length", "", None),
+    ("studio.tool_pointer", "Use the Pointer Tool", "", None),
+    ("studio.tool_pencil", "Use the Pencil Tool", "", None),
+    ("studio.tool_eraser", "Use the Eraser Tool", "", None),
+    ("studio.tool_text", "Use the Text Tool", "", None),
+    ("studio.tool_scissors", "Use the Scissors Tool", "", None),
+    ("studio.tool_glue", "Use the Glue Tool", "", None),
+    ("studio.tool_mute", "Use the Mute Tool", "", None),
+    ("studio.tool_zoom", "Use the Zoom Tool", "", None),
+    ("studio.tool_fade", "Use the Fade Tool", "", None),
+    ("studio.tool_automation_curve", "Use the Automation Curve Tool", "", None),
+    ("studio.tool_marquee", "Use the Marquee Tool", "", None),
+    ("studio.tool_gain", "Use the Gain Tool", "", None),
+    ("studio.next_region", "Select the Next Region", "", None),
+    ("studio.previous_region", "Select the Previous Region", "", None),
+    ("studio.add_next_region", "Add the Next Region to the Selection", "", None),
+    ("studio.add_previous_region", "Add the Previous Region to the Selection", "", None),
+    ("studio.track_above", "Select the Track Above", "", None),
+    ("studio.track_below", "Select the Track Below", "", None),
+    ("studio.select_following", "Select All Following Regions", "", None),
+    ("studio.select_following_on_track", "Select Following Regions on the Same Track", "", None),
+    ("studio.select_in_cycle", "Select Regions in the Cycle", "", None),
+    ("studio.select_muted", "Select Muted Regions", "", None),
+    ("studio.select_overlapped", "Select Overlapped Regions", "", None),
+    ("studio.select_empty", "Select Empty Regions", "", None),
+    ("studio.select_same_colour", "Select Regions of the Same Color", "", None),
+    ("studio.select_invert", "Invert the Region Selection", "", None),
+    ("studio.nudge_left", "Nudge Regions Left", "", None),
+    ("studio.nudge_right", "Nudge Regions Right", "", None),
+    ("studio.nudge_beat_left", "Nudge Regions Left by a Beat", "", None),
+    ("studio.nudge_beat_right", "Nudge Regions Right by a Beat", "", None),
+    ("studio.nudge_bar_left", "Nudge Regions Left by a Bar", "", None),
+    ("studio.nudge_bar_right", "Nudge Regions Right by a Bar", "", None),
+    ("studio.shorten", "Shorten Regions by a Grid Step", "", None),
+    ("studio.lengthen", "Lengthen Regions by a Grid Step", "", None),
+    ("studio.transpose_up", "Transpose Up a Semitone", "", None),
+    ("studio.transpose_down", "Transpose Down a Semitone", "", None),
+    ("studio.transpose_octave_up", "Transpose Up an Octave", "", None),
+    ("studio.transpose_octave_down", "Transpose Down an Octave", "", None),
+    ("studio.repeat", "Repeat Regions Once", "", None),
+    ("studio.tracks_taller", "Zoom In Vertically", "", None),
+    ("studio.tracks_lower", "Zoom Out Vertically", "", None),
+    ("studio.waveforms_taller", "Taller Waveforms", "", None),
+    ("studio.waveforms_lower", "Lower Waveforms", "", None),
+    ("studio.new_audio_track", "New Audio Track", "", None),
+    ("studio.new_instrument_track", "New Software Instrument Track", "", None),
+    ("studio.new_midi_track", "New MIDI Track", "", None),
+    ("studio.duplicate_track", "New Track with the Same Setup", "", None),
+    ("studio.duplicate_track_content", "New Track with the Same Setup and Content", "", None),
     ("studio.loops", "Loop Browser Filters", "", None),
     ("studio.loops_add_folder", "Add a Loop Folder and Scan It", "", None),
     ("studio.loops_scan", "Scan Loop Folders in the Background", "", None),
@@ -151,6 +228,7 @@ pub fn ui_aliases() -> Vec<(&'static str, &'static str)> {
     v.extend(MENU_WINDOWS.iter().copied());
     v.extend(RULER_ITEMS.iter().copied());
     v.extend(crate::studio::MENU_ITEMS.iter().copied());
+    v.extend(crate::studio::menus::aliases().iter().copied());
     v
 }
 
@@ -301,6 +379,11 @@ fn display_menu_label(path: &str, fallback: &str) -> String {
     soundcraft_engine::feature_names::display_label(fallback).to_string()
 }
 
+/// The menus of the layout that is up.
+pub fn tree_of(app: &SoundApp) -> Vec<MenuNode> {
+    if crate::studio::on(app) { crate::studio::menus::tree(tree()) } else { tree() }
+}
+
 pub fn tree() -> Vec<MenuNode> {
     let mut roots: Vec<MenuNode> = Vec::new();
     let mut processors = std::collections::HashSet::new();
@@ -436,7 +519,7 @@ pub fn menu_bar(app: &mut SoundApp, ui: &mut egui::Ui) {
                 });
                 show_focus(ui.painter(), app_menu.response.rect, &app_menu.response);
                 let extra = ui_aliases();
-                for root in tree() {
+                for root in tree_of(app) {
                     let menu = ui.menu_button(crate::localization::text(&root.label), |ui| {
                         scrolling(ui, |ui| {
                             ui.add_enabled_ui(menu_entries_enabled, |ui| {
@@ -484,16 +567,15 @@ pub fn menu_bar(app: &mut SoundApp, ui: &mut egui::Ui) {
                     });
                     show_focus(ui.painter(), menu.response.rect, &menu.response);
                 }
-                let title = format!(
-                    "{}{}  —  {}",
-                    app.engine.session().name,
-                    if app.engine.is_dirty() { " *" } else { "" },
-                    if app.ui.window == MainWindow::Edit || app.ui.mix_separate {
-                        crate::localization::text("Edit")
-                    } else {
-                        crate::localization::text("Mix")
-                    }
-                );
+                let name = format!("{}{}", app.engine.session().name, if app.engine.is_dirty() { " *" } else { "" });
+                let window = if crate::studio::on(app) {
+                    crate::localization::text("Tracks")
+                } else if app.ui.window == MainWindow::Edit || app.ui.mix_separate {
+                    crate::localization::text("Edit")
+                } else {
+                    crate::localization::text("Mix")
+                };
+                let title = format!("{name}  —  {window}");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(egui::RichText::new(title).color(t.text_dim));
                 });
@@ -683,6 +765,8 @@ pub fn item_state(app: &SoundApp, path: &str, id: Option<&str>) -> (bool, bool) 
             Some(i @ "clip.elastic_properties") => !app.engine.blocked_while_recording(i),
             Some(i)
                 if i.starts_with("window.")
+                    || i.starts_with("studio.")
+                    || i == "ui.layout"
                     || i.starts_with("view.mix_section")
                     || matches!(i, "audiosuite.process" | "ui.dock" | "ui.dock.reset") =>
             {
@@ -705,6 +789,7 @@ fn checked_state(app: &SoundApp, path: &str, id: Option<&str>) -> bool {
     let e = &app.engine.session().edit;
     match id {
         Some("ui.layout") => path.ends_with(app.ui.layout.label()),
+        Some(id) if id.starts_with("studio.") => crate::studio::menus::ticked(app, id),
         Some("window.plugins") => app.ui.show_plugins,
         Some("window.plugin_browser") => app.ui.show_plugin_browser,
         Some("options.loop_playback") => e.loop_playback,

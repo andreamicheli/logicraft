@@ -9,9 +9,18 @@ use soundcraft_model::Clip;
 const RADIUS: f32 = 4.0;
 const NAME_H: f32 = 15.0;
 
-/// The height of the name's strip on a region `h` high: none when the waveform would get no room.
-fn name_height(h: f32) -> f32 {
-    if h >= 36.0 { NAME_H } else { 0.0 }
+/// The height of the name's strip on a region `h` high: none when what is under it would get no room.
+pub(super) fn name_height(h: f32) -> f32 {
+    match h {
+        36.0.. => NAME_H,
+        22.0.. => 12.0,
+        _ => 0.0,
+    }
+}
+
+/// Where a track's automation line runs: under the names of its regions.
+pub(crate) fn line_area(track: &soundcraft_model::Track, lane: Rect) -> Rect {
+    if track.kind.has_playlist() { below_name(lane) } else { lane }
 }
 
 /// The part of the region `r` under its name.
@@ -42,13 +51,13 @@ pub(crate) fn draw_name(app: &SoundApp, painter: &Painter, r: Rect, visible: Rec
         return;
     }
     let t = Tokens::current();
-    let s = app.engine.session();
+    let s = super::gestures::shown(app);
     let outlined = selected && s.edit.selected_clips.contains(&clip.id);
     let color = clip.color.or_else(|| s.find_clip(clip.id).and_then(|(id, _)| s.track(id)).map(|x| x.color)).unwrap_or([128; 3]);
     let c = RegionColours::of(color, selected && !clip.muted);
     let strip = name_height(r.height());
     let p = painter.with_clip_rect(painter.clip_rect().intersect(visible));
-    let bar = r.with_max_y(r.min.y + strip.max(14.0).min(r.height()));
+    let bar = r.with_max_y(r.min.y + if strip > 0.0 { strip } else { r.height().min(14.0) });
     if strip > 0.0 {
         let fill = if clip.muted { t.button } else { c.name };
         let top = CornerRadius { nw: RADIUS as u8, ne: RADIUS as u8, sw: 0, se: 0 };

@@ -23,7 +23,7 @@ use crate::localization::text;
 use crate::shortcuts::{parse, written};
 use craft_keymap::{Binding, Chord, CommandDef, Keymap, Mods, Overrides, Platform, Scope, Scopes};
 use egui::{Key, Modifiers};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -34,6 +34,8 @@ use std::rc::Rc;
 pub struct Rebinds(pub BTreeMap<String, Vec<String>>);
 
 thread_local! {
+    /// Whether the Studio layout is up, whose keys come before the others.
+    static STUDIO: Cell<bool> = const { Cell::new(false) };
     static CURRENT: RefCell<Rc<Rebinds>> = RefCell::new(Rc::new(Rebinds::default()));
 }
 
@@ -47,6 +49,11 @@ pub fn sync(rebinds: &Rebinds) {
     });
 }
 
+/// Whether the Studio layout is up, on this thread: its keys are then the defaults.
+pub fn sync_layout(studio: bool) {
+    STUDIO.set(studio);
+}
+
 fn current() -> Rc<Rebinds> {
     CURRENT.with(|c| Rc::clone(&c.borrow()))
 }
@@ -55,19 +62,28 @@ fn current() -> Rc<Rebinds> {
 pub fn commands() -> impl Iterator<Item = (&'static str, &'static str, String, Option<&'static str>)> {
     let engine = soundcraft_engine::command_specs().iter().map(|c| (c.id, c.label, c.menu.join(" > "), c.shortcut));
     let windows = crate::menus::UI_COMMANDS.iter().map(|c| (c.0, c.1, if c.2.is_empty() { window_menu(c.0) } else { c.2.to_string() }, c.3));
-    engine.chain(windows)
+    engine.chain(windows).map(|(id, label, menu, default)| (id, label, menu, in_layout(id, default)))
 }
 
 /// The menu a window command is in when its own entry names none: the path of its menu item
 /// without the item.
 fn window_menu(id: &str) -> String {
     let item = crate::menus::MENU_WINDOWS.iter().find(|(_, command)| *command == id);
-    item.and_then(|(path, _)| path.rsplit_once(" > ")).map(|(menu, _)| menu.to_owned()).unwrap_or_default()
+    let menu = item.and_then(|(path, _)| path.rsplit_once(" > ")).map(|(menu, _)| menu.to_owned());
+    menu.unwrap_or_else(|| if id.starts_with("studio.") { "Studio".to_owned() } else { String::new() })
+}
+
+/// The default keys of `id` in the layout that is up: the Studio layout has keys of its own, and a command whose keys
+/// they take has none there.
+fn in_layout(id: &str, default: Option<&'static str>) -> Option<&'static str> {
+    if STUDIO.get() { crate::studio::keys::default_of(id, default) } else { default }
 }
 
 /// The shortcut a command has before any change.
 pub fn default_of(id: &str) -> Option<&'static str> {
-    soundcraft_engine::find_command(id).map_or_else(|| crate::menus::UI_COMMANDS.iter().find(|c| c.0 == id).and_then(|c| c.3), |c| c.shortcut)
+    let default =
+        soundcraft_engine::find_command(id).map_or_else(|| crate::menus::UI_COMMANDS.iter().find(|c| c.0 == id).and_then(|c| c.3), |c| c.shortcut);
+    in_layout(id, default)
 }
 
 /// The defaults that stand for several keys, which [`parse`] cannot read, and those keys. "Period + n + Period" is not
@@ -114,6 +130,11 @@ fn needs_value(id: &str) -> bool {
                 | "studio.locate"
                 | "studio.tool"
                 | "studio.track_zoom"
+                | "studio.cycle_move"
+                | "studio.select_track"
+                | "studio.nudge_length"
+                | "studio.tracks_step"
+                | "studio.new_track"
                 | "ui.dock"
                 | "ui.shortcut"
                 | "window.plugin"

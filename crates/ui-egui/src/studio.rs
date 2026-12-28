@@ -4,18 +4,23 @@
 //! visibility in [`StudioState`], and draws the edges between them. `docs/studio/architecture.md` says which file owns
 //! what and how to add a pane, a command or a key.
 
-mod arrange;
+pub(crate) mod actions;
+pub(crate) mod arrange;
+mod automation;
 mod bottom;
 pub(crate) mod commands;
 mod control_bar;
 mod controls;
 pub(crate) mod cycle;
 mod editors;
+pub(crate) mod gestures;
 mod icons;
 mod inspector;
 pub mod keys;
+pub(crate) mod lanes;
 mod library;
 pub(crate) mod loop_browser;
+pub(crate) mod menus;
 mod midifx_ui;
 mod mixer;
 mod piano_roll;
@@ -25,14 +30,18 @@ pub(crate) mod regions;
 mod right;
 mod state;
 mod step_sequencer;
-mod strip;
+pub(crate) mod tools;
 pub(crate) mod track_header;
+pub(crate) use piano_roll::take_key as piano_roll_take_key;
+mod strip;
 mod track_icons;
 mod track_inspector;
 mod value;
 pub(crate) use step_sequencer::has_keyboard as step_sequencer_has_keyboard;
 
+pub use gestures::Drag;
 pub use state::{Bottom, Edge, LayoutStyle, Pane, Right, StudioState};
+pub use tools::ArrangeTool;
 
 use crate::theme::Tokens;
 use crate::{MainWindow, SoundApp};
@@ -84,10 +93,10 @@ pub(crate) fn follow(app: &mut SoundApp) {
     // later, from a menu or a key, is taken over.
     let (document, tool) = (app.doc_epoch, app.engine.session().edit.tool);
     match app.ui.studio.tool_seen {
-        Some((seen, before)) if seen == document && before != tool => app.ui.studio.tool = tool,
+        Some((seen, before)) if seen == document && before != tool => app.ui.studio.tool = ArrangeTool::of_engine(tool),
         Some((seen, _)) if seen == document => {}
-        _ if app.ui.studio.tool != tool => {
-            let _ = app.run("edit.tool", json!({"tool": app.ui.studio.tool.id()}));
+        _ if app.ui.studio.tool.engine() != tool => {
+            let _ = app.run("edit.tool", json!({"tool": app.ui.studio.tool.engine().id()}));
         }
         _ => {}
     }

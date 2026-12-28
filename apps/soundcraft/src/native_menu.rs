@@ -27,6 +27,7 @@ use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplication, NSEventModifierFlags, NSEventType, NSPasteboard};
 use objc2_foundation::NSString;
 use soundcraft_ui_egui::menus::dynamic::{self, Action, Contents, Entry};
+use soundcraft_ui_egui::studio::LayoutStyle;
 use soundcraft_ui_egui::{SoundApp, keymap, menus, shortcuts};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
@@ -135,6 +136,8 @@ pub struct NativeMenu {
     acted: bool,
     /// The person's shortcuts the items show.
     shortcuts: keymap::Rebinds,
+    /// The layout whose menus these are.
+    layout: LayoutStyle,
     ctx: egui::Context,
     /// Key equivalents for a window other than the main one; see [`OtherViewports`].
     others: Arc<OtherViewports>,
@@ -229,6 +232,11 @@ const SYNC_EVERY: std::time::Duration = std::time::Duration::from_millis(250);
 /// and selecting all of it.
 const TEXT_EDIT: [&str; 6] = ["edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.select_all"];
 
+/// Whether `menu` is `parent`, or holds it at some depth.
+fn within(menu: &Submenu, parent: &Submenu) -> bool {
+    menu.id() == parent.id() || menu.items().iter().filter_map(|item| item.as_submenu()).any(|child| within(child, parent))
+}
+
 impl NativeMenu {
     /// Called on the UI thread after eframe has created NSApplication. `others` is the queue that
     /// eframe's viewport hook reads for the other windows; install the same one in
@@ -249,6 +257,7 @@ impl NativeMenu {
             label_copy: false,
             acted: false,
             shortcuts: app.ui.shortcuts.clone(),
+            layout: app.ui.layout,
             ctx: ctx.clone(),
             others,
         };
@@ -267,11 +276,7 @@ impl NativeMenu {
         app_menu.append(&PredefinedMenuItem::separator())?;
         native.add_item(app, &app_menu, "Quit SoundCraft", "", Some("app.quit".into()))?;
         native.menu.append(&app_menu)?;
-        let aliases = menus::ui_aliases();
-        for root in menus::tree() {
-            let submenu = native.add_branch(app, &root, &aliases)?;
-            native.menu.append(&submenu)?;
-        }
+        native.add_menus(app)?;
         native.menu.init_for_nsapp();
         let ctx = ctx.clone();
         MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
@@ -296,6 +301,30 @@ impl NativeMenu {
             }
         }));
         Ok(native)
+    }
+
+    /// Append the menus of the layout that is up, after the app's own menu.
+    fn add_menus(&mut self, app: &SoundApp) -> muda::Result<()> {
+        self.layout = app.ui.layout;
+        // The items show the layout's keys, which the shortcuts learn only when they first handle one.
+        keymap::sync_layout(self.layout == LayoutStyle::Studio);
+        let aliases = menus::ui_aliases();
+        for root in menus::tree_of(app) {
+            let submenu = self.add_branch(app, &root, &aliases)?;
+            self.menu.append(&submenu)?;
+        }
+        Ok(())
+    }
+
+    /// Put the menus of the other layout in the place of these.
+    fn change_layout(&mut self, app: &SoundApp) -> muda::Result<()> {
+        for menu in self.menu.items().iter().skip(1).filter_map(|item| item.as_submenu()) {
+            self.menu.remove(menu)?;
+            // The entries of the app's own menu stay.
+            self.entries.retain(|e| !within(menu, &e.parent));
+        }
+        self.dynamic.clear();
+        self.add_menus(app)
     }
 
     fn add_branch(&mut self, app: &SoundApp, node: &menus::MenuNode, aliases: &[(&str, &str)]) -> muda::Result<Submenu> {
@@ -430,6 +459,11 @@ impl NativeMenu {
             return;
         }
         self.last_sync = Some(now);
+        if self.layout != app.ui.layout
+            && let Err(e) = self.change_layout(app)
+        {
+            log::warn!("menu bar: {e}");
+        }
         if self.shortcuts != app.ui.shortcuts {
             self.shortcuts = app.ui.shortcuts.clone();
             for entry in &mut self.entries {
