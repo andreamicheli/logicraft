@@ -36,7 +36,7 @@ brackets is reached like this:
 | Shift-Space | Play the selection | `transport.play_selection` |
 | R | Record | `transport.record` |
 | Shift-R | Keep what was just played | `event.retrospective_record` |
-| Return | To the start | `transport.rtz` |
+| Return | To the start; on a cell of the [Clip Grid](clip-grid.md), the selected cells | `transport.rtz`, `grid.trigger` |
 | `,` / `.` | Back / forward one bar | `studio.bar_back`, `studio.bar_forward` |
 | Shift-`,` / Shift-`.` | Back / forward eight bars | `studio.bars_back`, `studio.bars_forward` |
 | C | Cycle on or off | `studio.cycle` |

@@ -305,3 +305,62 @@ fn several_loops_fill_a_scene_with_a_track_for_each() {
     run(&mut e, "edit.undo", json!({}));
     assert_eq!(e.session().tracks.len(), before, "one step");
 }
+
+#[test]
+fn a_cell_pastes_as_a_region_and_a_region_as_a_cell() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut e, [(audio, cell), (keys, notes)]) = grid(dir.path());
+    let track = |e: &Engine, t: u64| e.session().track(soundcraft_model::TrackId(t)).unwrap().clone();
+    // A cell, cut, comes back with its settings.
+    run(&mut e, "grid.cell_set", json!({"cell": cell, "mode": "retrigger"}));
+    run(&mut e, "grid.cut", json!({"cell": cell}));
+    assert!(soundcraft_engine::grid::cell_in(&track(&e, audio), 1).is_none());
+    run(&mut e, "grid.paste", json!({"track": audio, "scene": 3}));
+    let put = soundcraft_engine::grid::cell_in(&track(&e, audio), 3).map(|(_, cell)| cell).unwrap();
+    assert_eq!(put.mode, soundcraft_mix::PlayMode::Retrigger);
+    // It is a region of one round in the tracks area, in another session, too.
+    let mut other = Engine::default();
+    let there = other.execute("track.new", &json!({"kind": "audio", "format": "stereo"})).unwrap()["tracks"][0].as_u64().unwrap();
+    other.clipboard = e.clipboard.clone();
+    for (e, t) in [(&mut e, audio), (&mut other, there)] {
+        let before = track(e, t).clips().len();
+        run(e, "edit.paste", json!({"tracks": [t], "at": 4 * BAR}));
+        let made = track(e, t);
+        assert_eq!(made.clips().len(), before + 1);
+        let region = made.clips().iter().find(|c| c.start == 4 * BAR).unwrap();
+        assert!((region.length - put.length * 25).abs() <= 1, "as long as the cell: {}", region.length);
+        assert!(soundcraft_mix::Cell::of(&region.extensions).is_none());
+    }
+    // Two regions go into two scenes, and what a track can't play is refused.
+    run(&mut e, "grid.copy", json!({"cell": notes}));
+    let (free, end) = (20 * BAR, 24 * BAR);
+    for at in [free, free + 2 * BAR] {
+        run(&mut e, "edit.paste", json!({"tracks": [keys], "at": at}));
+    }
+    run(&mut e, "edit.copy", json!({"tracks": [keys], "start": free, "end": end}));
+    let made = run(&mut e, "grid.paste", json!({"track": keys, "scene": 4}));
+    assert_eq!(made["cells"].as_array().unwrap().len(), 2);
+    assert!([4, 5].iter().all(|scene| soundcraft_engine::grid::cell_in(&track(&e, keys), *scene).is_some()));
+    assert!(e.execute("grid.paste", &json!({"track": audio, "scene": 4})).is_err());
+}
+
+#[test]
+fn a_frozen_track_starts_no_cells_and_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut e, [(audio, cell), (keys, _)]) = grid(dir.path());
+    e.grid_feed().attach(true);
+    run(&mut e, "grid.cell_to_tracks", json!({"cell": cell, "at": 0}));
+    // A track with cells can't be frozen any more; an older session can hold one that was.
+    let cells = e.session().track(TrackId(audio)).unwrap().playlists.clone();
+    run(&mut e, "grid.cell_clear", json!({"cell": cell}));
+    run(&mut e, "track.freeze", json!({"tracks": [audio], "value": true}));
+    e.session_mut().track_mut(TrackId(audio)).unwrap().playlists = cells;
+    let refused = e.execute("grid.launch", &json!({"cell": cell})).unwrap_err().to_string();
+    assert!(refused.contains("frozen"), "{refused}");
+    // A scene starts the others.
+    let made = run(&mut e, "grid.launch_scene", json!({"scene": 1}));
+    assert!(made["started"] == 1 && made["frozen"].as_array().unwrap().len() == 1, "{made}, {keys}");
+    let path = dir.path().join("out.wav");
+    let offline = json!({"path": path, "start": 0, "end": BAR, "launches": [{"cell": cell}]});
+    assert!(e.execute("grid.render", &offline).is_err());
+}

@@ -229,6 +229,13 @@ pub(super) fn region_items(app: &mut SoundApp, ui: &mut Ui) {
                 run(app, "take.pack", json!({}));
                 ui.close();
             }
+            let stack = egui::Button::new(crate::localization::text("Stack as Takes"));
+            let hint = crate::localization::text("Moves the selected regions on top of each other, each a take of one take folder");
+            if ui.add_enabled(can, stack).on_hover_text(hint).clicked() {
+                let takes: Vec<_> = app.engine.session().edit.selected_clips.iter().map(|c| json!({"clip": c.0})).collect();
+                run(app, "take.add", json!({ "takes": takes }));
+                ui.close();
+            }
             preferences(app, ui);
         }
     }

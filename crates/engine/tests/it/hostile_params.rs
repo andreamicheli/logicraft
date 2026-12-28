@@ -86,6 +86,12 @@ fn hostile_value() -> impl Strategy<Value = Value> {
     ]
 }
 
+/// Those of `params` that `id` takes: with any other it is refused before it looks at the values.
+pub fn taken(id: &str, params: &Value) -> Value {
+    let takes = |k: &str, v: &Value| soundcraft_engine::cmd::check_params(id, &json!({ k: v })).is_ok();
+    Value::Object(params.as_object().into_iter().flatten().filter(|(k, v)| takes(k, v)).map(|(k, v)| (k.clone(), v.clone())).collect())
+}
+
 proptest! {
     #![proptest_config(ProptestConfig { cases: 6, .. ProptestConfig::default() })]
     #[test]
@@ -100,6 +106,7 @@ proptest! {
             if spec.params.contains("path") || spec.params.contains("dir") || spec.id == "app.quit" {
                 continue;
             }
+            let params = taken(spec.id, &params);
             let mut e = soundcraft_engine::demo::demo_engine();
             let _ = e.execute("edit.select", &json!({"tracks": ["Kick", "Keys"], "start": 100_000, "end": 600_000}));
             if let Err(soundcraft_engine::EngineError::Internal(id, msg)) = e.execute(spec.id, &params) {

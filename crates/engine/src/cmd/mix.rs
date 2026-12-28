@@ -19,7 +19,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Set Volume",
             [],
             None,
-            "{tracks?, db: -144..12 | delta_db, group_from_db?: displayed level for one absolute target, group_levels?: [{track, db: the level a member of its group moves from}] (one target only)}",
+            "{tracks?, db: -144..12 | delta_db?, group_from_db?: displayed level for one absolute target, group_levels?: [{track, db: the level a member of its group moves from}] (one target only)}",
             has_selection,
             volume
         ),
@@ -31,7 +31,7 @@ pub fn specs() -> Vec<CommandSpec> {
             |s, t, v| set_grouped(s, t, "mute", |tr| tr.mixer.mute = v),
             |tr| tr.mixer.mute
         )),
-        cmd!("mix.solo", "Solo", [], Some("Shift+S"), "{tracks?, value?: bool, exclusive?: bool}", has_selection, solo),
+        cmd!("mix.solo", "Solo", [], Some("Shift+S"), "{tracks?, value?: bool, exclusive?: bool, follow_groups?: true}", has_selection, solo),
         cmd!("mix.solo_safe", "Solo Safe", [], None, "{tracks?, value?: bool}", has_selection, |e, p| toggle(
             e,
             p,
@@ -280,19 +280,31 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!("automation.thin", "Thin", ["Edit", "Automation"], Some("Cmd+Alt+T"), "{tracks?, tolerance?: 0.1}", has_selection, |e, p| thin(
             e, p, false
         )),
-        cmd!("automation.thin_all", "Thin All", ["Edit", "Automation"], None, "{tolerance?: 0.1}", has_tracks, |e, p| thin(e, p, true)),
-        cmd!("automation.write_to_current", "Write to Current", ["Edit", "Automation"], Some("Cmd+/"), "{tracks?}", has_range, |e, p| write_current(
-            e, p, false
-        )),
-        cmd!("automation.write_to_all", "Write to All Enabled", ["Edit", "Automation"], Some("Cmd+Alt+/"), "{tracks?}", has_range, |e, p| {
-            write_current(e, p, true)
-        }),
+        cmd!("automation.thin_all", "Thin All", ["Edit", "Automation"], None, "{tolerance?: 0.1, tracks?}", has_tracks, |e, p| thin(e, p, true)),
+        cmd!(
+            "automation.write_to_current",
+            "Write to Current",
+            ["Edit", "Automation"],
+            Some("Cmd+/"),
+            "{tracks?, start?, end?}",
+            has_range,
+            |e, p| write_current(e, p, false)
+        ),
+        cmd!(
+            "automation.write_to_all",
+            "Write to All Enabled",
+            ["Edit", "Automation"],
+            Some("Cmd+Alt+/"),
+            "{tracks?, start?, end?}",
+            has_range,
+            |e, p| { write_current(e, p, true) }
+        ),
         cmd!(
             "automation.volume_to_clip_gain",
             "Convert Volume Automation to Clip Gain",
             ["Edit", "Automation"],
             None,
-            "{tracks?} — only audio tracks, as other clips don't play clip gain",
+            "{tracks?, start?, end?} — only audio tracks, as other clips don't play clip gain",
             has_range,
             vol_to_clip_gain
         ),
@@ -301,7 +313,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Convert Clip Gain to Volume Automation",
             ["Edit", "Automation"],
             None,
-            "{tracks?} — what the volume can't play, over 12 dB, stays as clip gain; only audio tracks, as other clips don't play clip gain; refused for a track in Off or Write, which doesn't play its volume automation",
+            "{tracks?, start?, end?} — what the volume can't play, over 12 dB, stays as clip gain; only audio tracks, as other clips don't play clip gain; refused for a track in Off or Write, which doesn't play its volume automation",
             has_range,
             clip_gain_to_vol
         ),
@@ -743,6 +755,7 @@ fn pan(e: &mut Engine, p: &Value) -> Result<Value> {
 fn solo(e: &mut Engine, p: &Value) -> Result<Value> {
     let tracks = tracks_required(e, "mix.solo", p)?;
     let exclusive = bool_or(p, "exclusive", e.session().edit.solo_mode.contains("xor"));
+    let follow_groups = p.get("follow_groups").is_none() || super::flag_param(p, "mix.solo", "follow_groups")?;
     let s = e.session_mut();
     let v = p.get("value").and_then(Value::as_bool).unwrap_or_else(|| !tracks.iter().all(|t| s.track(*t).is_some_and(|tr| tr.mixer.solo)));
     if exclusive && v {
@@ -751,7 +764,11 @@ fn solo(e: &mut Engine, p: &Value) -> Result<Value> {
         }
     }
     for t in &tracks {
-        set_grouped(s, *t, "solo", |tr| tr.mixer.solo = v);
+        if follow_groups {
+            set_grouped(s, *t, "solo", |tr| tr.mixer.solo = v);
+        } else if let Some(tr) = s.track_mut(*t) {
+            tr.mixer.solo = v;
+        }
     }
     Ok(json!({"value": v}))
 }

@@ -5319,7 +5319,7 @@ mod tests {
         for (id, left) in [("edit.undo", 0), ("track.delete", 1)] {
             let (mut app, track, dir) = app_in_a_packet_tail("tail-edit");
             feed_packet(&app);
-            app.run(id, json!({"tracks": [track.0]})).unwrap();
+            app.run(id, if id == "track.delete" { json!({"tracks": [track.0]}) } else { json!({}) }).unwrap();
             finish_tail(&mut app);
             if id == "track.delete" {
                 app.run("edit.undo", json!({})).unwrap();

@@ -73,7 +73,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Set Cell Properties",
             [],
             None,
-            "{cell?/cells?, loop?, length?: ticks, bars?: length in bars, start?: ticks, quantize?: as grid.set_quantize or global, mode?: start_stop|momentary|retrigger, from?: start|stop_position|playing_position, follow_tempo?: bool (audio: fitted to the tempo again when it changes), then?: nothing|next|previous|first|random|again|stop (what the track plays after `after` bars of it), after?: 1..256 (4)}",
+            "{cell? | cells? | track?, scene?, loop?, length?: ticks, bars?: length in bars, start?: ticks, quantize?: as grid.set_quantize or global, mode?: start_stop|momentary|retrigger, from?: start|stop_position|playing_position, follow_tempo?: bool (audio: fitted to the tempo again when it changes), then?: nothing|next|previous|first|random|again|stop (what the track plays after `after` bars of it), after?: 1..256 (4)}",
             always,
             cell_set
         ),
@@ -86,7 +86,7 @@ pub fn specs() -> Vec<CommandSpec> {
             always,
             cell_move
         ),
-        cmd!("grid.cell_clear", "Delete Cell", [], None, "{cell?/cells?}", always, cell_clear),
+        cmd!("grid.cell_clear", "Delete Cell", [], None, "{cell? | cells? | track?, scene?}", always, cell_clear),
         cmd!(
             "grid.cell_to_tracks",
             "Copy Cell to Tracks",
@@ -97,13 +97,13 @@ pub fn specs() -> Vec<CommandSpec> {
             to_tracks
         ),
         cmd!(live "grid.launch", "Start Cell", [], None, "{cell | track and scene, quantize?: the cell's own} — starts playback when stopped", always, launch),
-        cmd!(live "grid.trigger", "Trigger Cell", [], None, "{cell, down?: true (false lets it go)} — as its play mode says", always, trigger),
+        cmd!(live "grid.trigger", "Trigger Cell", [], None, "{cell | cells | track, scene, down?: true (false lets them go), quantize?: the cell's own} — as the play mode of each says → {cell: the first, starts, stops: whether any does}", always, trigger),
         cmd!(
             live "grid.launch_scene",
             "Start Scene",
             [],
             None,
-            "{scene: id or name, quantize?, stop_others?: true (tracks without a cell there stop theirs)} → {started}",
+            "{scene: id or name, quantize?, stop_others?: true (tracks without a cell there stop theirs)} → {started, frozen: names of the tracks whose cell stayed off, as they are frozen}",
             always,
             launch_scene
         ),
@@ -141,7 +141,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Render Clip Grid",
             [],
             None,
-            "{path: WAV file, start?, end, launches: [{at?: position (start), cell | scene, track?, action?: launch|stop|cells|regions, quantize?}]} — plays the grid offline over the tracks area → {frames, peak, events: [{at, track, event, cell?}]}",
+            "{path: WAV file, start?, end, launches: [{at?: position (start), cell | scene, track?, action?: launch|stop|cells|regions, quantize?}], replace?: false (write over a file that is there)} — plays the grid offline over the tracks area → {frames, peak, events: [{at, track, event, cell?}]}",
             always,
             render
         ),
@@ -170,7 +170,7 @@ pub(super) fn scene_param(s: &Session, cmd: &str, p: &Value) -> Result<Option<u6
     found.map(|x| Some(x.id)).ok_or_else(|| bad(cmd, format!("no scene {v}")))
 }
 
-fn scene_required(s: &Session, cmd: &str, p: &Value) -> Result<u64> {
+pub(super) fn scene_required(s: &Session, cmd: &str, p: &Value) -> Result<u64> {
     scene_param(s, cmd, p)?.ok_or_else(|| bad(cmd, "`scene` required"))
 }
 
@@ -179,7 +179,7 @@ fn id_param(p: &Value) -> Option<ClipId> {
 }
 
 /// The cell `p` names by its id, or by its track and scene.
-fn cell_param(e: &Engine, cmd: &str, p: &Value) -> Result<ClipId> {
+pub(super) fn cell_param(e: &Engine, cmd: &str, p: &Value) -> Result<ClipId> {
     let s = e.session();
     if let Some(id) = id_param(p) {
         return cell(s, id).map(|(_, c, _)| c.id).ok_or_else(|| bad(cmd, format!("no cell {}", id.0)));
@@ -375,7 +375,12 @@ fn cell_new(e: &mut Engine, p: &Value) -> Result<Value> {
 }
 
 /// The region that `make` puts on a track of its own, which goes again. Without `kind`, `make` adds that track.
-fn aside(e: &mut Engine, make: impl FnOnce(&mut Engine, Option<TrackId>) -> Result<Value>, kind: Option<TrackKind>, name: &str) -> Result<Clip> {
+pub(super) fn aside(
+    e: &mut Engine,
+    make: impl FnOnce(&mut Engine, Option<TrackId>) -> Result<Value>,
+    kind: Option<TrackKind>,
+    name: &str,
+) -> Result<Clip> {
     let edit = e.session().edit.clone();
     let track = kind.map(|kind| e.session_mut().add_track(kind, ChannelFormat::Stereo, None));
     let made = make(e, track)?;
@@ -585,11 +590,23 @@ fn to_tracks(e: &mut Engine, p: &Value) -> Result<Value> {
 
 // ---- playing -------------------------------------------------------------------------------
 
+/// A frozen track plays its render whatever the grid says, so its cells stay as they are. It can go back to its regions.
+fn off_frozen(s: &Session, ask: &GridAsk) -> Option<String> {
+    let (GridAsk::Launch { track, .. } | GridAsk::Stop { track, .. } | GridAsk::Cells { track, .. }) = ask else { return None };
+    s.track(*track).filter(|t| t.freeze().is_some()).map(|t| t.name.clone())
+}
+
+fn refuse_frozen(s: &Session, cmd: &str, asks: &[GridAsk]) -> Result<()> {
+    let name = asks.iter().find_map(|a| off_frozen(s, a));
+    name.map_or(Ok(()), |name| Err(bad(cmd, format!("`{name}` is frozen, so its cells can't play. Unfreeze it first."))))
+}
+
 /// Asks the player, which must be there.
 fn ask(e: &mut Engine, cmd: &str, asks: &[GridAsk]) -> Result<()> {
     if !e.grid_feed().attached() {
         return Err(bad(cmd, "nothing plays the grid here: it needs the app's audio engine, or grid.render"));
     }
+    refuse_frozen(e.session(), cmd, asks)?;
     for ask in asks {
         if let GridAsk::Launch { cell: id, .. } = ask
             && let Some((_, clip, _)) = cell(e.session(), *id)
@@ -628,24 +645,34 @@ fn launch(e: &mut Engine, p: &Value) -> Result<Value> {
 
 fn trigger(e: &mut Engine, p: &Value) -> Result<Value> {
     const CMD: &str = "grid.trigger";
-    let id = cell_param(e, CMD, p)?;
+    let ids = cells_param(e, CMD, p)?;
     let down = p.get("down").and_then(Value::as_bool).unwrap_or(true);
-    let (track, _, settings) = cell(e.session(), id).ok_or_else(|| bad(CMD, "no cell there"))?;
+    let (mut asks, mut starts) = (Vec::new(), 0);
+    for id in &ids {
+        let found = triggered(e, CMD, p, *id, down)?;
+        starts += usize::from(matches!(found, Some(GridAsk::Launch { .. })));
+        asks.extend(found);
+    }
+    ask(e, CMD, &asks)?;
+    Ok(json!({"cell": ids.first(), "starts": starts > 0, "stops": asks.len() > starts}))
+}
+
+/// What pressing a cell, or letting it go, asks for.
+fn triggered(e: &Engine, cmd: &str, p: &Value, id: ClipId, down: bool) -> Result<Option<GridAsk>> {
+    let (track, _, settings) = cell(e.session(), id).ok_or_else(|| bad(cmd, "no cell there"))?;
     let state = e.grid_feed().track(track).unwrap_or_default();
     // A cell that waits for Play starts it.
     let waits = state.queued == Some(id) && e.transport.playing;
     let plays = state.playing == Some(id) && state.queued.is_none() && !state.stopping;
-    let quantize = when(e, CMD, p)?;
+    let quantize = when(e, cmd, p)?;
     let start = GridAsk::Launch { track, cell: id, quantize };
     let end = if waits && state.playing.is_none() { GridAsk::Cancel { track } } else { GridAsk::Stop { track, quantize } };
-    let ask_for = match (settings.mode, down) {
+    Ok(match (settings.mode, down) {
         (PlayMode::StartStop, true) if waits || plays => Some(end),
         (PlayMode::Momentary, false) if waits || state.playing == Some(id) => Some(end),
         (_, true) => Some(start),
         (_, false) => None,
-    };
-    ask(e, CMD, ask_for.as_slice())?;
-    Ok(json!({"cell": id, "starts": ask_for == Some(start), "stops": ask_for == Some(end)}))
+    })
 }
 
 fn launch_scene(e: &mut Engine, p: &Value) -> Result<Value> {
@@ -653,10 +680,15 @@ fn launch_scene(e: &mut Engine, p: &Value) -> Result<Value> {
     let scene = scene_required(e.session(), CMD, p)?;
     let quantize = when(e, CMD, p)?;
     let stop_others = p.get("stop_others").and_then(Value::as_bool).unwrap_or(true);
-    let asks = scene_asks(e, scene, quantize, stop_others);
+    let (frozen, asks): (Vec<GridAsk>, Vec<GridAsk>) =
+        scene_asks(e, scene, quantize, stop_others).into_iter().partition(|a| off_frozen(e.session(), a).is_some());
     ask(e, CMD, &asks)?;
-    let started = asks.iter().filter(|a| matches!(a, GridAsk::Launch { .. })).count();
-    Ok(json!({"started": started}))
+    let starts = |a: &&GridAsk| matches!(a, GridAsk::Launch { .. });
+    let left: Vec<String> = frozen.iter().filter(starts).filter_map(|a| off_frozen(e.session(), a)).collect();
+    if !left.is_empty() {
+        e.message(format!("Frozen, so their cells didn't start: {}", left.join(", ")));
+    }
+    Ok(json!({"started": asks.iter().filter(starts).count(), "frozen": left}))
 }
 
 fn scene_asks(e: &Engine, scene: u64, quantize: Quantize, stop_others: bool) -> Vec<GridAsk> {
@@ -679,7 +711,8 @@ fn stop(e: &mut Engine, p: &Value) -> Result<Value> {
 fn stop_all(e: &mut Engine, p: &Value) -> Result<Value> {
     const CMD: &str = "grid.stop_all";
     let quantize = quantize_param(CMD, p)?.unwrap_or_default();
-    let asks: Vec<GridAsk> = e.session().tracks.iter().filter(|t| has_cells(t.kind)).map(|t| GridAsk::Stop { track: t.id, quantize }).collect();
+    let asks: Vec<GridAsk> =
+        e.session().tracks.iter().filter(|t| has_cells(t.kind) && t.freeze().is_none()).map(|t| GridAsk::Stop { track: t.id, quantize }).collect();
     ask(e, CMD, &asks)?;
     Ok(json!({}))
 }
@@ -699,7 +732,7 @@ fn activate(e: &mut Engine, p: &Value) -> Result<Value> {
     let on = |e: &Engine, t: TrackId| e.grid_feed().track(t).is_some_and(|x| x.cells);
     let tracks: Vec<TrackId> = match track_param(e, CMD, p, "track")? {
         Some(t) => vec![t],
-        None => e.session().tracks.iter().filter(|t| on(e, t.id) || cells(t).next().is_some()).map(|t| t.id).collect(),
+        None => e.session().tracks.iter().filter(|t| on(e, t.id) || cells(t).next().is_some() && t.freeze().is_none()).map(|t| t.id).collect(),
     };
     let plays = plays_param(CMD, p)?.unwrap_or(!tracks.iter().any(|t| on(e, *t)));
     let to = |track| if plays { GridAsk::Cells { track, quantize } } else { GridAsk::Regions { track, quantize } };
@@ -779,6 +812,9 @@ pub(super) fn script(e: &Engine, cmd: &str, p: &Value, start: Samples) -> Result
             "regions" => one(|track, quantize| GridAsk::Regions { track, quantize }),
             other => return Err(bad(cmd, format!("no action `{other}`"))),
         };
+        // One that isn't asked to play anything goes on.
+        let asks: Vec<GridAsk> = asks.into_iter().filter(|a| !matches!(a, GridAsk::Stop { .. }) || off_frozen(s, a).is_none()).collect();
+        refuse_frozen(s, cmd, &asks)?;
         out.extend(asks.into_iter().map(|a| (at, a)));
     }
     out.sort_by_key(|(at, _)| *at);
@@ -817,6 +853,7 @@ fn render(e: &mut Engine, p: &Value) -> Result<Value> {
     const CMD: &str = "grid.render";
     let path = str_param(p, "path").filter(|s| !s.is_empty()).ok_or_else(|| bad(CMD, "`path` required"))?;
     io::check_export_target(path)?;
+    super::file::refuse_replacing(e, CMD, std::path::Path::new(path), p)?;
     let mut channels: Vec<Vec<f32>> = Vec::new();
     let (_, events) = play(e, CMD, p, |chunk, n| {
         channels.resize_with(chunk.len(), Vec::new);

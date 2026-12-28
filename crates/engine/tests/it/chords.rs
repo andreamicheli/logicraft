@@ -85,7 +85,7 @@ fn chords_move_with_the_songs_sections() {
     for (bar, symbol) in ["C", "F", "G"].into_iter().enumerate() {
         run(&mut e, "chords.add", json!({"symbol": symbol, "bar": bar + 1}));
     }
-    run(&mut e, "track.new", json!({"type": "audio"}));
+    run(&mut e, "track.new", json!({"kind": "audio"}));
     let bar = |e: &Engine, n: i64| e.session().tempo.tick_to_samples(e.session().tempo.bar_start_tick(n), e.session().sample_rate);
     let track = |e: &mut Engine| {
         let got = run(e, "chords.get", json!({}));

@@ -91,8 +91,11 @@ fn a_start_trim_keeps_the_performance_where_it_was_played() {
     for (command, mut params, mode) in cases {
         let (mut e, track, id) = quantized_take(&[(60, 20), (62, 1900), (64, 2900)]);
         e.session_mut().edit.edit_mode = mode;
-        params["tracks"] = json!([track]);
-        params["clip"] = json!(id);
+        if command == "edit.trim_clip" {
+            params["clip"] = json!(id);
+        } else {
+            params["tracks"] = json!([track]);
+        }
         e.execute(command, &params).unwrap();
         restore(&mut e, &[id]);
         let moved = if mode == EditMode::Shuffle { 960 } else { 0 };

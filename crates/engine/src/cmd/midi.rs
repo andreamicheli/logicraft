@@ -16,7 +16,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "New MIDI Clip",
             ["Clip"],
             None,
-            "{track, start?, end?|length?, name?, notes?: [{pitch, start_ticks?: 0, length_ticks?: 480, velocity?: 100, channel?: 0}]} (default: the edit selection, or 1 bar; 960 ticks per quarter note, from the start of the clip) → {clip, start, end}",
+            "{track, start?, end? | length?, name?, notes?: [{pitch, start_ticks?: 0, length_ticks?: 480, velocity?: 100, channel?: 0}]} (default: the edit selection, or 1 bar; 960 ticks per quarter note, from the start of the clip) → {clip, start, end}",
             has_tracks,
             new_clip
         ),
@@ -2071,11 +2071,13 @@ mod tests {
     #[test]
     fn aftertouch_two_notes_share_stays_when_one_of_them_leaves_the_key() {
         for (pressed, released) in [(200, 480), (200, 580)] {
-            for command in ["midi.notes_move", "midi.notes_set"] {
+            for (command, up) in [("midi.notes_move", json!({"semitones": 2})), ("midi.notes_set", json!({"pitch": 62}))] {
                 let (mut e, clip) = clip_with(&[(60, 0, 480), (60, 100, 480)]);
                 let press = |tick, value| soundcraft_midi::CtrlEvent { tick, channel: 0, kind: soundcraft_midi::CtrlKind::PolyPressure(60), value };
                 seq_mut(&mut e, ClipId(clip), "test").unwrap().ctrls = vec![press(pressed, 80), press(released, 0)];
-                e.execute(command, &json!({"clip": clip, "indices": [1], "semitones": 2, "pitch": 62})).unwrap();
+                let mut params = up;
+                (params["clip"], params["indices"]) = (json!(clip), json!([1]));
+                e.execute(command, &params).unwrap();
                 let keys = aftertouch(&mut e, clip);
                 assert!(keys.iter().all(|k| k.1 == keys[0].1), "{command}: a key is pressed and never let go: {keys:?}");
                 assert!(keys.contains(&(pressed, 60)), "{command}: {keys:?}");

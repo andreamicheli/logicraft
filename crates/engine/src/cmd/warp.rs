@@ -75,7 +75,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Move Warp Marker",
             [],
             None,
-            "{clip, marker: source sample, or from: position, to: position, neighbours?: bool (false)} — what plays there plays at `to` instead, and the audio up to the markers on either side stretches with it. Makes the marker when there is none. With `neighbours` the transients on either side get markers first, so nothing past them moves. Stops where the audio would play under a tenth or over eight times as long — {source, at}",
+            "{clip, marker: source sample | from: position, to: position, neighbours?: bool (false)} — what plays there plays at `to` instead, and the audio up to the markers on either side stretches with it. Makes the marker when there is none. With `neighbours` the transients on either side get markers first, so nothing past them moves. Stops where the audio would play under a tenth or over eight times as long — {source, at}",
             always,
             marker_move
         ),

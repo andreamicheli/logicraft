@@ -1139,7 +1139,7 @@ mod save_tests {
         for command in ["session.save", "session.save_as"] {
             let dir = Scratch::new(&format!("failed-{command}"));
             let (mut e, path) = moved_away(&dir, ["Vox"; 3]);
-            let params = json!({"path": path, "overwrite": true});
+            let params = json!({"path": path});
             // A folder in the way of the session file: the audio is written, the session isn't.
             std::fs::create_dir_all(&path).unwrap();
             assert!(e.execute(command, &params).is_err());
@@ -2054,7 +2054,8 @@ mod save_tests {
         let mut second = with_take(-0.25);
         let track = second.session().tracks[0].id.0;
         for id in ["session.save", "session.save_as", "session.save_copy", "session.save_template", "file.export_selected_tracks_as_session"] {
-            let err = second.execute(id, &json!({"path": path, "tracks": [track]})).unwrap_err();
+            let params = if id.starts_with("file.") { json!({"path": path, "tracks": [track]}) } else { json!({"path": path}) };
+            let err = second.execute(id, &params).unwrap_err();
             assert!(err.to_string().contains("`replace: true`"), "{id}: {err}");
         }
         assert_eq!(std::fs::read_dir(dir.join("Audio Files")).unwrap().count(), 1);

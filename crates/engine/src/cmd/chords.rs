@@ -70,7 +70,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Insert Chord Progression",
             [],
             None,
-            "{name, bar?: default 1, bars?: per chord, default 1}",
+            "{name, bar?: default 1 | at?: ticks, bars?: per chord, default 1}",
             always,
             insert_progression
         ),
@@ -223,7 +223,7 @@ fn described(s: &Session) -> Value {
     Value::from(list(s).iter().map(|c| describe(s, c)).collect::<Vec<_>>())
 }
 
-fn key_name(key: Tonality) -> String {
+pub(super) fn key_name(key: Tonality) -> String {
     format!("{}{}", key.tonic.name(), if key.minor { "min" } else { "maj" })
 }
 

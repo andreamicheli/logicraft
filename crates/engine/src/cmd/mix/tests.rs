@@ -229,6 +229,16 @@ fn insert_params_rejects_unknown_and_non_numeric_keys() {
     assert_eq!(e.session().tracks[0].mixer.inserts[0].as_ref().unwrap().preset, "Saved");
 }
 
+/// `params` with where `cmd` writes: a point at the start, or a second.
+fn written(cmd: &str, mut params: Value) -> Value {
+    if cmd == "automation.set_point" {
+        params["at"] = json!(0);
+    } else {
+        (params["start"], params["end"]) = (json!(0), json!(48_000));
+    }
+    params
+}
+
 #[test]
 fn automation_writes_reject_a_parameter_the_plugin_does_not_have() {
     for cmd in ["automation.set_point", "automation.write_range"] {
@@ -239,7 +249,7 @@ fn automation_writes_reject_a_parameter_the_plugin_does_not_have() {
         e.execute("mix.insert", &json!({"track": t.0, "slot": 0, "plugin": "gain"})).unwrap();
         e.execute("mix.insert", &json!({"track": other.0, "slot": 0, "plugin": "eq_7band"})).unwrap();
         let lane = |e: &Engine, track: TrackId, id: &str| e.session().track(track).and_then(|tr| tr.lane(&AutoParam::parse(id)?)).cloned();
-        let p = |tracks: &[TrackId], id: &str| json!({"tracks": tracks.iter().map(|t| t.0).collect::<Vec<_>>(), "param": id, "at": 0, "start": 0, "end": 48_000, "value": -6.0});
+        let p = |tracks: &[TrackId], id: &str| written(cmd, json!({"tracks": tracks, "param": id, "value": -6.0}));
 
         // A typo names no parameter of the plug-in in that slot: the call fails and says which id.
         let err = e.execute(cmd, &p(&[t], "plugin:a:gain_db")).unwrap_err();
@@ -872,7 +882,7 @@ fn an_instrument_lane_without_an_instrument_or_parameter_is_refused() {
     e.execute("track.new", &json!({})).unwrap();
     let (synth, audio) = (e.session().tracks[0].id, e.session().tracks[1].id);
     for cmd in ["automation.set_point", "automation.write_range"] {
-        let p = |t: TrackId, param: &str| json!({"tracks": [t.0], "param": param, "at": 0, "start": 0, "end": 48_000, "value": 300});
+        let p = |t: TrackId, param: &str| written(cmd, json!({"tracks": [t.0], "param": param, "value": 300}));
         let err = e.execute(cmd, &p(audio, "plugin:instrument:cutoff")).unwrap_err();
         assert!(err.to_string().contains("no instrument"), "{cmd}: {err}");
         let err = e.execute(cmd, &p(synth, "plugin:instrument:no_such_param")).unwrap_err();
@@ -3821,7 +3831,7 @@ fn clip_gain_to_volume_keeps_the_sound_of_a_crossfade() {
         let (mut e, t) = crossfade_on_the_gain_lines();
         e.session_mut().edit.selection = Range::new(0, 8192);
         let before = rendered(e.session());
-        e.execute(command, &json!({"track": t.0, "tracks": [t.0], "start": 0, "end": 8192})).unwrap();
+        e.execute(command, &json!({"tracks": [t.0]})).unwrap();
         let after = rendered(e.session());
         assert!(e.session().track(t).unwrap().lane(&AutoParam::Volume).is_some_and(|l| !l.points.is_empty()), "{command}");
         for start in (0..8192).step_by(512) {
@@ -3856,7 +3866,7 @@ fn clip_gain_to_volume_keeps_the_level_of_overlapping_clips_with_the_same_gain()
         }
         e.session_mut().edit.selection = Range::new(0, 8192);
         let before = rendered(e.session());
-        e.execute(command, &json!({"track": t.0, "tracks": [t.0], "start": 0, "end": 8192})).unwrap();
+        e.execute(command, &json!({"tracks": [t.0]})).unwrap();
         let after = rendered(e.session());
         assert!(e.session().track(t).unwrap().clips().iter().all(|c| c.gain_db == 0.0 && c.gain_env.is_empty()), "{command}");
         for start in (0..8192).step_by(512) {
@@ -3875,7 +3885,7 @@ fn clip_gain_to_volume_does_not_boost_a_clip_that_comes_up_after_the_first_one_h
         clips[1].gain_env = vec![(0, -60.0), (500, 0.0)];
         e.session_mut().edit.selection = Range::new(0, 8192);
         let before = rendered(e.session());
-        e.execute(command, &json!({"track": t.0, "tracks": [t.0], "start": 0, "end": 8192})).unwrap();
+        e.execute(command, &json!({"tracks": [t.0]})).unwrap();
         let after = rendered(e.session());
         // What a clip keeps goes to the plugins and the pre-fader sends.
         let most = e.session().track(t).unwrap().clips().iter().flat_map(|c| &c.gain_env).map(|p| p.1).fold(0.0, f32::max);
@@ -3903,7 +3913,7 @@ fn clip_gain_to_volume_keeps_an_overlap_louder_than_the_volume_line_can_play() {
             tr.playlist_mut().unwrap().clips[0].gain_db = 12.0;
             e.session_mut().edit.selection = Range::new(0, 8192);
             let before = rendered(e.session());
-            e.execute(command, &json!({"track": t.0, "tracks": [t.0], "start": 0, "end": 8192})).unwrap();
+            e.execute(command, &json!({"tracks": [t.0]})).unwrap();
             let after = rendered(e.session());
             // Before the overlap the loud clip has only the volume line, which can't play all of its gain.
             for start in (3072..8192).step_by(512) {
@@ -3949,7 +3959,7 @@ fn clip_gain_to_volume_keeps_what_the_volume_line_cannot_play_as_clip_gain() {
             c.gain_env = env.to_vec();
             e.session_mut().edit.selection = Range::new(0, 8192);
             let before = rendered(e.session());
-            e.execute(command, &json!({"track": t.0, "tracks": [t.0], "start": 0, "end": 8192})).unwrap();
+            e.execute(command, &json!({"tracks": [t.0]})).unwrap();
             let after = rendered(e.session());
             for start in (0..8192).step_by(512) {
                 let delta = rms_db(&before[start..start + 512], &after[start..start + 512]);
@@ -3972,7 +3982,7 @@ fn clip_gain_to_volume_keeps_an_overlap_where_one_clip_reaches_the_most_a_clip_p
         clips[1].gain_env = vec![(0, -12.0), (1999, 36.0)];
         e.session_mut().edit.selection = Range::new(0, 8192);
         let before = rendered(e.session());
-        e.execute(command, &json!({"track": t.0, "tracks": [t.0], "start": 0, "end": 8192})).unwrap();
+        e.execute(command, &json!({"tracks": [t.0]})).unwrap();
         let after = rendered(e.session());
         for start in (3072..4992).step_by(128) {
             let delta = rms_db(&before[start..start + 128], &after[start..start + 128]);
@@ -3993,7 +4003,7 @@ fn clip_gain_to_volume_keeps_an_overlap_of_two_clips_at_the_most_a_clip_plays() 
         (clips[0].gain_env, clips[1].gain_env) = (vec![(0, 12.0)], vec![(0, 27.0)]);
         e.session_mut().edit.selection = Range::new(0, 8192);
         let before = rendered(e.session());
-        e.execute(command, &json!({"track": t.0, "tracks": [t.0], "start": 0, "end": 8192})).unwrap();
+        e.execute(command, &json!({"tracks": [t.0]})).unwrap();
         let delta = rms_db(&before[3072..4992], &rendered(e.session())[3072..4992]);
         assert!(delta.abs() < 0.2, "{command}: changed by {delta} dB");
     }
@@ -4008,7 +4018,7 @@ fn a_clip_that_keeps_a_lot_after_clip_gain_to_volume_can_still_be_turned_down() 
         (c.gain_db, c.gain_env) = (36.0, vec![(0, 12.0), (8192, 12.0)]);
         let id = c.id;
         e.session_mut().edit.selection = Range::new(0, 8192);
-        e.execute(command, &json!({"track": t.0, "tracks": [t.0], "start": 0, "end": 8192})).unwrap();
+        e.execute(command, &json!({"tracks": [t.0]})).unwrap();
         let before = rendered(e.session());
         e.execute("clip.gain", &json!({"clips": [id.0], "delta_db": -1.0})).unwrap();
         let delta = rms_db(&before, &rendered(e.session()));
@@ -4034,7 +4044,7 @@ fn clip_gain_to_volume_of_a_muted_clip_leaves_the_one_that_plays_under_it_alone(
             }
             e.session_mut().edit.selection = Range::new(0, 8192);
             let before = rendered(e.session());
-            e.execute(command, &json!({"track": t.0, "tracks": [t.0], "start": 0, "end": 8192})).unwrap();
+            e.execute(command, &json!({"tracks": [t.0]})).unwrap();
             let after = rendered(e.session());
             for start in (0..8192).step_by(256) {
                 let delta = rms_db(&before[start..start + 256], &after[start..start + 256]);
@@ -4054,7 +4064,7 @@ fn clip_gain_to_volume_leaves_a_plain_clip_gain_for_the_rest_also_on_muted_and_o
                 c.gain_env.clear();
             }
             e.session_mut().edit.selection = Range::new(0, 8192);
-            e.execute(command, &json!({"track": t.0, "tracks": [t.0], "start": 0, "end": 8192})).unwrap();
+            e.execute(command, &json!({"tracks": [t.0]})).unwrap();
             for c in e.session().track(t).unwrap().clips() {
                 // The fader is at -3 dB, so 15 dB fit on the volume line.
                 assert!((c.gain_db - 3.0).abs() < 0.01 && c.gain_env.is_empty(), "{command}, muted {muted}: {} dB, {:?}", c.gain_db, c.gain_env);
@@ -4081,7 +4091,7 @@ fn clip_gain_to_volume_is_refused_while_the_track_does_not_play_its_volume_line(
             tr.playlist_mut().unwrap().clips[0].gain_db = 6.0;
             e.session_mut().edit.selection = Range::new(0, 8192);
             let (session, before) = (e.session_arc(), rendered(e.session()));
-            let result = e.execute(command, &json!({"tracks": [reading.0, t.0], "start": 0, "end": 8192}));
+            let result = e.execute(command, &json!({"tracks": [reading.0, t.0]}));
             assert_eq!(result.is_ok(), plays, "{command}, {mode:?}: {result:?}");
             let delta = rms_db(&before, &rendered(e.session()));
             assert!(delta.abs() < 0.05, "{command}, {mode:?}: changed by {delta} dB");
@@ -4122,10 +4132,11 @@ fn moving_gain_between_clips_and_volume_leaves_instruments_and_buses_at_their_le
         };
         let before = level(&e);
         // Together with an audio track the others are passed over; on their own the Convert commands say why not.
-        e.execute(command, &json!({"tracks": [synth.0, bus.0, audio.0], "start": 0, "end": 8192})).unwrap();
+        e.session_mut().edit.selection = Range::new(0, 8192);
+        e.execute(command, &json!({"tracks": [synth.0, bus.0, audio.0]})).unwrap();
         assert_eq!(level(&e), before, "{command}");
         for track in [synth, bus] {
-            let alone = e.execute(command, &json!({"tracks": [track.0], "start": 0, "end": 8192}));
+            let alone = e.execute(command, &json!({"tracks": [track.0]}));
             assert_eq!(alone.is_err(), command.starts_with("automation."), "{command}: {alone:?}");
             assert_eq!(level(&e), before, "{command}");
         }

@@ -28,7 +28,7 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!(query "loops.folders_list", "List Loop Folders", [], None, "{}", always, folders_list),
         cmd!(query "loops.scan", "Scan Loop Folders", [], None, "{max_files?: 5000 (new and changed files read in this call; `remaining` says how many are left), full?: false (read every file again)}", always, scan),
         cmd!(query "loops.search", "Search Loops", [], None, "{text?, tags?: [..], instrument?, key?: 'C minor'|'F#m'|'Bb', compatible?: false (also keys that mix with `key`), scale?: major|minor, tempo_min?, tempo_max?, kind?: audio|midi, favorites?: false, folder?: one library folder, sort?: name|tempo|key|duration|path|beats|kind|favorite, descending?: false, limit?: 100 (at most 1000), offset?: 0}", always, search_loops),
-        cmd!(query "loops.facets", "Count Loop Tags", [], None, "the filters of `loops.search` — counts per tag, key and kind", always, facets),
+        cmd!(query "loops.facets", "Count Loop Tags", [], None, "{text?, tags?, instrument?, key?, compatible?, scale?, tempo_min?, tempo_max?, kind?, favorites?, folder?} as in `loops.search` — counts per tag, key and kind", always, facets),
         cmd!(query "loops.favorite", "Favorite Loop", [], None, "{path, favorite?: true}", always, favorite),
         cmd!(query "loops.preview", "Preview Loop", [], None, "{path, sync?: true (stretch to the session tempo), transpose?: false (move to the session key)}", always, preview),
         cmd!(query "loops.preview_stop", "Stop Loop Preview", [], None, "{}", always, |e, _| {

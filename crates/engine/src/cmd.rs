@@ -25,6 +25,7 @@ mod clip;
 mod clip_list;
 mod clip_more;
 pub mod controls;
+pub mod describe;
 mod edit;
 mod edit_more;
 mod event;
@@ -34,12 +35,14 @@ mod file;
 pub mod folder_block;
 pub(crate) mod freeze;
 mod grid;
+mod grid_clip;
 mod grid_pads;
 mod health;
 pub(crate) mod impulse;
 mod impulse_library;
 mod insert_sections;
 mod instrument;
+pub(crate) mod known;
 pub(crate) mod loops;
 mod merge_strip;
 mod midi;
@@ -119,7 +122,7 @@ mod panic_probe {
     use crate::cmd;
 
     pub fn specs() -> Vec<CommandSpec> {
-        vec![cmd!(noundo "test.panic_probe", "Panic Probe", [], None, "{}", always, probe)]
+        vec![cmd!(noundo "test.panic_probe", "Panic Probe", [], None, "{panic?}", always, probe)]
     }
 
     fn probe(e: &mut Engine, p: &Value) -> Result<Value> {
@@ -142,6 +145,7 @@ pub use event_more::{BEAT_ANALYSIS_MAX_MINUTES, MIDI_OFFSET_SECONDS, identify_st
 pub use file::{bounce_job, stems_job};
 pub(crate) use impulse_library::Run as ImpulseRun;
 pub use insert_sections::{INSERT_SECTIONS, InsertSection, SECTION_SLOTS};
+pub use known::{check as check_params, check_against as check_params_against};
 pub(crate) use midi::KEPT_BY_UNDO as MIDI_EDITOR_KEPT_BY_UNDO;
 pub(crate) use midi::reference_kept_by_undo as midi_reference_kept_by_undo;
 pub(crate) use midi::sort_edited_notes;
@@ -272,6 +276,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(vst3::specs());
         v.extend(surround::specs());
         v.extend(plugin_params::specs());
+        v.extend(describe::specs());
         v.extend(plugin_presets::specs());
         v.extend(plugin_state::specs());
         v.extend(plugins::specs());
@@ -307,6 +312,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(tune::specs());
         v.extend(warp::specs());
         v.extend(grid::specs());
+        v.extend(grid_clip::specs());
         v.extend(grid_pads::specs());
         #[cfg(test)]
         v.extend(panic_probe::specs());

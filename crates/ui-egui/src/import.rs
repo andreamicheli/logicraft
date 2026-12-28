@@ -924,10 +924,7 @@ mod tests {
             assert_eq!(copies(&app), 1, "the autosave's copy stays while Redo can bring the import back (saved: {save_while_undone})");
             app.run("edit.redo", json!({})).unwrap();
             let saved = app
-                .run(
-                    "session.save_as",
-                    json!({"path": dir.path().join(format!("Redone-{save_while_undone}")).join("Redone.soundcraft"), "overwrite": true}),
-                )
+                .run("session.save_as", json!({"path": dir.path().join(format!("Redone-{save_while_undone}")).join("Redone.soundcraft")}))
                 .unwrap();
             assert!(saved.get("warning").is_none_or(Value::is_null), "the audio is saved, not linked: {saved}");
         }

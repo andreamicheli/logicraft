@@ -4,6 +4,7 @@
 use crate::Backend;
 use craft_mcp_server::{Contents, Effect, Info, Options, Tools};
 use serde_json::{Value, json};
+use soundcraft_engine::batch::Replies;
 use std::io::{BufRead, Write};
 
 pub use craft_mcp_server::PROTOCOL_VERSION;
@@ -71,8 +72,19 @@ pub fn tool_definitions() -> Vec<Value> {
         tool(
             "batch",
             "Run Commands",
-            "Run up to 1000 commands in order; stops at the first error unless keep_going. Larger batches are rejected before any command runs.",
-            json!({"calls": {"type": "array", "maxItems": MAX_BATCH_CALLS, "items": {"type": "object", "properties": {"command": {"type": "string"}, "params": {"type": "object"}}}}, "keep_going": {"type": "boolean"}}),
+            "Run up to 1000 commands in order; stops at the first error unless keep_going. Larger batches are rejected before any command runs. \
+A call can keep its reply under a name (`as`), and a later call's params can use it: \"$drums.tracks.0\" is the first track in the reply named `drums`, \
+\"$last.clip\" the clip in the reply just before, \"$$x\" the plain text $x. With one_undo_step (true, or a name for it) the edits are one undo step, \
+all taken back if a call fails.",
+            json!({
+                "calls": {"type": "array", "maxItems": MAX_BATCH_CALLS, "items": {"type": "object", "properties": {
+                    "command": {"type": "string"},
+                    "params": {"type": "object"},
+                    "as": {"type": "string", "description": "a name for the reply"},
+                }}},
+                "keep_going": {"type": "boolean"},
+                "one_undo_step": {"anyOf": [{"type": "boolean"}, {"type": "string"}]},
+            }),
             &["calls"],
             Effect::Files,
         ),
@@ -291,6 +303,18 @@ impl<B: Backend> SoundcraftTools<B> {
                 if calls.len() > MAX_BATCH_CALLS {
                     return error_result(&format!("`calls` must contain at most {MAX_BATCH_CALLS} commands; no commands were executed"));
                 }
+                if args.get("one_undo_step").is_some_and(|step| !step.is_null() && *step != json!(false)) {
+                    for c in calls.iter().filter(|c| c.get("command").and_then(Value::as_str) == Some("file.import_audio")) {
+                        if let Err(e) = check_import_audio_args(c.get("params").unwrap_or(&Value::Null)) {
+                            return error_result(&format!("bad parameters for `file.import_audio`: {e}; no commands were executed"));
+                        }
+                    }
+                    return match self.backend.call("engine.batch", args.clone()) {
+                        Ok(v) => text_result(v.get("results").unwrap_or(&v)),
+                        Err(e) => error_result(&e),
+                    };
+                }
+                let mut replies = Replies::default();
                 let mut out = Vec::new();
                 let mut failed = false;
                 for c in calls {
@@ -302,9 +326,14 @@ impl<B: Backend> SoundcraftTools<B> {
                         }
                         continue;
                     };
-                    let r = self.exec(cmd, c.get("params").cloned().unwrap_or(json!({})));
-                    match r {
-                        Ok(v) => out.push(json!({"command": cmd, "ok": true, "result": v})),
+                    let name = c.get("as").and_then(Value::as_str);
+                    let named = name.map_or(Ok(()), Replies::check_name);
+                    let params = named.and_then(|()| replies.fill(c.get("params").unwrap_or(&json!({}))));
+                    match params.and_then(|params| self.exec(cmd, params)) {
+                        Ok(v) => {
+                            replies.keep(name, &v);
+                            out.push(json!({"command": cmd, "ok": true, "result": v}));
+                        }
                         Err(e) => {
                             out.push(json!({"command": cmd, "ok": false, "error": e}));
                             failed = true;

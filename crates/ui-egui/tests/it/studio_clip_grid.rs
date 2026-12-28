@@ -180,3 +180,38 @@ fn a_new_cell_opens_in_its_editor() {
     assert_eq!(s.edit.selected_clips, [made]);
     h.get_by_label("Piano Roll");
 }
+
+#[test]
+fn return_starts_the_selected_cells_and_an_empty_one_stops_its_track() {
+    let (mut h, track, cell) = grid();
+    let below = h.state().engine.session().tracks.iter().find(|t| t.name == "Snare").map(|t| (t.id, t.clips()[0].id)).unwrap();
+    run(&mut h, "grid.cell_from_region", json!({"clip": below.1.0, "scene": 1}));
+    let feed = std::sync::Arc::clone(h.state().engine.grid_feed());
+    feed.attach(true);
+    let mut player = soundcraft_mix::MixEngine::new(48_000.0, 512);
+    player.set_grid(std::sync::Arc::clone(&feed));
+    let mut at = 1000;
+    let mut play = |h: &Hand, blocks: usize| {
+        let s = h.state().engine.session();
+        for _ in 0..blocks {
+            let n = player.grid_ahead(s, at, 512, true);
+            player.render(s, at, n, &mut vec![vec![0.0; 512]; 2]);
+            at += n as i64;
+        }
+        [track, below.0].map(|t| feed.track(t).unwrap_or_default())
+    };
+    h.get_by_label("Kick, stopped, Kick, scene 1").focus();
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::ArrowDown);
+    h.run_steps(3);
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    // The player's first block takes the session up.
+    let [kick, snare] = play(&h, 3);
+    assert!(kick.playing == Some(cell) && snare.playing.is_some(), "both");
+    let empty = h.get_by_label("Empty cell, Kick, scene 2").rect().center();
+    drag(&mut h, empty, empty, Modifiers::NONE);
+    let [kick, snare] = play(&h, 1);
+    assert!(kick.stopping || kick.playing.is_none());
+    assert!(snare.playing.is_some() && !snare.stopping, "only its own track");
+}

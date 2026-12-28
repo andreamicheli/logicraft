@@ -6,9 +6,11 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 pub mod aaf;
+pub mod analyze;
 pub mod arrange;
 mod audition;
 pub mod autosave;
+pub mod batch;
 pub mod catalog;
 pub mod catalog_more;
 mod clip_effects;
@@ -303,6 +305,8 @@ pub struct Clipboard {
     pub source_rate: Option<u32>,
     /// The movies of the copied video clips, as the session they came from held them.
     pub videos: Vec<soundcraft_model::VideoSource>,
+    /// A copied cell of the Clip Grid as it was; `tracks` has one round of it.
+    pub cell: Option<(Clip, soundcraft_mix::Cell)>,
 }
 
 /// A source of a copied clip: its entry in the session and its audio, if it was loaded.
@@ -2166,6 +2170,7 @@ impl Engine {
         if self.blocked_while_recording(id) {
             return Err(EngineError::Disabled(id.to_string(), "stop recording first".into()));
         }
+        cmd::check_params(id, params)?;
         let params = &*cmd::names::resolved(self, id, params)?;
         if let Err(reason) = (spec.enabled)(self) {
             // A call that names its targets (tracks, clips, a range) does not need a selection;

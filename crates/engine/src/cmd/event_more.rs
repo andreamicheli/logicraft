@@ -1502,7 +1502,9 @@ mod tests {
         ] {
             let (mut e, t) = midi_engine();
             let mut change = change;
-            change["track"] = json!(t.0);
+            if id == "automation.set_point" {
+                change["track"] = json!(t.0);
+            }
             e.execute("event.move_song_start", &json!({"to": 480_000})).unwrap();
             e.execute("automation.set_point", &json!({"track": t.0, "param": "volume", "at": 0, "value": 0.0})).unwrap();
             e.execute("automation.set_point", &json!({"track": t.0, "param": "volume", "at": 480_000, "value": 0.0})).unwrap();

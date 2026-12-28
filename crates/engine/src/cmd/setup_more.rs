@@ -1594,7 +1594,7 @@ mod tests {
         e.mark_clean();
         let revision = e.revision;
         let session = e.session_arc();
-        for request in [json!({}), params, settings.clone(), json!({"unrelated": true, "volume_db": "ignored"})] {
+        for request in [json!({}), params, settings.clone(), json!({"volume_db": "ignored"})] {
             assert_eq!(e.execute("setup.click_countoff", &request).unwrap(), settings);
             assert_eq!(e.revision, revision);
             assert!(std::sync::Arc::ptr_eq(&e.session_arc(), &session));

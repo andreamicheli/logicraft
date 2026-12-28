@@ -2216,7 +2216,7 @@ fn file_id(path: &Path) -> Option<PathBuf> {
 }
 
 /// The session a stem of track `id` over `r` is rendered from: `id` soloed, with the auxes and folders it goes through.
-fn stem_session(s: &Session, id: TrackId, r: Range) -> Session {
+pub(crate) fn stem_session(s: &Session, id: TrackId, r: Range) -> Session {
     let mut solo = s.clone();
     let behind = soundcraft_mix::returns_behind(s, id, r);
     for t in &mut solo.tracks {
