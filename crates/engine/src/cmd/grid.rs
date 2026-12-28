@@ -123,7 +123,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Record into Cell",
             [],
             None,
-            "{track, scene, bars?: until pressed again, quantize?: the grid's} — records the record-enabled track into an empty cell, which then plays; again ends it → {recording}",
+            "{scene: id or name, track?: every record-enabled one, bars?: until pressed again, quantize?: the grid's} — records each record-enabled track into its empty cell of the scene, which then plays; again ends it → {recording}",
             always,
             record_cell
         ),
@@ -737,10 +737,12 @@ fn record_cell(e: &mut Engine, p: &Value) -> Result<Value> {
         return Ok(json!({"recording": false}));
     }
     let scene = scene_required(e.session(), CMD, p)?;
-    let track = track_param(e, CMD, p, "track")?.ok_or_else(|| bad(CMD, "`track` required"))?;
+    let asked = track_param(e, CMD, p, "track")?;
+    let armed = e.session().tracks.iter().filter(|t| t.mixer.record_arm && !t.inactive || Some(t.id) == asked);
+    let tracks: Vec<TrackId> = armed.map(|t| t.id).collect();
     let bars = whole(CMD, p, "bars", 1..=64)?;
     let quantize = quantize_param(CMD, p)?.unwrap_or(Quantize::Global);
-    e.begin_cell_take(CellTake::new(track, scene, bars, quantize)).map_err(|why| bad(CMD, why))?;
+    e.begin_cell_take(CellTake::new(tracks, scene, bars, quantize)).map_err(|why| bad(CMD, why))?;
     Ok(json!({"recording": true}))
 }
 

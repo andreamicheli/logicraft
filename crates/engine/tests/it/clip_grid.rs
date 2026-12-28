@@ -164,7 +164,7 @@ fn a_take_recorded_into_a_cell_is_cut_at_the_lines_and_leaves_the_regions() {
     assert_eq!(e.cell_take_end(2 * beat + 10), Some(3 * beat));
     let made = soundcraft_engine::io::add_recording(&mut e, beat - 500, vec![(track, path.into())], None);
     assert!(!made.is_empty() && regions(&e) != before, "the pass covers the region");
-    let cell_id = e.finish_cell_take(3 * beat + 900).expect("a cell");
+    let cell_id = e.finish_cell_take(3 * beat + 900)[0];
     assert_eq!(regions(&e), before, "the regions are back");
     let (on, clip, of) = cell(e.session(), cell_id).unwrap();
     assert_eq!((on, of.scene, of.looped, of.length), (track, 3, true, 2 * 960));
