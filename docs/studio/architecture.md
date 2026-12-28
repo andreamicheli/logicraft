@@ -51,7 +51,9 @@ are their own, built from the Classic mixer's slots, faders and menus; the Class
 - `track.freeze {tracks?, value?}` — renders an audio or instrument track through trim, instrument and inserts
   (`crates/engine/src/cmd/freeze.rs`, `io::freeze_track`). The render is an audio source of the session, recorded in the
   track's extensions; the mixer plays it and makes no plugins for the track. Commands that would change the sound are
-  refused until it is unfrozen. Volume, pan, mute and sends stay live. The render rings on for at most 10 seconds.
+  refused until it is unfrozen: its regions, Warp and Tune edits, comps, patterns, region parameters, Clip Effects and
+  tempo where it reaches the sound. A track with Clip Grid cells does not freeze, and none can be added to a frozen one.
+  Volume, pan, mute and sends stay live. The render rings on for at most 10 seconds.
 - `patch.list|get|load|save|rename|delete` — patches (`crates/engine/src/cmd/patch.rs`): a track's kind, instrument, MIDI
   effects, inserts, sends, Quick Controls and icon. Factory patches are in `patch_factory.rs`; the user's are JSON files
   in `patches/` of the settings folder. Loading keeps the regions and is one undo step; save, rename and delete change
