@@ -10,7 +10,7 @@ use soundcraft_time::{Range, Samples};
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        cmd!(query "take.get", "Get Take Folders", [], None, "{clip? / track?} → {folders: [{track, clip, folder, name, start, end, takes, comp, comps}]}", always, get),
+        cmd!(query "take.get", "Get Take Folders", [], None, "{clip? | track?} → {folders: [{track, clip, folder, name, start, end, takes, comp, comps}]}", always, get),
         cmd!(
             "comp.set",
             "Comp a Take Range",

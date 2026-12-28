@@ -78,7 +78,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Loop Region",
             [],
             None,
-            "Repeats regions up to the next region on the track or the end of the session; the repeats follow every edit. {clip?/clips?, on?: true, length?: from the region's start, or until?: position} — {regions: [{clip, on, repeats, end, stopped_by}]}",
+            "Repeats regions up to the next region on the track or the end of the session; the repeats follow every edit. {clip?/clips?, on?: true, length?: from the region's start | until?: position} — {regions: [{clip, on, repeats, end, stopped_by}]}",
             always,
             set_loop
         ),

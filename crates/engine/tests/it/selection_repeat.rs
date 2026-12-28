@@ -85,6 +85,11 @@ fn assert_refused(mut e: Engine, command: &str, params: Value) {
     assert_eq!(e.clipboard, clipboard);
 }
 
+/// What `command` takes to make `n` copies: Duplicate always makes one.
+fn times(command: &str, n: i64) -> Value {
+    if command == "edit.repeat" { json!({"count": n}) } else { json!({}) }
+}
+
 #[test]
 fn repeat_captures_original_curves_and_ripples_once_with_follow_enabled() {
     for shuffle in [false, true] {
@@ -512,7 +517,7 @@ fn whole_curved_fades_copy_exactly_and_undo_as_one_command() {
             let rendered = soundcraft_mix::render_clips(&s, track, Range::new(0, 128));
             let mut e = Engine::new(s);
             let before = e.session().clone();
-            e.execute(command, &json!({"count": 1})).unwrap();
+            e.execute(command, &times(command, 1)).unwrap();
             let copied = &e.session().track(track).unwrap().clips()[1];
             let mut expected = clip;
             expected.id = copied.id;
@@ -640,7 +645,7 @@ fn shuffle_fits_before_a_locked_barrier_and_preserves_its_automation_tail() {
                 let before = e.session().clone();
                 let barrier = before.find_clip(locked).unwrap().1;
                 let tail_clip = before.find_clip(tail).unwrap().1;
-                e.execute(command, &json!({"count": copies})).unwrap();
+                e.execute(command, &times(command, copies)).unwrap();
                 assert_eq!(e.session().find_clip(locked).unwrap().1, barrier);
                 assert_eq!(e.session().find_clip(tail).unwrap().1, tail_clip);
                 if let Some(id) = moving {
@@ -702,7 +707,7 @@ fn shuffle_tight_gaps_crossfades_and_automation_barrier_collisions_are_atomic() 
             e.execute("mix.volume", &json!({"track": track, "db": -2.0})).unwrap();
             assert!(e.undo());
             assert!(e.can_redo());
-            let params = json!({"count": 1});
+            let params = times(command, 1);
             let mut diagnostic = Engine::new(e.session().clone());
             let error = diagnostic.execute(command, &params).unwrap_err().to_string();
             assert!(error.contains(expected), "{command} {problem}: {error}");
@@ -724,7 +729,7 @@ fn shuffle_drops_automation_points_that_would_cross_the_barrier_and_keeps_what_t
         let before = e.session().clone();
         let barrier = before.find_clip(locked).unwrap().1;
         let tail_clip = before.find_clip(tail).unwrap().1;
-        e.execute(command, &json!({"count": 1})).unwrap();
+        e.execute(command, &times(command, 1)).unwrap();
         assert_eq!(e.session().find_clip(locked).unwrap().1, barrier);
         assert_eq!(e.session().find_clip(tail).unwrap().1, tail_clip);
         assert_eq!(e.session().find_clip(moving.unwrap()).unwrap().1.start, 200);
@@ -764,7 +769,7 @@ fn slip_overwriting_the_start_of_a_clip_with_clip_effects_keeps_its_settings() {
         s.edit.edit_mode = EditMode::Slip;
         let mut e = Engine::new(s);
         let before = e.session().clone();
-        e.execute(command, &json!({"count": 1})).unwrap();
+        e.execute(command, &times(command, 1)).unwrap();
         // The destination [1000, 2000) covers the start of B; what is left of it keeps its identity and settings.
         let rest = e.session().find_clip(b).unwrap().1;
         assert_eq!((rest.start, rest.end()), (2000, 4000));
@@ -796,7 +801,7 @@ fn many_pieces_with_clip_effects_do_not_hit_the_work_limit() {
         s.edit.edit_mode = EditMode::Slip;
         let mut e = Engine::new(s);
         let before = e.session().clone();
-        e.execute(command, &json!({"count": 1})).unwrap();
+        e.execute(command, &times(command, 1)).unwrap();
         let copy = e.session().track(track).unwrap().clips().iter().find(|c| c.start == 10 && !ids.contains(&c.id)).unwrap().id;
         for setting in ["gain", "eq.a", "eq.b", "comp.a", "comp.b"] {
             assert_eq!(e.session().edit.values.get(&format!("clip_fx.{}.{setting}", copy.0)), Some(&-3.0), "{command}: {setting}");
@@ -841,7 +846,7 @@ fn clip_effects_elsewhere_in_the_session_do_not_use_up_the_metadata_limit() {
         }
         let mut e = Engine::new(s);
         let before = e.session().clone();
-        e.execute(command, &json!({"count": 1})).unwrap_or_else(|err| panic!("{command}: {err}"));
+        e.execute(command, &times(command, 1)).unwrap_or_else(|err| panic!("{command}: {err}"));
         assert_eq!(e.session().track(track).unwrap().clips().len(), 2, "{command}");
         assert_eq!(e.session().edit.values, before.edit.values);
         assert!(e.undo());
@@ -894,7 +899,7 @@ fn planned_ids_reserve_nonclip_inventory_without_mutating_rejected_plans() {
         e.session_mut().sources.push(extra);
         let before = e.session().clone();
         let old_ids: Vec<_> = before.all_clips().map(|c| c.id).collect();
-        e.execute(command, &json!({"count": 1})).unwrap();
+        e.execute(command, &times(command, 1)).unwrap();
         let new_ids: Vec<_> = e.session().all_clips().filter(|c| !old_ids.contains(&c.id)).map(|c| c.id.0).collect();
         assert!(!new_ids.is_empty());
         assert!(new_ids.iter().all(|id| *id > 50_000));
@@ -1059,7 +1064,7 @@ fn shuffle_toward_a_locked_barrier_keeps_the_automation_the_moved_clip_hears() {
         let (mut e, track, _, _, moving) = barrier_fixture(1, false, true);
         let moving = moving.unwrap();
         let before = e.session().clone();
-        e.execute(command, &json!({"count": 1})).unwrap();
+        e.execute(command, &times(command, 1)).unwrap();
         assert_eq!(e.session().find_clip(moving).unwrap().1.start, 200);
         let old_lanes = &before.track(track).unwrap().automation;
         let new_lanes = &e.session().track(track).unwrap().automation;
@@ -1301,9 +1306,11 @@ fn shuffle_assigns_midi_events_to_only_one_side_of_the_split() {
                 sequence.ctrls.push(CtrlEvent { tick, channel: 0, kind: CtrlKind::Cc(1), value });
                 sequence.sysex.push(soundcraft_midi::SysExEvent { tick, status: 0xF0, data: vec![0x7D, value as u8, 0xF7] });
             }
-            e.execute(command, &json!({"start": 0, "end": end, "count": copies})).unwrap();
+            let mut params = times(command, copies);
+            (params["start"], params["end"]) = (json!(0), json!(end));
+            e.execute(command, &params).unwrap();
             let clips = e.session().track(midi).unwrap().clips();
-            assert_eq!(clips.len(), copies + 2);
+            assert_eq!(clips.len(), usize::try_from(copies).unwrap() + 2);
             for i in 0..=copies + 1 {
                 let at = end * i as i64;
                 let clip = clips.iter().find(|c| c.start == at).unwrap();

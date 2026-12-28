@@ -73,7 +73,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Set Cell Properties",
             [],
             None,
-            "{cell?/cells?, loop?, length?: ticks, bars?: length in bars, start?: ticks, quantize?: as grid.set_quantize or global, mode?: start_stop|momentary|retrigger, from?: start|stop_position|playing_position, follow_tempo?: bool (audio: fitted to the tempo again when it changes), then?: nothing|next|previous|first|random|again|stop (what the track plays after `after` bars of it), after?: 1..256 (4)}",
+            "{cell? | cells? | track?, scene?, loop?, length?: ticks, bars?: length in bars, start?: ticks, quantize?: as grid.set_quantize or global, mode?: start_stop|momentary|retrigger, from?: start|stop_position|playing_position, follow_tempo?: bool (audio: fitted to the tempo again when it changes), then?: nothing|next|previous|first|random|again|stop (what the track plays after `after` bars of it), after?: 1..256 (4)}",
             always,
             cell_set
         ),
@@ -86,7 +86,7 @@ pub fn specs() -> Vec<CommandSpec> {
             always,
             cell_move
         ),
-        cmd!("grid.cell_clear", "Delete Cell", [], None, "{cell?/cells?}", always, cell_clear),
+        cmd!("grid.cell_clear", "Delete Cell", [], None, "{cell? | cells? | track?, scene?}", always, cell_clear),
         cmd!(
             "grid.cell_to_tracks",
             "Copy Cell to Tracks",
@@ -97,7 +97,7 @@ pub fn specs() -> Vec<CommandSpec> {
             to_tracks
         ),
         cmd!(live "grid.launch", "Start Cell", [], None, "{cell | track and scene, quantize?: the cell's own} — starts playback when stopped", always, launch),
-        cmd!(live "grid.trigger", "Trigger Cell", [], None, "{cell/cells, down?: true (false lets them go)} — as the play mode of each says → {cell: the first, starts, stops: whether any does}", always, trigger),
+        cmd!(live "grid.trigger", "Trigger Cell", [], None, "{cell | cells | track, scene, down?: true (false lets them go), quantize?: the cell's own} — as the play mode of each says → {cell: the first, starts, stops: whether any does}", always, trigger),
         cmd!(
             live "grid.launch_scene",
             "Start Scene",

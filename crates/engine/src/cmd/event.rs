@@ -66,7 +66,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Change Velocity...",
             ["Event", "MIDI Operations"],
             None,
-            "{set?|add?|scale?|min?,max?, clips?}",
+            "{set? | add? | scale? | min?, max?, clips?}",
             has_selection,
             velocity
         ),
@@ -75,7 +75,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Change Duration...",
             ["Event", "MIDI Operations"],
             Some("Alt+P"),
-            "{set?: ticks|add?: ticks|scale?: factor|legato?: gap in ticks, clips?} — 960 ticks per quarter note",
+            "{set?: ticks | add?: ticks | scale?: factor | legato?: gap in ticks, clips?} — 960 ticks per quarter note",
             has_selection,
             duration
         ),
@@ -111,7 +111,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Add MIDI Note",
             [],
             None,
-            "{clip, pitch, start_ticks, length_ticks, velocity?: 100} — 960 ticks per quarter note",
+            "{clip, pitch, start_ticks, length_ticks, velocity?: 100, channel?: 0..15 (0)} — 960 ticks per quarter note",
             has_selection,
             add_note
         ),
@@ -124,17 +124,17 @@ pub fn specs() -> Vec<CommandSpec> {
             always,
             add_marker
         ),
-        cmd!("markers.delete", "Delete Memory Location", [], None, "{number | id}", always, delete_marker),
+        cmd!("markers.delete", "Delete Memory Location", [], None, "{number | id | name}", always, delete_marker),
         cmd!(
             "markers.edit",
             "Edit Memory Location",
             [],
             None,
-            "{number | id, name?, renumber?: unused n >= 1, kind?: marker|selection|none, comments?: at most 4096 characters, at?, start?, end?, ruler?: 1..5, color?: [r,g,b] | null, track?: id | name | null — moves it to that track's marker lane, or back to its ruler with null}",
+            "{number | id, name? | rename?, renumber?: unused n >= 1, kind?: marker|selection|none, comments?: at most 4096 characters, at?, start?, end?, ruler?: 1..5, color?: [r,g,b] | null, track?: id | name | null — moves it to that track's marker lane, or back to its ruler with null}",
             always,
             edit_marker
         ),
-        cmd!(noundo "markers.recall", "Recall Memory Location", [], Some("Period + n + Period"), "{number}", always, recall_marker),
+        cmd!(noundo "markers.recall", "Recall Memory Location", [], Some("Period + n + Period"), "{number | id | name}", always, recall_marker),
         cmd!(noundo "markers.next", "Go to Next Marker", [], None, "{}", always, |e, _| step_marker(e, 1)),
         cmd!(noundo "markers.previous", "Go to Previous Marker", [], None, "{}", always, |e, _| step_marker(e, -1)),
     ]

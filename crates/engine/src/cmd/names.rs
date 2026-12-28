@@ -66,7 +66,7 @@ fn find(e: &Engine, cmd: &str, v: &mut Value, cells: bool) -> Result<()> {
 }
 
 /// Up to three of `all` that `word` may have been meant for: those that hold it, then those a slip or two away.
-fn near<'a>(word: &str, all: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+pub(super) fn near<'a>(word: &str, all: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
     let word = word.to_lowercase();
     let parts = |x: &str| x.split(['.', '_']).map(str::to_owned).collect::<std::collections::BTreeSet<_>>();
     let own = parts(&word);
@@ -81,19 +81,25 @@ fn near<'a>(word: &str, all: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
     found.into_iter().take(3).map(|(_, x)| x).collect()
 }
 
-/// How many letters are to be put in, taken out or changed.
+/// How many letters are to be put in, taken out, changed or swapped with the next one.
 fn distance(a: &str, b: &str) -> usize {
-    let mut row: Vec<usize> = (0..=b.chars().count()).collect();
-    for (i, x) in a.chars().enumerate() {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let first: Vec<usize> = (0..=b.len()).collect();
+    let mut rows = vec![first];
+    let at = |rows: &[Vec<usize>], i: usize, j: usize| rows.get(i).and_then(|r| r.get(j)).copied().unwrap_or(usize::MAX / 2);
+    for (i, x) in a.iter().enumerate() {
         let mut next = vec![i + 1];
-        for (y, w) in b.chars().zip(row.windows(2)) {
-            let [across, above] = [w.first(), w.get(1)].map(|n| n.copied().unwrap_or(0));
+        for (j, y) in b.iter().enumerate() {
             let left = next.last().copied().unwrap_or(0);
-            next.push((across + usize::from(x != y)).min(above + 1).min(left + 1));
+            let mut least = (at(&rows, i, j) + usize::from(x != y)).min(at(&rows, i, j + 1) + 1).min(left + 1);
+            if i > 0 && j > 0 && a.get(i - 1) == Some(y) && b.get(j - 1) == Some(x) {
+                least = least.min(at(&rows, i - 1, j - 1) + 1);
+            }
+            next.push(least);
         }
-        row = next;
+        rows.push(next);
     }
-    row.last().copied().unwrap_or(0)
+    at(&rows, a.len(), b.len())
 }
 
 fn meant(found: &[&str]) -> String {

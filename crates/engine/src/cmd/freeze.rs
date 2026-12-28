@@ -110,7 +110,7 @@ mod tests {
 
         let held = e.session_arc();
         for (id, params) in [
-            ("mix.insert_bypass", json!({"track": t.0, "slot": 0, "bypass": true})),
+            ("mix.insert_bypass", json!({"track": t.0, "slot": 0, "value": true})),
             ("mix.insert_param", json!({"track": t.0, "slot": "instrument", "param": "cutoff", "value": 500.0})),
         ] {
             let refused = e.execute(id, &params).unwrap_err().to_string();

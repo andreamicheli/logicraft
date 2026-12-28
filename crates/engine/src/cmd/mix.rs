@@ -19,7 +19,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Set Volume",
             [],
             None,
-            "{tracks?, db: -144..12 | delta_db, group_from_db?: displayed level for one absolute target, group_levels?: [{track, db: the level a member of its group moves from}] (one target only)}",
+            "{tracks?, db: -144..12 | delta_db?, group_from_db?: displayed level for one absolute target, group_levels?: [{track, db: the level a member of its group moves from}] (one target only)}",
             has_selection,
             volume
         ),
@@ -280,19 +280,31 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!("automation.thin", "Thin", ["Edit", "Automation"], Some("Cmd+Alt+T"), "{tracks?, tolerance?: 0.1}", has_selection, |e, p| thin(
             e, p, false
         )),
-        cmd!("automation.thin_all", "Thin All", ["Edit", "Automation"], None, "{tolerance?: 0.1}", has_tracks, |e, p| thin(e, p, true)),
-        cmd!("automation.write_to_current", "Write to Current", ["Edit", "Automation"], Some("Cmd+/"), "{tracks?}", has_range, |e, p| write_current(
-            e, p, false
-        )),
-        cmd!("automation.write_to_all", "Write to All Enabled", ["Edit", "Automation"], Some("Cmd+Alt+/"), "{tracks?}", has_range, |e, p| {
-            write_current(e, p, true)
-        }),
+        cmd!("automation.thin_all", "Thin All", ["Edit", "Automation"], None, "{tolerance?: 0.1, tracks?}", has_tracks, |e, p| thin(e, p, true)),
+        cmd!(
+            "automation.write_to_current",
+            "Write to Current",
+            ["Edit", "Automation"],
+            Some("Cmd+/"),
+            "{tracks?, start?, end?}",
+            has_range,
+            |e, p| write_current(e, p, false)
+        ),
+        cmd!(
+            "automation.write_to_all",
+            "Write to All Enabled",
+            ["Edit", "Automation"],
+            Some("Cmd+Alt+/"),
+            "{tracks?, start?, end?}",
+            has_range,
+            |e, p| { write_current(e, p, true) }
+        ),
         cmd!(
             "automation.volume_to_clip_gain",
             "Convert Volume Automation to Clip Gain",
             ["Edit", "Automation"],
             None,
-            "{tracks?} — only audio tracks, as other clips don't play clip gain",
+            "{tracks?, start?, end?} — only audio tracks, as other clips don't play clip gain",
             has_range,
             vol_to_clip_gain
         ),
@@ -301,7 +313,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Convert Clip Gain to Volume Automation",
             ["Edit", "Automation"],
             None,
-            "{tracks?} — what the volume can't play, over 12 dB, stays as clip gain; only audio tracks, as other clips don't play clip gain; refused for a track in Off or Write, which doesn't play its volume automation",
+            "{tracks?, start?, end?} — what the volume can't play, over 12 dB, stays as clip gain; only audio tracks, as other clips don't play clip gain; refused for a track in Off or Write, which doesn't play its volume automation",
             has_range,
             clip_gain_to_vol
         ),

@@ -69,7 +69,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Add Pattern Row",
             [],
             None,
-            "{clip, pitch?: 0..127 | controller?: 0..127|\"pitch_bend\"|\"pressure\" | automation?: a lane of the track as automation.set_point takes it (volume, pan, plugin:a:<parameter>, ...), whose steps' velocity 0..127 spans low?..high? | from_clip?: a row for each pitch of that MIDI clip, name?, color?: [r,g,b], channel?: 0..15, index?} → {rows: [ids added]}",
+            "{clip, pitch?: 0..127 | controller?: 0..127|\"pitch_bend\"|\"pressure\" | automation?: a lane of the track as automation.set_point takes it (volume, pan, plugin:a:<parameter>, ...), whose steps' velocity 0..127 spans `low`..`high` | from_clip?: a row for each pitch of that MIDI clip, name?, color?: [r,g,b], channel?: 0..15, index?, low?, high?} → {rows: [ids added]}",
             always,
             row_add
         ),

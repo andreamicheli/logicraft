@@ -36,6 +36,7 @@ pub(crate) mod impulse;
 mod impulse_library;
 mod insert_sections;
 mod instrument;
+pub(crate) mod known;
 pub(crate) mod loops;
 mod merge_strip;
 mod midi;
@@ -110,7 +111,7 @@ mod panic_probe {
     use crate::cmd;
 
     pub fn specs() -> Vec<CommandSpec> {
-        vec![cmd!(noundo "test.panic_probe", "Panic Probe", [], None, "{}", always, probe)]
+        vec![cmd!(noundo "test.panic_probe", "Panic Probe", [], None, "{panic?}", always, probe)]
     }
 
     fn probe(e: &mut Engine, p: &Value) -> Result<Value> {
@@ -133,6 +134,7 @@ pub use event_more::{BEAT_ANALYSIS_MAX_MINUTES, MIDI_OFFSET_SECONDS, identify_st
 pub use file::{bounce_job, stems_job};
 pub(crate) use impulse_library::Run as ImpulseRun;
 pub use insert_sections::{INSERT_SECTIONS, InsertSection, SECTION_SLOTS};
+pub use known::{check as check_params, check_against as check_params_against};
 pub(crate) use midi::KEPT_BY_UNDO as MIDI_EDITOR_KEPT_BY_UNDO;
 pub(crate) use midi::reference_kept_by_undo as midi_reference_kept_by_undo;
 pub(crate) use midi::sort_edited_notes;

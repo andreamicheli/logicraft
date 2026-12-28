@@ -2168,6 +2168,7 @@ impl Engine {
         if self.blocked_while_recording(id) {
             return Err(EngineError::Disabled(id.to_string(), "stop recording first".into()));
         }
+        cmd::check_params(id, params)?;
         let params = &*cmd::names::resolved(self, id, params)?;
         if let Err(reason) = (spec.enabled)(self) {
             // A call that names its targets (tracks, clips, a range) does not need a selection;

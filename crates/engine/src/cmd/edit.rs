@@ -25,7 +25,7 @@ pub fn specs() -> Vec<CommandSpec> {
             has_range,
             |e, p| cut_copy(e, p, true, "edit.cut")
         ),
-        cmd!(noundo "edit.copy", "Copy", ["Edit"], Some("Cmd+C"), "{tracks?, start?, end?}", has_range, |e, p| cut_copy(e, p, false, "edit.copy")),
+        cmd!(noundo "edit.copy", "Copy", ["Edit"], Some("Cmd+C"), "{clips? | tracks?, start?, end?}", has_range, |e, p| cut_copy(e, p, false, "edit.copy")),
         cmd!(
             "edit.paste",
             "Paste",
@@ -44,11 +44,19 @@ pub fn specs() -> Vec<CommandSpec> {
             has_range,
             clear
         ),
-        cmd!("edit.cut_clip_gain", "Clip Gain", ["Edit", "Cut Special"], Some("Cmd+Ctrl+X"), "{}", has_range, |e, p| {
-            super::edit_more::copy_clip_gain(e, p)?;
-            reset_clip_gain(e, p, "edit.cut_clip_gain")
-        }),
-        cmd!("edit.clear_clip_gain", "Clip Gain", ["Edit", "Clear Special"], Some("Cmd+Ctrl+B"), "{}", has_range, |e, p| reset_clip_gain(
+        cmd!(
+            "edit.cut_clip_gain",
+            "Clip Gain",
+            ["Edit", "Cut Special"],
+            Some("Cmd+Ctrl+X"),
+            "{clips? | tracks?, start?, end?}",
+            has_range,
+            |e, p| {
+                super::edit_more::copy_clip_gain(e, p)?;
+                reset_clip_gain(e, p, "edit.cut_clip_gain")
+            }
+        ),
+        cmd!("edit.clear_clip_gain", "Clip Gain", ["Edit", "Clear Special"], Some("Cmd+Ctrl+B"), "{clips?}", has_range, |e, p| reset_clip_gain(
             e,
             p,
             "edit.clear_clip_gain"
@@ -56,23 +64,21 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!("edit.cut_all_automation", "All Automation", ["Edit", "Cut Special"], None, "{tracks?, start?, end?}", has_range, |e, p| {
             super::edit_more::cut_all_automation(e, p)
         }),
-        cmd!("edit.clear_all_automation", "All Automation", ["Edit", "Clear Special"], None, "{}", has_range, |e, p| clear_automation(e, p, None)),
-        cmd!("edit.clear_pan_automation", "Pan Automation", ["Edit", "Clear Special"], None, "{}", has_range, |e, p| clear_automation(
-            e,
-            p,
-            Some("pan")
-        )),
-        cmd!("edit.clear_plugin_automation", "Plugin Automation", ["Edit", "Clear Special"], None, "{}", has_range, |e, p| clear_automation(
-            e,
-            p,
-            Some("plugin")
-        )),
+        cmd!("edit.clear_all_automation", "All Automation", ["Edit", "Clear Special"], None, "{tracks?, start?, end?}", has_range, |e, p| {
+            clear_automation(e, p, None)
+        }),
+        cmd!("edit.clear_pan_automation", "Pan Automation", ["Edit", "Clear Special"], None, "{tracks?, start?, end?}", has_range, |e, p| {
+            clear_automation(e, p, Some("pan"))
+        }),
+        cmd!("edit.clear_plugin_automation", "Plugin Automation", ["Edit", "Clear Special"], None, "{tracks?, start?, end?}", has_range, |e, p| {
+            clear_automation(e, p, Some("plugin"))
+        }),
         cmd!(
             "edit.paste_repeat_to_fill",
             "Repeat to Fill Selection",
             ["Edit", "Paste Special"],
             Some("Cmd+Alt+V"),
-            "{}",
+            "{tracks?, start?, end?}",
             has_clipboard,
             repeat_to_fill
         ),
@@ -114,13 +120,21 @@ pub fn specs() -> Vec<CommandSpec> {
             e.session_mut().edit.selected_tracks.pop();
             Ok(json!({}))
         }),
-        cmd!("edit.duplicate", "Duplicate", ["Edit"], Some("Cmd+D"), "{tracks?, start?, end?, timebase?: samples|ticks}", has_range, duplicate),
+        cmd!(
+            "edit.duplicate",
+            "Duplicate",
+            ["Edit"],
+            Some("Cmd+D"),
+            "{clips?, tracks?, start?, end?, timebase?: samples|ticks}",
+            has_range,
+            duplicate
+        ),
         cmd!(
             "edit.repeat",
             "Repeat...",
             ["Edit"],
             Some("Alt+R"),
-            "{count: integer 1..999, tracks?, start?, end?, timebase?: samples|ticks}",
+            "{count: integer 1..999, clips?, tracks?, start?, end?, timebase?: samples|ticks}",
             has_range,
             repeat
         ),
@@ -142,11 +156,19 @@ pub fn specs() -> Vec<CommandSpec> {
             has_selection,
             |e, p| move_to_track(e, p, "edit.move_clips_down", true)
         ),
-        cmd!("edit.shift", "Shift...", ["Edit"], Some("Alt+H"), "{by: samples|{seconds}, later?: bool}", has_range, shift),
+        cmd!("edit.shift", "Shift...", ["Edit"], Some("Alt+H"), "{by: samples|{seconds}, later?: bool, clips?}", has_range, shift),
         cmd!("edit.insert_silence", "Insert Silence", ["Edit"], Some("Cmd+Shift+E"), "{tracks?, start?, end?}", has_range, insert_silence),
-        cmd!("edit.separate", "At Selection", ["Edit", "Separate"], Some("Cmd+E"), "{tracks?, at?|start/end}", has_selection, separate),
+        cmd!("edit.separate", "At Selection", ["Edit", "Separate"], Some("Cmd+E"), "{tracks?, at? | start?, end?}", has_selection, separate),
         cmd!("edit.separate_on_grid", "On Grid", ["Edit", "Separate"], None, "{tracks?, start?, end?}", has_range, separate_on_grid),
-        cmd!("edit.separate_at_transients", "At Transients", ["Edit", "Separate"], None, "{sensitivity?: 0..1}", has_range, separate_at_transients),
+        cmd!(
+            "edit.separate_at_transients",
+            "At Transients",
+            ["Edit", "Separate"],
+            None,
+            "{sensitivity?: 0..1, tracks?, start?, end?}",
+            has_range,
+            separate_at_transients
+        ),
         cmd!(
             "edit.heal",
             "Heal Separation",
@@ -174,7 +196,7 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!("edit.trim_end_to_fill_selection", "End to Fill Selection", ["Edit", "Trim"], None, "{clips?, start?, end?}", has_range, |e, p| {
             trim_to_fill(e, p, "edit.trim_end_to_fill_selection", false, true)
         }),
-        cmd!("edit.trim_to_fill_selection", "To Fill Selection", ["Edit", "Trim"], None, "{}", has_range, |e, p| {
+        cmd!("edit.trim_to_fill_selection", "To Fill Selection", ["Edit", "Trim"], None, "{clips?, start?, end?}", has_range, |e, p| {
             trim_to_fill(e, p, "edit.trim_to_fill_selection", true, true)
         }),
         cmd!("edit.mute_clips", "Mute", ["Edit"], None, "{clips?}", has_selection, mute_clips),
@@ -184,7 +206,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "New Playlist",
             ["Edit", "Copy Selection to..."],
             Some("Alt+Shift+Down"),
-            "{}",
+            "{tracks?, start?, end?}",
             has_range,
             copy_to_new_playlist
         ),
@@ -193,7 +215,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Strip Silence",
             ["Edit"],
             Some("Cmd+U"),
-            "{threshold_db?: -48, min_length_ms?: 50, pad_before_ms?: 5, pad_after_ms?: 20, mode?: strip|extract|separate, name?, number?: 1, zeros?: 0, suffix?} (strip removes the silence; extract removes the audio and keeps the silence; separate separates the clips at the edges of the silence and does not remove any; with a name, the clips left in the selection are named name, zeros, a number counting up from number, suffix; MIDI clips and time- or edit-locked clips stay whole)",
+            "{tracks?, start?, end?, threshold_db?: -48, min_length_ms?: 50, pad_before_ms?: 5, pad_after_ms?: 20, mode?: strip|extract|separate, name?, number?: 1, zeros?: 0, suffix?} (strip removes the silence; extract removes the audio and keeps the silence; separate separates the clips at the edges of the silence and does not remove any; with a name, the clips left in the selection are named name, zeros, a number counting up from number, suffix; MIDI clips and time- or edit-locked clips stay whole)",
             has_range,
             strip_silence
         ),
@@ -207,9 +229,17 @@ pub fn specs() -> Vec<CommandSpec> {
             fades_create
         ),
         cmd!("edit.fades_delete", "Delete", ["Edit", "Fades"], None, "{tracks?, start?, end?}", has_selection, fades_delete),
-        cmd!("edit.fade_to_start", "Fade to Start", ["Edit", "Fades"], Some("Cmd+Ctrl+D"), "{}", has_selection, |e, p| fade_to(e, p, true)),
-        cmd!("edit.fade_to_end", "Fade to End", ["Edit", "Fades"], Some("Cmd+Ctrl+G"), "{}", has_selection, |e, p| fade_to(e, p, false)),
-        cmd!("edit.nudge", "Nudge", [], Some("Plus/Minus"), "{direction: 1|-1, count?: n, next?: bool (next larger value)}", has_selection, nudge),
+        cmd!("edit.fade_to_start", "Fade to Start", ["Edit", "Fades"], Some("Cmd+Ctrl+D"), "{tracks?}", has_selection, |e, p| fade_to(e, p, true)),
+        cmd!("edit.fade_to_end", "Fade to End", ["Edit", "Fades"], Some("Cmd+Ctrl+G"), "{tracks?}", has_selection, |e, p| fade_to(e, p, false)),
+        cmd!(
+            "edit.nudge",
+            "Nudge",
+            [],
+            Some("Plus/Minus"),
+            "{clips?, direction: 1|-1, count?: n, next?: bool (next larger value)}",
+            has_selection,
+            nudge
+        ),
         cmd!(
             noundo "edit.mode",
             "Edit Mode",
@@ -2214,7 +2244,8 @@ mod tests {
             e.session_mut().find_clip_mut(ids[0]).unwrap().edit_locked = true;
             e.session_mut().find_clip_mut(ids[1]).unwrap().time_locked = true;
             let before = bounds(&e, t);
-            let r = e.execute(id, &json!({"clips": ids, "start": 0, "end": 60_000})).unwrap();
+            let params = if id == "edit.trim_to_file_boundaries" { json!({"clips": ids}) } else { json!({"clips": ids, "start": 0, "end": 60_000}) };
+            let r = e.execute(id, &params).unwrap();
             let after = bounds(&e, t);
             assert_eq!(after[..2], before[..2], "{id} trimmed a locked clip");
             assert_ne!(after[2], before[2], "{id} left the free clip alone");
@@ -2242,7 +2273,8 @@ mod tests {
             ("edit.trim_end_to_fill_selection", (20_000, 45_000, 20_000)),
         ] {
             let (mut e, t, ids) = trim_session(&[(20_000, 10_000, 20_000)]);
-            e.execute(id, &json!({"clips": ids, "start": 5_000, "end": 45_000})).unwrap();
+            let params = if id.contains("file") { json!({"clips": ids}) } else { json!({"clips": ids, "start": 5_000, "end": 45_000}) };
+            e.execute(id, &params).unwrap();
             assert_eq!(bounds(&e, t), [trimmed], "{id}");
         }
         for (id, start) in [("edit.trim_start_to_fill_selection", 40_000), ("edit.trim_end_to_fill_selection", 0)] {
