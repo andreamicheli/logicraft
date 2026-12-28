@@ -606,6 +606,12 @@ pub(crate) fn window_params_doc(id: &str) -> Option<&'static str> {
     crate::plugin_windows::params_doc(id).or_else(|| crate::look::params_doc(id)).or_else(|| crate::studio::commands::params_doc(id))
 }
 
+/// Refuses parameters that the window's own command `id` doesn't have. The engine checks its own.
+pub(crate) fn check_window_params(id: &str, params: &Value) -> Result<(), String> {
+    let Some(doc) = window_params_doc(id) else { return Ok(()) };
+    soundcraft_engine::cmd::check_params_against(id, doc, params).map_err(|e| e.to_string())
+}
+
 impl soundcraft_engine::batch::Host for SoundApp {
     fn engine(&mut self) -> &mut soundcraft_engine::Engine {
         &mut self.engine

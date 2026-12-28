@@ -51,7 +51,7 @@ pub fn sections(s: &Session) -> Vec<Section> {
     let of = all
         .iter()
         .map(|m| Section { name: m.name.clone(), range: Range::new(m.start, if m.kind == MarkerKind::Selection { m.end } else { next(m.start) }) });
-    of.filter(|x| x.range.len() > 0).collect()
+    of.filter(|x| !x.range.is_empty()).collect()
 }
 
 /// What is measured, ready to be done on any thread.
@@ -71,7 +71,7 @@ impl Job {
 
     /// The main mix over `range`, and each of `tracks` as it is heard alone.
     pub fn mix(e: &Engine, range: Range, tracks: Vec<TrackId>) -> Result<Job> {
-        if range.len() <= 0 {
+        if range.is_empty() {
             return Err(bad("there is nothing to measure: the range is empty"));
         }
         if e.session().sample_rate.seconds(range.len()) * (tracks.len() + 1) as f64 > MAX_SECONDS {
@@ -118,7 +118,7 @@ fn mix(s: &Session, range: Range, tracks: &[TrackId]) -> Result<Value> {
     let mut parts = sections(s);
     parts.retain_mut(|x| {
         x.range = Range::new(x.range.start.max(range.start) - range.start, x.range.end.min(range.end) - range.start);
-        x.range.len() > 0
+        !x.range.is_empty()
     });
     let mut missing = Vec::new();
     let mut failed = Vec::new();

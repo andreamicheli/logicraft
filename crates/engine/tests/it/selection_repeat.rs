@@ -1312,7 +1312,7 @@ fn shuffle_assigns_midi_events_to_only_one_side_of_the_split() {
             let clips = e.session().track(midi).unwrap().clips();
             assert_eq!(clips.len(), usize::try_from(copies).unwrap() + 2);
             for i in 0..=copies + 1 {
-                let at = end * i as i64;
+                let at = end * i;
                 let clip = clips.iter().find(|c| c.start == at).unwrap();
                 let ClipContent::Midi { sequence } = &clip.content else { panic!("not MIDI") };
                 let (tick, value) = if i <= copies { (before, 20) } else { (after - s.tempo.samples_to_ticks(end, s.sample_rate), 30) };
