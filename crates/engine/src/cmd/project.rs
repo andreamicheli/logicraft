@@ -134,6 +134,13 @@ mod tests {
             assert_eq!(e.session().edit.selected_tracks.first(), e.session().tracks.first().map(|t| &t.id), "{}", t.id);
             assert_eq!(super::super::arrangement::parts(e.session()).len(), t.sections.len(), "{}", t.id);
         }
+        // A one-bar beat loops over the whole arrangement.
+        let mut e = crate::Engine::default();
+        e.execute("project.new", &json!({"template": "electronic"})).unwrap();
+        let clip = e.session().tracks[0].clips()[0].id;
+        e.execute("arrange.loop", &json!({"clips": [clip.0]})).unwrap();
+        let bars = 6 * 8;
+        assert_eq!(e.session().tracks[0].clips().len(), bars);
         let dir = std::env::temp_dir().join(format!("soundcraft-backup-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("Song.scraft");

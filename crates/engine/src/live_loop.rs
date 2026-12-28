@@ -85,9 +85,10 @@ fn repeats_nothing(c: &Clip) -> bool {
     repeats(c).is_none()
 }
 
-/// The end of the last clip that is not a repeat.
+/// The end of the song: of the last clip that is not a repeat, or of the last arrangement section.
 fn session_end(s: &Session) -> Samples {
-    s.tracks.iter().flat_map(|t| t.clips()).filter(|c| repeats_nothing(c)).map(Clip::end).max().unwrap_or(0)
+    let clips = s.tracks.iter().flat_map(|t| t.clips()).filter(|c| repeats_nothing(c)).map(Clip::end);
+    clips.chain(crate::cmd::arrangement::parts(s).iter().map(|p| p.end)).max().unwrap_or(0)
 }
 
 /// How far `c` repeats among the clips `others`, and what stops it there.
