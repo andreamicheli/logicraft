@@ -335,3 +335,25 @@ fn cells_go_on_to_what_follows_them() {
     // What was asked for goes first.
     assert_eq!(starts(&[(0, launch(t, c)), (100, launch(t, b))])[..2], [(0, Some(c)), (1, Some(b))]);
 }
+
+#[test]
+fn a_cell_that_follows_the_chord_track_takes_the_chord_of_the_bar_it_plays_in() {
+    let follow = |c: &mut Clip| {
+        c.extensions.insert(crate::REGION_PARAMS_KEY.into(), serde_json::json!({"follow": 1}));
+    };
+    let mut s = Session::default();
+    let (t, clip) = midi(&mut s);
+    let chord = |id: i64, symbol: &str| serde_json::json!({"id": id, "at": (id - 1) * BAR, "len": BAR, "symbol": symbol});
+    s.extensions.insert(soundcraft_model::chords::CHORDS_KEY.into(), serde_json::json!([chord(1, "C"), chord(2, "Db"), chord(3, "D")]));
+    let mut by_hand = s.clone();
+    for bar in 0..3 {
+        add_region(&mut by_hand, t, &clip, bar * BAR_LEN, BAR_LEN);
+    }
+    by_hand.track_mut(t).unwrap().playlist_mut().unwrap().clips.iter_mut().for_each(follow);
+    let mut looped = clip.clone();
+    follow(&mut looped);
+    let cell = add_cell(&mut s, t, looped, Cell::new(1, BAR));
+    let range = Range::new(0, 3 * BAR_LEN);
+    let (got, _) = play(&s, range, &[(0, launch(t, cell))]);
+    assert_same(&got, &render_range(&by_hand, range, 512), range, "following");
+}

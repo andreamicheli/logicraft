@@ -37,8 +37,11 @@
 //! without a view has no editor (the host shows its generic controls). An Objective-C exception
 //! thrown by a view aborts the process, like a crash inside any hosted plugin.
 //!
-//! Not hosted yet: AUv3 view controllers (AUv3 extensions are not loaded), sidechain/extra
-//! buses, and parameters outside the global scope.
+//! An effect with a second input element gets it as its side chain (`Plugin::process_keyed`); without a key that
+//! element hears the main input.
+//!
+//! Not hosted yet: AUv3 view controllers (AUv3 extensions are not loaded), buses past the
+//! side chain, and parameters outside the global scope.
 //!
 //! Off macOS (and on `wasm32`) the crate compiles to stubs: scans are empty and nothing can be
 //! created.
@@ -48,6 +51,8 @@
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
 mod ffi;
+#[cfg(any(target_os = "macos", test))]
+mod keybus;
 #[cfg(target_os = "macos")]
 mod plugin;
 #[cfg(target_os = "macos")]

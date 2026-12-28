@@ -53,10 +53,12 @@ brackets is reached like this:
 | X, E, P | Mixer, Editors, Piano Roll | `studio.mixer`, `studio.editors`, `studio.piano_roll` |
 | O, F, D | Loop Browser, File Browser, List Editors | `studio.loop_browser`, `studio.file_browser`, `studio.list_editors` |
 | G, A, W | Global Tracks, automation, Warp | `studio.global_tracks`, `studio.automation_view`, `studio.warp_view` |
+| Option-', Option-, / . | New marker at the playhead; previous and next marker | `studio.new_marker`, `markers.previous`, `markers.next` |
 | Option-B, Option-N | [Clip Grid](clip-grid.md), tracks area | `studio.clip_grid`, `studio.tracks_area` |
 | Command-Left / Right | Zoom out / in along the time | `view.zoom_out`, `view.zoom_in` |
 | Command-Up / Down | Tracks lower / taller | `studio.tracks_lower`, `studio.tracks_taller` |
 | Z | Fit the selection, or everything; again: back | `studio.zoom_fit` |
+| Control-Z | The selected tracks tall; again: as they were | `studio.zoom_focused_track` |
 | Command-G | Snap on or off | `studio.snap` |
 | Q | Quantize the selected MIDI regions with the grid last used | `region.quantize` |
 | T | Tool menu at the pointer; its letters choose, T again is the Pointer | `studio.tool_menu` |
@@ -89,7 +91,10 @@ Curve, R Marquee, N Gain.
 | L | Loop up to the next region, or stop looping | `studio.loop_regions` |
 | Command-L | Loop a number of times | `clip.loop` |
 | Command-R | Repeat once | `studio.repeat` |
+| Command-Option-R | Repeat Multiple: copies or aliases; auto, bar or beat spacing | `studio.repeat_dialog` |
+| Command-Option-Left / Right | Start / end of the selected regions to the playhead | `region.set_edge` |
 | Command-T, Command-J | Split at the playhead, join | `studio.split`, `arrange.join` |
+| Control-B | Bounce in place: the selected regions or tracks to audio | `studio.bounce_in_place` |
 | Control-M, Shift-N | Mute, rename | `edit.mute_clips`, `clip.rename` |
 | Delete | Delete | `edit.clear` |
 
@@ -98,7 +103,7 @@ Curve, R Marquee, N Gain.
 | Key | What it does | Command |
 |---|---|---|
 | M, S, Control-R, Control-I | Mute, solo, record enable, input monitoring | `mix.mute`, `mix.solo`, `mix.record_arm`, `mix.input_monitor` |
-| Option-Command-N | New tracks, with a dialog | `track.new` |
+| Option-Command-N | New tracks, with a dialog: audio, software instrument, sampler or drum pattern, with input, output and a library patch | `studio.new_tracks_dialog` |
 | Option-Command-A / S / X | New audio / software instrument / MIDI track | `studio.new_audio_track`, `studio.new_instrument_track`, `studio.new_midi_track` |
 | Command-D, Option-Shift-Command-D | A track set up like this one, empty / with its content | `studio.duplicate_track`, `studio.duplicate_track_content` |
 | Shift-Return | Rename the track | `studio.rename_track` |
@@ -110,12 +115,6 @@ Curve, R Marquee, N Gain.
 
 *Keyboard Shortcuts* also lists these, to be given one: the single tools (`studio.tool_pencil` and the like), nudging by
 a beat or a bar (`studio.nudge_beat_left` and the like), `studio.toolbar`, `studio.notes` and `studio.step_sequencer`.
-
-| Key | What it does | Command |
-|---|---|---|
-| [ | Start of the selected regions to the playhead | `region.set_edge` |
-| ] | End of the selected regions to the playhead | `region.set_edge` |
-| Command-Option-R | Repeat Multiple (copies or aliases; auto, bar or beat spacing) | `studio.repeat_dialog` |
 
 ## Mouse gestures
 

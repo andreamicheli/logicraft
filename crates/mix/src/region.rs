@@ -124,6 +124,8 @@ pub struct Shape<'a> {
     rtp: Rtp,
     /// Tick the clip starts at.
     base: i64,
+    /// Added to a note's start to find where on the chord track it sounds.
+    heard: i64,
     /// Ticks from where the quantize grid counts to the start of the clip.
     into_bar: i64,
 }
@@ -138,7 +140,13 @@ impl<'a> Shape<'a> {
         let region = RegionParams::of(&clip.extensions);
         let base = s.tempo.samples_to_ticks(clip.start, s.sample_rate);
         let into_bar = if region.grid > 0 { into_bar(s, base, region.grid) } else { 0 };
-        Shape { s, clip, region, rtp, base, into_bar }
+        Shape { s, clip, region, rtp, base, heard: base, into_bar }
+    }
+
+    /// For a clip that plays elsewhere than where it lies (a cell of the Clip Grid): its note at clip tick 0 sounds at
+    /// `tick` of the session.
+    pub(crate) fn heard_at(self, tick: i64) -> Self {
+        Shape { heard: tick, ..self }
     }
 
     /// The note as it plays, its start still counted from the start of the clip.
@@ -178,7 +186,7 @@ impl<'a> Shape<'a> {
         if follow == Follow::Off {
             return self.key(key);
         }
-        let tick = self.base.saturating_add(start);
+        let tick = self.heard.saturating_add(start);
         let mut k = (i64::from(key) + self.region.transpose).clamp(0, 127) as u8;
         if let Some(chord) = chords::chord_at(&self.s.extensions, tick) {
             k = follow.apply(k, &chord, tonality_at(self.s, tick));

@@ -13,6 +13,42 @@ pub(crate) struct Ev {
     pub(crate) velocity: u8,
 }
 
+/// A chord of the chord track, in ticks of the session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ChordSpan {
+    pub(crate) at: i64,
+    pub(crate) end: i64,
+    /// Pitch class of the root (C: 0).
+    pub(crate) root: u8,
+    /// Bit n: n semitones above the root.
+    pub(crate) intervals: u16,
+}
+
+impl ChordSpan {
+    /// The chord's notes upwards from the nearest root at or below `pitch`.
+    fn notes(self, pitch: u8) -> impl Iterator<Item = u8> {
+        let base = i32::from(pitch) - (i32::from(pitch) - i32::from(self.root)).rem_euclid(12);
+        (0..16).filter(move |i| self.intervals & (1 << i) != 0).filter_map(move |i| midi_note(base + i))
+    }
+}
+
+/// The chord track as the effects set to follow it hear it.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Chords<'a> {
+    /// In order of time, none overlapping.
+    pub(crate) spans: &'a [ChordSpan],
+    /// While stopped the chain's clock is not the session's: the chord is the one at this tick.
+    pub(crate) fixed: Option<i64>,
+}
+
+impl Chords<'_> {
+    fn at(&self, t: i64) -> Option<ChordSpan> {
+        let t = self.fixed.unwrap_or(t);
+        let i = self.spans.partition_point(|c| c.at <= t).checked_sub(1)?;
+        self.spans.get(i).copied().filter(|c| t < c.end)
+    }
+}
+
 /// Where a stage's notes go.
 type Out<'a> = &'a mut dyn FnMut(Ev);
 
@@ -124,6 +160,8 @@ struct Stage {
     voices: Voices,
     /// The randomizer: what each held key became.
     became: [u8; 128],
+    /// A chord taken from the chord track: the intervals each held key became, above `became`. 0: none.
+    chord: [u16; 128],
     step: Stepper,
 }
 
@@ -131,10 +169,10 @@ const NOTHING: u8 = u8::MAX;
 
 impl Stage {
     fn new(cfg: Config) -> Stage {
-        Stage { cfg, voices: Voices::NONE, became: [NOTHING; 128], step: Stepper::IDLE }
+        Stage { cfg, voices: Voices::NONE, became: [NOTHING; 128], chord: [0; 128], step: Stepper::IDLE }
     }
 
-    fn input(&mut self, t: i64, ev: Ev, out: Out<'_>) {
+    fn input(&mut self, t: i64, ev: Ev, chords: Chords<'_>, out: Out<'_>) {
         match self.cfg.kind {
             Kind::Velocity => out(if ev.velocity == 0 { ev } else { Ev { velocity: self.new_velocity(ev.velocity), ..ev } }),
             Kind::Transposer => {
@@ -143,6 +181,9 @@ impl Stage {
                 }
             }
             Kind::Chord => {
+                if self.cfg.follows_chords() && self.track_chord(t, ev, chords, out) {
+                    return;
+                }
                 for i in 0..self.cfg.list().len() {
                     if let Some(pitch) = self.chord_note(ev.pitch, i) {
                         self.voice(t, Ev { pitch, ..ev }, out);
@@ -179,6 +220,30 @@ impl Stage {
             _ => in_scale(n - d, key, notes).then_some(n - d).or_else(|| in_scale(n + d, key, notes).then_some(n + d)),
         });
         midi_note(near?)
+    }
+
+    /// Plays or releases the chord track's chord for a key. False when there is none: the effect's own chord plays.
+    fn track_chord(&mut self, t: i64, ev: Ev, chords: Chords<'_>, out: Out<'_>) -> bool {
+        let key = usize::from(ev.pitch);
+        let (Some(root), Some(intervals)) = (self.became.get(key).copied(), self.chord.get(key).copied()) else { return false };
+        // A release ends what the strike played, whatever chord sounds by now.
+        let playing =
+            if ev.velocity == 0 { (intervals != 0).then_some(ChordSpan { at: 0, end: 0, root: root % 12, intervals }) } else { chords.at(t) };
+        let Some(playing) = playing else {
+            if let Some(c) = self.chord.get_mut(key) {
+                *c = 0;
+            }
+            return false;
+        };
+        let from = if ev.velocity == 0 { root } else { ev.pitch };
+        for pitch in playing.notes(from) {
+            self.voice(t, Ev { pitch, ..ev }, out);
+        }
+        if let (Some(b), Some(c)) = (self.became.get_mut(key), self.chord.get_mut(key)) {
+            let root = playing.notes(from).next().unwrap_or(from);
+            (*b, *c) = if ev.velocity == 0 { (NOTHING, 0) } else { (root, playing.intervals) };
+        }
+        true
     }
 
     /// The `i`th note of the chord on `pitch`.
@@ -286,13 +351,13 @@ impl Stage {
     }
 
     /// Plays the step that is due at `t`.
-    fn play_step(&mut self, t: i64, out: Out<'_>) {
+    fn play_step(&mut self, t: i64, chords: Chords<'_>, out: Out<'_>) {
         let (rate, swing, k) = (self.cfg.rate(), self.swing(), self.step.index);
         if self.cfg.kind == Kind::Repeat {
             for i in 0..self.step.len {
                 self.strike_key(t, k, i, out);
             }
-        } else if let Some(ev) = self.arpeggio_note(k) {
+        } else if let Some(ev) = self.arpeggio_note(k, chords.at(t).filter(|_| self.cfg.follows_chords())) {
             self.strike(t, k, ev, out);
         }
         self.step.step = self.step.step.wrapping_add(1);
@@ -300,10 +365,20 @@ impl Stage {
         self.step.next = line(rate, swing, k + 1);
     }
 
-    /// The note of step `k` of the grid.
-    fn arpeggio_note(&self, k: i64) -> Option<Ev> {
-        let n = self.step.len;
+    /// The note of step `k` of the grid. With a `chord` of the chord track, its notes above the lowest held key stand in
+    /// for the held keys.
+    fn arpeggio_note(&self, k: i64, chord: Option<ChordSpan>) -> Option<Ev> {
+        let mut n = self.step.len;
         let mut keys = self.step.keys;
+        if let Some(chord) = chord
+            && let Some(low) = self.step.held().iter().min_by_key(|k| k.pitch).copied()
+        {
+            n = 0;
+            for (slot, pitch) in keys.iter_mut().zip(chord.notes(low.pitch)) {
+                *slot = Key { pitch, ..low };
+                n += 1;
+            }
+        }
         let held = keys.get_mut(..n).filter(|h| !h.is_empty())?;
         let order = self.cfg.value(3);
         if order != 4 {
@@ -354,9 +429,9 @@ fn midi_note(n: i32) -> Option<u8> {
 }
 
 /// `ev` through `stages`, and what comes out to `out`.
-fn feed(stages: &mut [Stage], t: i64, ev: Ev, out: Out<'_>) {
+fn feed(stages: &mut [Stage], t: i64, ev: Ev, chords: Chords<'_>, out: Out<'_>) {
     match stages.split_first_mut() {
-        Some((first, rest)) => first.input(t, ev, &mut |ev| feed(rest, t, ev, out)),
+        Some((first, rest)) => first.input(t, ev, chords, &mut |ev| feed(rest, t, ev, chords, out)),
         None => out(ev),
     }
 }
@@ -407,9 +482,9 @@ impl Chain {
     }
 
     /// A note arrives at `t`. [`Self::advance`] to `t` first; then the releases of `t`, then its strikes.
-    pub(crate) fn input(&mut self, t: i64, ev: Ev, out: Out<'_>) {
+    pub(crate) fn input(&mut self, t: i64, ev: Ev, chords: Chords<'_>, out: Out<'_>) {
         // What ends now ends before anything new.
-        self.release_due(t, out);
+        self.release_due(t, chords, out);
         if ev.velocity > 0
             && let Some(v) = self.pressed.get_mut(usize::from(ev.pitch))
         {
@@ -417,7 +492,7 @@ impl Chain {
         }
         let Chain { stages, len, entry, .. } = self;
         let stages = stages.get_mut(..*len).unwrap_or(&mut []);
-        let into = &mut |ev| feed(stages, t, ev, out);
+        let into = &mut |ev| feed(stages, t, ev, chords, out);
         if ev.velocity == 0 { entry.off(ev.pitch, into) } else { entry.on(t, ev, into) }
     }
 
@@ -426,30 +501,30 @@ impl Chain {
         self.stages.iter().take(self.len).map(|s| s.step.next).min().unwrap_or(i64::MAX)
     }
 
-    fn release_due(&mut self, t: i64, out: Out<'_>) {
+    fn release_due(&mut self, t: i64, chords: Chords<'_>, out: Out<'_>) {
         for i in 0..self.len {
             if let Some((stage, rest)) = self.stages().get_mut(i..).and_then(<[Stage]>::split_first_mut) {
-                stage.release_due(t, &mut |ev| feed(rest, t, ev, out));
+                stage.release_due(t, &mut |ev| feed(rest, t, ev, chords, out));
             }
         }
     }
 
     /// Plays what the effects do of their own accord before `until`, each with its time.
-    pub(crate) fn advance(&mut self, until: i64, out: &mut dyn FnMut(i64, Ev)) {
+    pub(crate) fn advance(&mut self, until: i64, chords: Chords<'_>, out: &mut dyn FnMut(i64, Ev)) {
         // Releases go before steps, and an effect before those after it.
         while let Some(((t, step), i)) = self.stages().iter().enumerate().map(|(i, s)| (s.due(), i)).min().filter(|((t, _), _)| *t < until) {
             let Some((stage, rest)) = self.stages().get_mut(i..).and_then(<[Stage]>::split_first_mut) else { return };
-            let next = &mut |ev| feed(rest, t, ev, &mut |ev| out(t, ev));
-            if step { stage.play_step(t, next) } else { stage.release_due(t, next) }
+            let next = &mut |ev| feed(rest, t, ev, chords, &mut |ev| out(t, ev));
+            if step { stage.play_step(t, chords, next) } else { stage.release_due(t, next) }
         }
     }
 
     /// No more steps after this; the notes still sounding end as they would have.
-    pub(crate) fn finish(&mut self, out: &mut dyn FnMut(i64, Ev)) {
+    pub(crate) fn finish(&mut self, chords: Chords<'_>, out: &mut dyn FnMut(i64, Ev)) {
         for s in self.stages() {
             s.step.next = i64::MAX;
             s.step.len = 0;
         }
-        self.advance(i64::MAX, out);
+        self.advance(i64::MAX, chords, out);
     }
 }
