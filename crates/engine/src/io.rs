@@ -28,6 +28,8 @@ mod overviews;
 pub(crate) use overviews::MediaFolders;
 pub use overviews::finish_overviews;
 mod record;
+#[cfg(any(unix, windows))]
+pub mod relink;
 mod render;
 mod session;
 mod strip;

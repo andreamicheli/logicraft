@@ -934,6 +934,9 @@ pub struct Engine {
     /// A finished search of the Media Folders ([`Engine::offer_refresh`]).
     #[cfg(any(unix, windows))]
     refreshed: Option<managed::Refreshed>,
+    /// Missing audio looked for off the UI thread ([`Engine::offer_relink`]).
+    #[cfg(any(unix, windows))]
+    relinked: Option<io::relink::Relinked>,
 }
 
 /// The next [`Engine::session_serial`]: unique across engines, so no two sessions share one.
@@ -1165,6 +1168,8 @@ impl Engine {
             streamed_audio: Default::default(),
             #[cfg(any(unix, windows))]
             refreshed: None,
+            #[cfg(any(unix, windows))]
+            relinked: None,
         }
     }
 
@@ -1268,6 +1273,17 @@ impl Engine {
     #[cfg(any(unix, windows))]
     pub(crate) fn take_refresh(&mut self) -> Option<managed::Refreshed> {
         self.refreshed.take()
+    }
+
+    /// Hands over missing audio looked for off the UI thread: the next `media.relink` brings it in instead of looking.
+    #[cfg(any(unix, windows))]
+    pub fn offer_relink(&mut self, found: io::relink::Relinked) {
+        self.relinked = Some(found);
+    }
+
+    #[cfg(any(unix, windows))]
+    pub(crate) fn take_relink(&mut self) -> Option<io::relink::Relinked> {
+        self.relinked.take()
     }
 
     /// Drops what was offered for imports that never ran (the command failed or was not sent).
@@ -1558,6 +1574,12 @@ impl Engine {
             // (the app autosaves on a new revision)
             self.revision = self.revision.wrapping_add(1);
         }
+    }
+    /// The session holds something no edit tells of, that only a save keeps.
+    #[cfg(any(unix, windows))]
+    pub(crate) fn needs_saving(&mut self) {
+        self.file_replaced = true;
+        self.revision = self.revision.wrapping_add(1);
     }
     pub fn mark_clean(&mut self) {
         self.dirty = false;
