@@ -156,7 +156,7 @@ pub fn new_scheme_id(s: &Session) -> u64 {
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum EngineError {
-    #[error("unknown command `{0}`")]
+    #[error("unknown command `{0}`{hint}", hint = cmd::names::hint(.0))]
     UnknownCommand(String),
     #[error("`{0}` is not available: {1}")]
     Disabled(String, String),
@@ -775,6 +775,11 @@ pub struct Engine {
     /// Recording over a region makes a take folder unless the session says otherwise. The window
     /// sets it in the layout that shows folders.
     pub prefers_take_folders: bool,
+    /// Paste with no `at` goes to the playhead and moves it past what was pasted, not to the
+    /// edit selection. The window sets it in the layout that works that way.
+    pub pastes_at_playhead: bool,
+    /// What Copy Section or Cut Section took ([`cmd::section`]).
+    pub section: Option<std::sync::Arc<cmd::section::Section>>,
     /// The region the Solo tool is playing alone ([`solo_region`]).
     pub region_solo: Option<solo_region::RegionSolo>,
     /// That output has stopped asking for audio, and has not asked since: `file.preview_audio` then
@@ -1081,6 +1086,8 @@ impl Engine {
             note_clipboard: NoteClipboard::default(),
             transport_requests: Vec::new(),
             prefers_take_folders: false,
+            pastes_at_playhead: false,
+            section: None,
             region_solo: None,
             transport: TransportStatus::default(),
             live_audio: false,
@@ -1422,6 +1429,7 @@ impl Engine {
         no_input::upgrade_legacy_inputs(&mut s);
         folders::normalize_folder_order(&mut s);
         open_with_zoom_toggle_off(&mut s);
+        self.section = None;
         open_with_view_in_range(&mut s);
         open_with_armed_input_monitoring_off(&mut s);
         if s.edit.link_timeline_edit {
@@ -2051,6 +2059,7 @@ impl Engine {
         }
         takes::follow(&before, &mut self.doc);
         live_loop::follow(&before, &mut self.doc);
+        grid::follow(&before, &mut self.doc);
         // The clips that the edit took out leave no Clip Effects behind. Undo has them in `before`.
         clip_effects::forget_gone(&before, &mut self.doc);
         let (from, to) = (undo_options::Options::of(&before.edit), undo_options::Options::of(&self.doc.edit));
@@ -2157,6 +2166,7 @@ impl Engine {
         if self.blocked_while_recording(id) {
             return Err(EngineError::Disabled(id.to_string(), "stop recording first".into()));
         }
+        let params = &*cmd::names::resolved(self, id, params)?;
         if let Err(reason) = (spec.enabled)(self) {
             // A call that names its targets (tracks, clips, a range) does not need a selection;
             // the command itself validates them.

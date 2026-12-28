@@ -27,6 +27,10 @@ const MAX_LOOKAHEAD_SECONDS: f64 = 0.010;
 /// How much of the audio before a block the EQ hears again when it has heard past that block, in seconds.
 const EQ_SETTLE_SECONDS: f64 = 0.1;
 
+/// Set in the number of a clip, it stands for a second set of its effects: a cell of the Clip Grid that starts over plays
+/// through one while its last round fades out through the other.
+pub(crate) const OTHER_HAND: u64 = 1 << 63;
+
 /// Clip-effect parameters of a clip, or None when it has none or they are bypassed.
 pub(crate) fn clip_fx_params(s: &Session, clip: u64) -> Option<impl Iterator<Item = (&str, f32)> + Clone> {
     if s.edit.values.is_empty() || Key::new(format_args!("clip_fx.bypass.{clip}")).is_none_or(|k| s.edit.flag(k.as_str())) {
@@ -245,6 +249,15 @@ impl ClipFx {
         // One read-ahead slot a block, and like a playing clip: also one about to start needs its audio now.
         self.feed(s, clip, ahead, frames, buf, true);
         self.fed = Some(ahead.saturating_add(frames as i64));
+    }
+    /// [`ClipFx::render`], starting over where `pos` doesn't go on from the last block.
+    pub(crate) fn render_from(&mut self, s: &Session, clip: &Clip, pos: Samples, frames: usize, buf: &mut [Vec<f32>]) {
+        let max = s.sample_rate.samples(MAX_LOOKAHEAD_SECONDS).saturating_add(1);
+        if self.fed.is_some_and(|fed| fed < pos || fed.saturating_sub(pos) > max) {
+            self.reset();
+            self.played = true;
+        }
+        self.render(s, clip, pos, frames, buf);
     }
     fn feed(&mut self, s: &Session, clip: &Clip, at: Samples, frames: usize, buf: &mut [Vec<f32>], hint: bool) {
         render_silenced(s, clip, at, frames, buf, hint);

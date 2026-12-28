@@ -11,6 +11,7 @@ pub(crate) mod auto_select;
 pub(crate) mod automation;
 mod automation_fields;
 mod bottom;
+mod chord_track;
 pub(crate) mod clip_grid;
 pub(crate) mod commands;
 mod control_bar;
@@ -22,6 +23,7 @@ pub(crate) mod gestures;
 mod icons;
 mod inspector;
 pub mod keys;
+pub(crate) mod lane_menu;
 pub(crate) mod lanes;
 mod library;
 pub(crate) mod loop_browser;
@@ -32,6 +34,7 @@ mod piano_roll;
 mod quick_controls;
 mod region_inspector;
 pub(crate) mod regions;
+pub(crate) mod repeat;
 mod right;
 pub(crate) mod solo;
 mod state;
@@ -49,6 +52,7 @@ pub(crate) mod warp;
 pub(crate) use step_sequencer::has_keyboard as step_sequencer_has_keyboard;
 
 pub use clip_grid::GridState;
+pub use clip_grid::bounce::GridBounce;
 pub use gestures::Drag;
 pub use state::{Bottom, Edge, LayoutStyle, Pane, Right, StudioState};
 pub use tools::ArrangeTool;
@@ -76,6 +80,7 @@ pub(crate) fn on(app: &SoundApp) -> bool {
 pub(crate) fn follow(app: &mut SoundApp) {
     // Recording over a region in this layout stacks takes in a folder.
     app.engine.prefers_take_folders = on(app);
+    app.engine.pastes_at_playhead = on(app);
     if !on(app) {
         return;
     }

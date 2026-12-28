@@ -255,6 +255,8 @@ pub struct Vst3Plugin {
     inputs: BusBuffers,
     outputs: BusBuffers,
     has_input: bool,
+    /// Whether input bus 1, the side chain, has channels.
+    has_key: bool,
     has_output: bool,
     event_input: bool,
     held: [bool; 128],
@@ -322,6 +324,7 @@ impl Vst3Plugin {
             inputs: BusBuffers::new(&[], 0),
             outputs: BusBuffers::new(&[], 0),
             has_input: false,
+            has_key: false,
             has_output: false,
             event_input: false,
             held: [false; 128],
@@ -686,6 +689,73 @@ fn queue_param(pending: &mut Vec<(u32, f64, u64)>, id: u32, normalized: Option<f
     ParamAdmission::Accepted
 }
 
+impl Vst3Plugin {
+    /// One block; `key` is what the side chain input bus hears.
+    fn run(&mut self, io: &mut [Vec<f32>], key: Option<&[Vec<f32>]>, frames: usize) {
+        if !self.inst.is_active() || self.max_block == 0 {
+            return;
+        }
+        let ch = self.channels.min(io.len());
+        let frames = io.iter().take(ch).map(Vec::len).fold(frames, usize::min);
+        if frames == 0 || ch == 0 {
+            return;
+        }
+        self.apply_edits();
+        let last = u32::try_from(frames - 1).unwrap_or(u32::MAX);
+        for e in &mut self.notes {
+            if e.time() > last {
+                e.set_time(last);
+            }
+        }
+        for c in &mut self.controls {
+            c.0 = c.0.min(last);
+        }
+        let mut start = 0usize;
+        while start < frames {
+            let n = (frames - start).min(self.max_block);
+            let end = u32::try_from(start + n).unwrap_or(u32::MAX);
+            // Feed the main input bus (mono sources fill every bus channel).
+            if self.has_input {
+                feed_input(&mut self.inputs, 0, io, ch, (start, n));
+            }
+            // Without a key the side chain hears the track itself.
+            if self.has_key {
+                let heard = key.filter(|k| !k.is_empty()).unwrap_or(io);
+                feed_input(&mut self.inputs, 1, heard, heard.len().min(MAX_CHANNELS), (start, n));
+            }
+            let k = self.notes.iter().position(|e| e.time() >= end).unwrap_or(self.notes.len());
+            let offset = u32::try_from(start).unwrap_or(u32::MAX);
+            let notes = self.notes.get(..k).unwrap_or(&[]);
+            let r = self.inst.process(ProcessInput {
+                frames: n,
+                inputs: &mut self.inputs,
+                outputs: &mut self.outputs,
+                params: &self.pending,
+                controls: &self.controls,
+                notes,
+                offset,
+                project_time: self.position,
+                transport: self.transport.as_ref(),
+            });
+            self.pending.clear();
+            // Not before the block: a session's stored values are set in one go, and the untouched
+            // defaults among them stay unsent also when a stand-in before them did change.
+            self.controller_played |= std::mem::take(&mut self.driven_waiting) || !self.controls.is_empty();
+            self.notes.drain(..k);
+            self.position = self.position.saturating_add(i64::try_from(n).unwrap_or(0));
+            match r {
+                Ok(()) if self.has_output => {
+                    read_output(&self.outputs, 0, io, ch, (start, n));
+                }
+                Err(e) => log::debug!("{}: {e}", self.info.id),
+                _ => {}
+            }
+            start += n;
+        }
+        self.controls.clear();
+    }
+}
+
 impl Plugin for Vst3Plugin {
     fn info(&self) -> &'static PluginInfo {
         self.info
@@ -702,6 +772,7 @@ impl Plugin for Vst3Plugin {
                 self.inputs = BusBuffers::new(&layout.inputs, mb);
                 self.outputs = BusBuffers::new(&layout.outputs, mb);
                 self.has_input = layout.inputs.first().is_some_and(|&c| c > 0);
+                self.has_key = layout.inputs.get(1).is_some_and(|&c| c > 0);
                 self.has_output = layout.outputs.first().is_some_and(|&c| c > 0);
                 self.event_input = layout.event_input;
                 self.max_block = mb;
@@ -789,63 +860,16 @@ impl Plugin for Vst3Plugin {
         self.plain_from_normalized(i, normalized).map(|value| self.info.params.get(i).map_or(value, |p| p.clamp(value)))
     }
 
+    fn accepts_key(&self) -> bool {
+        self.has_key && self.max_block > 0
+    }
+
     fn process(&mut self, io: &mut [Vec<f32>], frames: usize) {
-        if !self.inst.is_active() || self.max_block == 0 {
-            return;
-        }
-        let ch = self.channels.min(io.len());
-        let frames = io.iter().take(ch).map(Vec::len).fold(frames, usize::min);
-        if frames == 0 || ch == 0 {
-            return;
-        }
-        self.apply_edits();
-        let last = u32::try_from(frames - 1).unwrap_or(u32::MAX);
-        for e in &mut self.notes {
-            if e.time() > last {
-                e.set_time(last);
-            }
-        }
-        for c in &mut self.controls {
-            c.0 = c.0.min(last);
-        }
-        let mut start = 0usize;
-        while start < frames {
-            let n = (frames - start).min(self.max_block);
-            let end = u32::try_from(start + n).unwrap_or(u32::MAX);
-            // Feed the main input bus (mono sources fill every bus channel).
-            if self.has_input {
-                feed_input(&mut self.inputs, 0, io, ch, (start, n));
-            }
-            let k = self.notes.iter().position(|e| e.time() >= end).unwrap_or(self.notes.len());
-            let offset = u32::try_from(start).unwrap_or(u32::MAX);
-            let notes = self.notes.get(..k).unwrap_or(&[]);
-            let r = self.inst.process(ProcessInput {
-                frames: n,
-                inputs: &mut self.inputs,
-                outputs: &mut self.outputs,
-                params: &self.pending,
-                controls: &self.controls,
-                notes,
-                offset,
-                project_time: self.position,
-                transport: self.transport.as_ref(),
-            });
-            self.pending.clear();
-            // Not before the block: a session's stored values are set in one go, and the untouched
-            // defaults among them stay unsent also when a stand-in before them did change.
-            self.controller_played |= std::mem::take(&mut self.driven_waiting) || !self.controls.is_empty();
-            self.notes.drain(..k);
-            self.position = self.position.saturating_add(i64::try_from(n).unwrap_or(0));
-            match r {
-                Ok(()) if self.has_output => {
-                    read_output(&self.outputs, 0, io, ch, (start, n));
-                }
-                Err(e) => log::debug!("{}: {e}", self.info.id),
-                _ => {}
-            }
-            start += n;
-        }
-        self.controls.clear();
+        self.run(io, None, frames);
+    }
+
+    fn process_keyed(&mut self, io: &mut [Vec<f32>], key: &[Vec<f32>], frames: usize) {
+        self.run(io, Some(key), frames);
     }
 
     fn flush_edits(&mut self) {

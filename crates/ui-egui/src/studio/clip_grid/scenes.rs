@@ -137,19 +137,23 @@ fn trigger(app: &mut SoundApp, ui: &mut Ui, all: &[Scene], index: usize, scene: 
     }
     let playhead = app.engine.transport.position;
     resp.context_menu(|ui| {
-        let mut item = |ui: &mut Ui, on: bool, label: &str, id: &str, params: serde_json::Value| {
+        let item = |app: &mut SoundApp, ui: &mut Ui, on: bool, label: &str, id: &str, params: serde_json::Value| {
             if ui.add_enabled(on, egui::Button::new(text(label))).clicked() {
                 run(app, id, params);
                 ui.close();
             }
         };
-        item(ui, true, "Duplicate Scene", "grid.scene_duplicate", json!({"scene": scene.id}));
-        item(ui, true, "Insert Scene", "grid.scene_add", json!({"index": index}));
-        item(ui, index > 0, "Move Scene Left", "grid.scene_move", json!({"scene": scene.id, "to": index.saturating_sub(1)}));
-        item(ui, index + 1 < all.len(), "Move Scene Right", "grid.scene_move", json!({"scene": scene.id, "to": index + 1}));
-        item(ui, all.len() > 1, "Delete Scene", "grid.scene_remove", json!({"scene": scene.id}));
+        item(app, ui, true, "Duplicate Scene", "grid.scene_duplicate", json!({"scene": scene.id}));
+        item(app, ui, true, "Insert Scene", "grid.scene_add", json!({"index": index}));
+        item(app, ui, index > 0, "Move Scene Left", "grid.scene_move", json!({"scene": scene.id, "to": index.saturating_sub(1)}));
+        item(app, ui, index + 1 < all.len(), "Move Scene Right", "grid.scene_move", json!({"scene": scene.id, "to": index + 1}));
+        item(app, ui, all.len() > 1, "Delete Scene", "grid.scene_remove", json!({"scene": scene.id}));
         ui.separator();
-        item(ui, filled, "Copy Scene to the Tracks at the Playhead", "grid.perform", once(&s, scene.id, playhead));
+        let plays = app.engine.session().tracks.iter().any(|t| super::state(app, t.id).playing.is_some());
+        item(app, ui, plays, "Capture Playing Cells to a New Scene", "grid.scene_capture", json!({"index": index + 1}));
+        super::menu::add_loops(app, ui, scene.id, None);
+        item(app, ui, filled, "Copy Scene to the Tracks at the Playhead", "grid.perform", once(&s, scene.id, playhead));
+        super::pads::items(app, ui, (None, Some(scene.id)));
         ui.separator();
         if ui.button(text("Rename...")).clicked() {
             app.ui.studio.grid.renaming = Some((scene.id, scene.name.clone()));

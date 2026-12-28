@@ -240,3 +240,98 @@ fn a_cell_that_joins_in_plays_as_if_it_had_begun_before() {
         assert_same(&got, &all, Range::new(3 * BAR_LEN, 4 * BAR_LEN), "in its beat");
     }
 }
+
+#[test]
+fn a_cell_plays_through_its_clip_effects() {
+    let mut s = Session::default();
+    let (t, clip) = audio(&mut s);
+    let mut by_hand = s.clone();
+    let settings = [("gain", -6.0), ("comp.threshold", -30.0), ("comp.lookahead", 5.0), ("eq.lf_gain", 6.0)];
+    let affect = |s: &mut Session, id: ClipId| s.edit.values.extend(settings.map(|(k, v)| (format!("clip_fx.{}.{k}", id.0), v)));
+    for bar in 0..3 {
+        add_region(&mut by_hand, t, &clip, bar * BAR_LEN, BAR_LEN);
+        let id = by_hand.track(t).unwrap().clips()[bar as usize].id;
+        affect(&mut by_hand, id);
+    }
+    let cell = add_cell(&mut s, t, clip, Cell::new(1, BAR));
+    affect(&mut s, cell);
+    let range = Range::new(0, 3 * BAR_LEN);
+    let (got, _) = play(&s, range, &[(0, launch(t, cell))]);
+    let want = render_range(&by_hand, range, 512);
+    for bar in 0..3 {
+        // Without the short fade between two rounds.
+        assert_same(&got, &want, Range::new(bar * BAR_LEN + 400, (bar + 1) * BAR_LEN), "through the effects");
+    }
+}
+
+#[test]
+fn the_midi_offset_of_a_track_moves_its_cells_like_its_regions() {
+    for offset in [700, -700] {
+        let mut s = Session::default();
+        let (t, clip) = midi(&mut s);
+        s.edit.values.insert(format!("midi.offset.{}", t.0), offset as f64);
+        let mut by_hand = s.clone();
+        for bar in 1..5 {
+            add_region(&mut by_hand, t, &clip, bar * BAR_LEN, BAR_LEN);
+        }
+        let cell = add_cell(&mut s, t, clip, Cell::new(1, BAR));
+        let range = Range::new(0, 4 * BAR_LEN);
+        let (got, events) = play(&s, range, &[(30_011, launch(t, cell))]);
+        assert_eq!(
+            events,
+            [GridEvent { track: t, at: BAR_LEN, kind: GridEventKind::Start { cell, into: 0 } }],
+            "a performance is written on the bar"
+        );
+        assert_same(&got, &render_range(&by_hand, range, 512), range, "moved");
+        // Begun at once, too late for notes that are ahead: the first one still sounds.
+        let (got, events) = play(&s, range, &[(0, launch(t, cell))]);
+        assert_eq!((events[0].at, events[0].kind), (0, GridEventKind::Start { cell, into: 0 }));
+        assert!(peak(&got, Range::new(700, BAR_LEN / 4)) > 0.01, "the note on the first beat");
+    }
+}
+
+#[test]
+fn a_cell_stays_on_its_beat_when_the_tempo_changes_while_it_plays() {
+    let mut s = Session::default();
+    let (t, clip) = midi(&mut s);
+    let cell = add_cell(&mut s, t, clip, Cell::new(1, BAR));
+    let mut slow = s.clone();
+    slow.tempo.set_tempo(0, 90.0).unwrap();
+    let mut render = RangeRender::new(&s, None, Range::new(0, 8 * BAR_LEN), 512);
+    let feed = render.play_grid([(0, launch(t, cell))]);
+    let mut last = 0;
+    for block in 0..600 {
+        let now = if block < 250 { &s } else { &slow };
+        let Some((_, n)) = render.next_block(now) else { break };
+        last += n as i64;
+        let state = feed.track(t).unwrap();
+        assert_eq!(state.playing, Some(cell));
+        // The start of this block, in the bar of the tempo it was played at.
+        let tick = play::tick_at(now, last - n as i64);
+        assert!((state.into - tick.rem_euclid(BAR)).rem_euclid(BAR) <= 1, "block {block}: {} and {tick}", state.into);
+    }
+}
+
+#[test]
+fn cells_go_on_to_what_follows_them() {
+    let mut s = Session::default();
+    let (t, clip) = audio(&mut s);
+    let of = |scene, then, after| Cell { then, after, ..Cell::new(scene, BAR) };
+    let a = add_cell(&mut s, t, clip.clone(), of(1, Then::Next, 2));
+    // Over after one bar, and what follows still comes on time.
+    let b = add_cell(&mut s, t, clip.clone(), Cell { looped: false, ..of(3, Then::Random, 2) });
+    let c = add_cell(&mut s, t, clip.clone(), of(4, Then::Stop, 1));
+    let range = Range::new(0, 12 * BAR_LEN);
+    let starts = |asks: &[(Samples, GridAsk)]| -> Vec<(i64, Option<ClipId>)> {
+        let (_, events) = play(&s, range, asks);
+        events.iter().map(|e| (e.at / BAR_LEN, if let GridEventKind::Start { cell, .. } = e.kind { Some(cell) } else { None })).collect()
+    };
+    let played = starts(&[(0, launch(t, a))]);
+    assert_eq!(played[..3], [(0, Some(a)), (2, Some(b)), (3, None)]);
+    let (at, next) = played[3];
+    assert!(at == 4 && (next == Some(a) || next == Some(c)), "another one: {played:?}");
+    assert_eq!(played, starts(&[(0, launch(t, a))]), "the same every time");
+    assert_eq!(starts(&[(0, launch(t, c))]), [(0, Some(c)), (1, None)]);
+    // What was asked for goes first.
+    assert_eq!(starts(&[(0, launch(t, c)), (100, launch(t, b))])[..2], [(0, Some(c)), (1, Some(b))]);
+}

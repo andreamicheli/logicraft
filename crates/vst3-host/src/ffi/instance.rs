@@ -396,11 +396,14 @@ impl Instance {
             outputs: (0..nout).map(|i| self.bus_channels(dout, i)).collect::<Result<_, _>>()?,
             event_input: self.bus_count(event, din) > 0,
         };
-        // Main buses on, aux buses off (VST3 still gets buffers for every bus).
+        // Main buses on, and the first other input (the side chain); the rest off (VST3 still
+        // gets buffers for every bus).
+        let side_chain = layout.inputs.get(1).is_some_and(|&c| c > 0);
         for (dir, n) in [(din, nin), (dout, nout)] {
             for i in 0..n {
+                let on = i == 0 || (i == 1 && dir == din && side_chain);
                 // SAFETY: valid component; index below the bus count.
-                unsafe { self.component.activateBus(audio as sv::MediaType, dir as sv::BusDirection, i, u8::from(i == 0)) };
+                unsafe { self.component.activateBus(audio as sv::MediaType, dir as sv::BusDirection, i, u8::from(on)) };
             }
         }
         if layout.event_input {

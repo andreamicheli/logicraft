@@ -12,6 +12,8 @@ use soundcraft_model::{Session, TrackId, TrackKind};
 use soundcraft_time::{FrameRate, SampleRate};
 use std::collections::BTreeSet;
 
+mod mp3;
+
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         cmd!(noundo "session.new", "New...", ["File"], Some("Cmd+N"), "{name?: 'Untitled', sample_rate?: 48000, bit_depth?: 24, template?: blank|demo|<path of a saved template> (a template keeps its tracks, routing and settings, but no clips, at its own sample rate: a different `sample_rate` is refused; it keeps its own bit depth unless `bit_depth` is given), replace?: false}", always, new_session),
@@ -165,8 +167,8 @@ pub fn specs() -> Vec<CommandSpec> {
                 }
             }
         ),
-        cmd!(noundo "file.bounce_mix", "Bounce Mix...", ["File"], Some("Cmd+Alt+B"), "{path, format?: wav|aiff|flac, bit_depth?: 16|24|32f, sample_rate?: integer Hz (8000..768000; default session rate), start?, end?, source?: main|bus name, normalize?: false (peak to -0.1 dBFS), target_lufs?: integrated loudness to normalize to (-70..0), true_peak_ceiling_db?: -1 (with target_lufs, -30..0; the gain is lowered to keep the true peak under it), dither?: true, fold_down?: stereo, replace?: false} → lufs and true_peak_db as written; with target_lufs also gain_db and a warning when the ceiling or silence kept it from the target; a warning and failed_plugins: [{plugin, track}] when plugins put out invalid audio and the rest was rendered without them; a warning and missing_audio: [{audio, track}] when audio files are missing and the mix was rendered without them", always, bounce),
-        cmd!(noundo "file.bounce_stems", "Bounce Stems...", [], None, "{dir, format?: wav|aiff|flac, bit_depth?: 16|24|32f, start?, end?, dither?: true, fold_down?: stereo} → files; a warning, failed_plugins and missing_audio as file.bounce_mix gives them, each plugin with the files it is missing from", has_tracks, |e, p| {
+        cmd!(noundo "file.bounce_mix", "Bounce Mix...", ["File"], Some("Cmd+Alt+B"), "{path, format?: wav|aiff|flac|mp3 (default the extension of path), bit_depth?: 16|24|32f (not for mp3), sample_rate?: integer Hz (8000..768000; default session rate; an mp3 has 32000, 44100 or 48000, by default the nearest of the last two unless the session has one of them), start?, end?, source?: main|bus name, normalize?: false (peak to -0.1 dBFS), target_lufs?: integrated loudness to normalize to (-70..0), true_peak_ceiling_db?: -1 (with target_lufs, -30..0; the gain is lowered to keep the true peak under it), dither?: true (not for mp3), fold_down?: stereo (an mp3 is always folded down), replace?: false, launches?: cells and scenes of the Clip Grid to play along, as for grid.render (give `end` too), also_mp3?: false (with another format, write an mp3 beside it in the same pass, with the extension mp3), mp3_bitrate?: 320 (constant kbit/s: 32|40|48|56|64|80|96|112|128|160|192|224|256|320), mp3_quality?: 0..9 (variable bit rate instead, 0 the best), mp3_joint_stereo?: true (false codes left and right apart), tags?: {title?: session name, artist?, album?, year?, genre?, comment?, tempo?: BPM at start} (ID3 tags of the mp3)} → lufs and true_peak_db as written (as given to the encoder for an mp3); with also_mp3 also mp3: {path, bytes}; with target_lufs also gain_db and a warning when the ceiling or silence kept it from the target; a warning and failed_plugins: [{plugin, track}] when plugins put out invalid audio and the rest was rendered without them; a warning and missing_audio: [{audio, track}] when audio files are missing and the mix was rendered without them", always, bounce),
+        cmd!(noundo "file.bounce_stems", "Bounce Stems...", [], None, "{dir, format?: wav|aiff|flac|mp3, bit_depth?: 16|24|32f, start?, end?, dither?: true, fold_down?: stereo, also_mp3?: false (with another format, write an mp3 beside it in the same pass, with the extension mp3), mp3_bitrate?: 320 (constant kbit/s: 32|40|48|56|64|80|96|112|128|160|192|224|256|320), mp3_quality?: 0..9 (variable bit rate instead, 0 the best), mp3_joint_stereo?: true (false codes left and right apart), tags?: {title?: track name, artist?, album?, year?, genre?, comment?, tempo?: BPM at start} (ID3 tags of the mp3); with also_mp3 each track gets both files} → files; a warning, failed_plugins and missing_audio as file.bounce_mix gives them, each plugin with the files it is missing from", has_tracks, |e, p| {
             let mut stems = stems_job(e, p)?;
             while let Some(job) = stems.next_stem()? {
                 let path = job.path().to_path_buf();
@@ -859,6 +861,9 @@ fn bounce(e: &mut Engine, p: &Value) -> Result<Value> {
         "lufs": done.lufs,
         "true_peak_db": done.true_peak_db,
     });
+    if let Some((path, bytes)) = &done.mp3 {
+        out["mp3"] = json!({"path": path.to_string_lossy(), "bytes": bytes});
+    }
     if let (Some(t), Some(outcome), Some(o)) = (target, done.loudness, out.as_object_mut()) {
         o.insert("gain_db".into(), json!(done.gain_db));
         let warning = match outcome {
@@ -940,7 +945,8 @@ fn encode_options(name: &str, p: &Value, format: Option<&Value>) -> Result<craft
         Some(value) => value.as_str().ok_or_else(|| bad(name, "`format` must be a string"))?,
     };
     let format = craft_audio::encode_format_for(format_name).ok_or_else(|| {
-        let supported = craft_audio::ENCODE_EXTENSIONS.join(", ");
+        // Only the stems can be MP3s, too.
+        let supported = if name == crate::io::BOUNCE_STEMS_ID { crate::io::BOUNCE_EXTENSIONS } else { craft_audio::ENCODE_EXTENSIONS }.join(", ");
         bad(name, format!("cannot write `{format_name}` files (supported: {supported})"))
     })?;
     Ok(craft_audio::EncodeOptions::new(format).with_bit_depth(bounce_bit_depth(name, p)?))
@@ -965,9 +971,14 @@ pub fn stems_job(e: &Engine, p: &Value) -> Result<crate::io::StemBounce> {
     has_tracks(e).map_err(|why| EngineError::Disabled(id.into(), why))?;
     let dir = str_param(p, "dir").ok_or_else(|| bad(id, "`dir` required"))?;
     let r = bounce_range(e, id, p)?;
-    let opts = encode_options(id, p, p.get("format"))?.with_dither(bool_or(p, "dither", true));
+    let format = p.get("format");
+    let mp3 = mp3::request(e, id, p, format.and_then(Value::as_str).unwrap_or("wav"), r.start)?;
+    // With MP3s only, the other format isn't used.
+    let format = format.filter(|_| mp3.as_ref().is_none_or(|m| m.beside));
+    let opts = encode_options(id, p, format)?.with_dither(bool_or(p, "dither", true));
     let fold = fold_down_param(p, id)?;
-    crate::io::StemBounce::new(e, dir, r, &opts, fold)
+    let mp3 = mp3.map(|m| crate::io::StemMp3 { options: m.options, beside: m.beside });
+    Ok(crate::io::StemBounce::new(e, dir, r, &opts, fold)?.with_mp3(mp3))
 }
 
 /// The bounce `file.bounce_mix` runs for `p`, not rendered yet.
@@ -976,8 +987,13 @@ pub fn bounce_job(e: &Engine, p: &Value) -> Result<crate::io::Bounce> {
     let r = bounce_range(e, "file.bounce_mix", p)?;
     let ext = std::path::Path::new(&path).extension().and_then(std::ffi::OsStr::to_str).unwrap_or("wav").to_ascii_lowercase();
     let format_name = str_param(p, "format").unwrap_or(ext.as_str());
-    let format = craft_audio::encode_format_for(format_name).ok_or_else(|| {
-        let supported = craft_audio::ENCODE_EXTENSIONS.join(", ");
+    let mut mp3 = mp3::request(e, "file.bounce_mix", p, format_name, r.start)?;
+    if let Some(m) = mp3.as_mut().filter(|m| m.options.tags.title.is_empty()) {
+        m.options.tags.title.clone_from(&e.session().name);
+    }
+    let only_mp3 = mp3.as_ref().is_some_and(|m| !m.beside);
+    let format = craft_audio::encode_format_for(if only_mp3 { "wav" } else { format_name }).ok_or_else(|| {
+        let supported = crate::io::BOUNCE_EXTENSIONS.join(", ");
         bad("file.bounce_mix", format!("cannot write `{format_name}` files (supported: {supported})"))
     })?;
     let bit_depth = bounce_bit_depth("file.bounce_mix", p)?;
@@ -989,25 +1005,31 @@ pub fn bounce_job(e: &Engine, p: &Value) -> Result<crate::io::Bounce> {
     let path = std::path::Path::new(&path);
     let replace = bool_or(p, "replace", false);
     crate::io::preflight_bounce_destination(e, path, replace)?;
-    let job = match p.get("sample_rate") {
-        None => crate::io::Bounce::new(e.session_arc(), path, r, &opts, bus, normalize, fold)?,
+    let asked = match p.get("sample_rate") {
+        None => None,
         Some(value) => {
             let hz = value
                 .as_u64()
                 .and_then(|n| u32::try_from(n).ok())
                 .ok_or_else(|| bad("file.bounce_mix", "`sample_rate` must be an integer number of Hz"))?;
-            let sample_rate = SampleRate::new(hz).map_err(|err| bad("file.bounce_mix", err.to_string()))?;
-            crate::io::Bounce::new_at_rate(
-                e.session_arc(),
-                path,
-                r,
-                &opts,
-                bus,
-                crate::io::BounceDelivery { sample_rate, normalize, fold_stereo: fold },
-            )?
+            Some(SampleRate::new(hz).map_err(|err| bad("file.bounce_mix", err.to_string()))?)
         }
     };
-    let job = job.with_replace(replace);
+    let sample_rate = if only_mp3 { mp3::sample_rate(e, "file.bounce_mix", asked)? } else { asked.unwrap_or(e.session().sample_rate) };
+    let delivery = crate::io::BounceDelivery { sample_rate, normalize, fold_stereo: fold || only_mp3 };
+    let mut job = crate::io::Bounce::new_at_rate(e.session_arc(), path, r, &opts, bus, delivery)?;
+    if let Some(m) = &mp3 {
+        job = if m.beside {
+            crate::io::preflight_bounce_destination(e, &crate::io::mp3_beside(path), replace)?;
+            job.with_mp3_beside(&m.options, replace)?
+        } else {
+            job.into_mp3(&m.options)?
+        };
+    }
+    job = job.with_replace(replace);
+    if p.get("launches").is_some_and(|v| !v.is_null()) {
+        job = job.with_grid(super::grid::script(e, "file.bounce_mix", p, r.start)?);
+    }
     Ok(match target {
         Some(t) => job.with_loudness(t),
         None => job,

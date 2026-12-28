@@ -128,6 +128,12 @@ fn finish(e: &mut Engine, args: &EngineArgs, out: &mut dyn Write) -> Result<(), 
         if let Some(s) = &args.end {
             p["end"] = s.to_json();
         }
+        if let Some(kbps) = args.mp3_bitrate {
+            p["mp3_bitrate"] = json!(kbps);
+        }
+        if let Some(quality) = args.mp3_quality {
+            p["mp3_quality"] = json!(quality);
+        }
         let v = e.execute("file.bounce_mix", &p)?;
         outln!(out, "{v}");
     }

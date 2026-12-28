@@ -118,7 +118,7 @@ fn help_subcommand_shows_that_subcommands_help() {
 #[test]
 fn help_names_every_format_the_command_reads_and_writes() {
     let read = format!("({})", craft_audio::DECODE_EXTENSIONS.join(", "));
-    let write = format!("its extension picks the format ({})", craft_audio::ENCODE_EXTENSIONS.join(", "));
+    let write = format!("its extension picks the format ({})", soundcraft_engine::io::BOUNCE_EXTENSIONS.join(", "));
     let convert = invoke(&["convert", "--help"]);
     let convert = assert_help(&convert);
     assert!(convert.contains(&read) && convert.contains(&write), "{convert}");
@@ -152,6 +152,8 @@ fn every_subcommand_has_help_listing_its_arguments() {
         "--sample",
         "--bounce <OUT>",
         "--replace",
+        "--mp3-bitrate <KBPS>",
+        "--mp3-quality <0-9>",
         "--start <T>",
         "--end <T>",
         "--save <S.scraft>",

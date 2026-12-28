@@ -450,6 +450,9 @@ pub struct Insert {
     /// The session audio source a sample-playing instrument (the built-in Sampler) plays.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sample: Option<SourceId>,
+    /// The side chain (key input), for plugins that have one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidechain: Option<crate::InsertKey>,
 }
 
 fn yes() -> bool {
@@ -466,6 +469,7 @@ impl Insert {
             preset: String::from("<factory default>"),
             state: None,
             sample: None,
+            sidechain: None,
         }
     }
 

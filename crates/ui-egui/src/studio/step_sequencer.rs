@@ -123,11 +123,12 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
     };
     let mut view = ui.ctx().data_mut(|d| d.get_temp::<View>(view_id())).unwrap_or_default();
     let mut actions = Vec::new();
-    live::frame(app, &Editor { clip: clip.0, data: &data, t }, &mut view, &mut actions);
+    let in_cell = soundcraft_engine::cmd::pattern::in_cell(&app.engine, clip);
+    live::frame(app, &Editor { clip: clip.0, data: &data, in_cell, t }, &mut view, &mut actions);
     let mut body = ui.new_child(egui::UiBuilder::new().id_salt("step_sequencer").max_rect(area));
     body.set_clip_rect(area);
     body.spacing_mut().item_spacing = vec2(4.0, 0.0);
-    let ctx = Editor { clip: clip.0, data: &data, t };
+    let ctx = Editor { clip: clip.0, data: &data, in_cell, t };
     toolbar::show(app, &mut body, &ctx, &mut view, &mut actions);
     if data.detached {
         toolbar::detached(&mut body, &ctx, &mut actions);
@@ -157,6 +158,8 @@ fn without_pattern(app: &mut SoundApp, ui: &mut Ui) {
 pub(super) struct Editor<'a> {
     clip: u64,
     data: &'a PatternClip,
+    /// It is a cell of the Clip Grid.
+    in_cell: bool,
     t: Tokens,
 }
 

@@ -300,7 +300,15 @@ fn insert_time(e: &mut Engine, p: &Value) -> Result<Value> {
     }
     let s = e.session_mut();
     let ids: Vec<_> = s.tracks.iter().map(|t| t.id).collect();
-    for t in ids {
+    add_time(s, &ids, r);
+    add_time_to_song(s, r);
+    move_tempo_and_meter(s, r.start, r.start, r.end).map_err(|err| bad("event.insert_time", err.to_string()))?;
+    Ok(json!({"inserted": r.len()}))
+}
+
+/// Puts empty time at `r` into these tracks: what starts later moves along, automation with it.
+pub(super) fn add_time(s: &mut Session, tracks: &[TrackId], r: Range) {
+    for &t in tracks {
         on_every_playlist(s, t, |s| {
             crate::edit::separate_all_at(s, t, r.start);
             crate::edit::insert_silence(s, t, r);
@@ -311,6 +319,11 @@ fn insert_time(e: &mut Engine, p: &Value) -> Result<Value> {
             }
         }
     }
+}
+
+/// Moves what belongs to the whole song, apart from tempo and meter, for time put in at `r`:
+/// markers, key signatures and Song Start.
+pub(super) fn add_time_to_song(s: &mut Session, r: Range) {
     for m in &mut s.markers {
         if m.start >= r.start {
             m.start += r.len();
@@ -325,8 +338,21 @@ fn insert_time(e: &mut Engine, p: &Value) -> Result<Value> {
         }
     }
     move_song_start_with(s, r.start, r.start, r.len());
-    move_tempo_and_meter(s, r.start, r.start, r.end).map_err(|err| bad("event.insert_time", err.to_string()))?;
-    Ok(json!({"inserted": r.len()}))
+}
+
+/// Takes the time `r` out of these tracks and closes the gap.
+pub(super) fn remove_time(s: &mut Session, tracks: &[TrackId], r: Range) {
+    for &t in tracks {
+        on_every_playlist(s, t, |s| {
+            crate::edit::clear_all_range(s, t, r, false);
+            crate::edit::shift_from(s, t, r.end, -r.len());
+        });
+        if let Some(tr) = s.track_mut(t) {
+            for l in &mut tr.automation {
+                crate::edit::cut_time_from_lane(l, r);
+            }
+        }
+    }
 }
 
 /// Moves the tempo and meter changes with the clips when the time from `from` to `upto` goes and what comes after it
@@ -410,24 +436,14 @@ fn move_song_start_with(s: &mut Session, start: Samples, from: Samples, by: Samp
     }
 }
 
-fn cut_time(e: &mut Engine, p: &Value) -> Result<Value> {
+pub(super) fn cut_time(e: &mut Engine, p: &Value) -> Result<Value> {
     let r = range_param(e, "event.cut_time", p)?;
     if r.is_empty() {
         return Err(bad("event.cut_time", "selection is empty"));
     }
     let s = e.session_mut();
     let ids: Vec<_> = s.tracks.iter().map(|t| t.id).collect();
-    for t in ids {
-        on_every_playlist(s, t, |s| {
-            crate::edit::clear_all_range(s, t, r, false);
-            crate::edit::shift_from(s, t, r.end, -r.len());
-        });
-        if let Some(tr) = s.track_mut(t) {
-            for l in &mut tr.automation {
-                crate::edit::cut_time_from_lane(l, r);
-            }
-        }
-    }
+    remove_time(s, &ids, r);
     move_song_start_with(s, r.start, r.end, -r.len());
     s.markers.retain(|m| !r.contains(m.start));
     for m in &mut s.markers {

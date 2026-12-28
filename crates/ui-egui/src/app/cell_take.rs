@@ -26,16 +26,20 @@ impl SoundApp {
             }
         } else if self.take_tail.is_none() {
             let said = std::mem::take(&mut self.ui.status);
-            let made = if self.take_plan.is_none() { self.engine.finish_cell_take(self.cell_pass_at) } else { None };
+            let made = if self.take_plan.is_none() { self.engine.finish_cell_take(self.cell_pass_at) } else { Vec::new() };
             self.engine.drop_cell_take();
-            match made {
-                Some(id) => {
+            match made.as_slice() {
+                [id] => {
                     self.dialogs.session_changed(self.engine.session());
-                    let name = self.engine.session().find_clip(id).map(|(_, c)| c.name.clone()).unwrap_or_default();
+                    let name = self.engine.session().find_clip(*id).map(|(_, c)| c.name.clone()).unwrap_or_default();
                     self.ui.say(crate::localized_format!("Recorded the cell {name}", name = name));
                 }
                 // The pass said why it kept nothing.
-                None => self.ui.status = said,
+                [] => self.ui.status = said,
+                many => {
+                    self.dialogs.session_changed(self.engine.session());
+                    self.ui.say(crate::localized_format!("Recorded {n} cells", n = many.len()));
+                }
             }
         }
     }
@@ -105,5 +109,29 @@ mod tests {
         let ClipContent::Midi { sequence } = &clip.content else { panic!("a MIDI cell") };
         let notes: Vec<_> = sequence.notes.iter().map(|n| (n.pitch, n.start, n.length)).collect();
         assert_eq!((cell.length, notes), (3840, vec![(60, 960, 960)]));
+    }
+
+    #[test]
+    fn every_armed_track_records_into_its_own_cell_of_the_scene() {
+        let mut app = SoundApp::new(soundcraft_engine::Engine::default(), None, crate::Services::default());
+        app.midi_inputs = Some(soundcraft_playback::midi::MidiInputs::with_port_names(Vec::new(), vec!["Keys".to_string()]));
+        let made = app.run("track.new", json!({"name": "Keys", "kind": "instrument", "count": 2})).unwrap();
+        let ids: Vec<u64> = made["tracks"].as_array().unwrap().iter().filter_map(serde_json::Value::as_u64).collect();
+        app.run("mix.record_arm", json!({"tracks": ids, "value": true})).unwrap();
+        app.engine.grid_feed().attach(true);
+        // One of them has a cell there already: its take has nowhere to go.
+        app.run("grid.cell_new", json!({"track": ids[1], "scene": 1})).unwrap();
+        assert!(app.run("grid.record_cell", json!({"scene": 1, "bars": 1})).is_err());
+        app.run("grid.record_cell", json!({"scene": 2, "bars": 1})).unwrap();
+        app.poll_cell_take();
+        let key = |at, status| RecordedMidi { at, port: 0, status, data1: 60, data2: 100 };
+        app.midi_take.extend([key(24_000, 0x90), key(48_000, 0x80)]);
+        (0..4).for_each(|_| second(&mut app));
+        for id in ids {
+            let t = app.engine.session().track(TrackId(id)).unwrap();
+            let (clip, _) = soundcraft_engine::grid::cell_in(t, 2).expect("a cell");
+            let ClipContent::Midi { sequence } = &clip.content else { panic!("a MIDI cell") };
+            assert_eq!((sequence.notes.len(), t.clips().len()), (1, 0));
+        }
     }
 }

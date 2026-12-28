@@ -239,3 +239,209 @@ fn the_header_trims_a_line_in_one_step_and_option_opens_every_automated_lane() {
     });
     assert_eq!(soundcraft_engine::arrange::open_lanes(h.state().engine.session(), kick), ["mute", "pan"]);
 }
+
+#[test]
+fn command_v_pastes_at_the_playhead_and_leaves_it_after_the_paste() {
+    let (mut h, kick) = set_up();
+    run(&mut h, "studio.automation_view", json!({"value": false}));
+    let clip = h.state().engine.session().track(kick).unwrap().clips()[0].clone();
+    run(&mut h, "edit.select", json!({"tracks": [kick.0], "clips": [clip.id.0]}));
+    let count = h.state().engine.session().track(kick).unwrap().clips().len();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::C);
+    h.run_steps(3);
+    let at = h.state().engine.session().content_end() + 48_000;
+    run(&mut h, "transport.locate", json!({"at": at}));
+    h.key_press_modifiers(Modifiers::COMMAND, Key::V);
+    h.run_steps(4);
+    let s = h.state().engine.session();
+    let clips = s.track(kick).unwrap().clips();
+    assert_eq!(clips.len(), count + 1, "{:?}", h.state().ui.status);
+    assert!(clips.iter().any(|c| c.start == at));
+    assert_eq!(h.state().position(), at + clip.length);
+}
+
+#[test]
+fn the_pointer_fades_from_a_regions_upper_corners_and_loops_below_them() {
+    let (mut h, kick) = set_up();
+    run(&mut h, "studio.automation_view", json!({"value": false}));
+    let clip = |h: &H| h.state().engine.session().track(kick).unwrap().clips()[0].clone();
+    let c = clip(&h);
+    let others: Vec<u64> = h.state().engine.session().track(kick).unwrap().clips().iter().skip(1).map(|c| c.id.0).collect();
+    run(&mut h, "arrange.delete", json!({"clips": others}));
+    run(&mut h, "view.scroll", json!({"to": (c.start - 48_000).max(0)}));
+    let top = 4.0 / 120.0;
+    let from = spot(&h, kick, c.start, top) + vec2(3.0, 0.0);
+    drag(&mut h, from, from + vec2(60.0, 0.0));
+    let faded = clip(&h);
+    assert!(faded.fade_in.len > 0, "{:?}", h.state().ui.status);
+    assert_eq!((faded.start, faded.length), (c.start, c.length));
+    run(&mut h, "view.scroll", json!({"to": c.end() - 96_000}));
+    let from = spot(&h, kick, c.end(), top) - vec2(3.0, 0.0);
+    drag(&mut h, from, from - vec2(60.0, 0.0));
+    assert!(clip(&h).fade_out.len > 0);
+    // The right edge between the corner and the middle still loops.
+    let count = |h: &H| h.state().engine.session().track(kick).unwrap().clips().len();
+    let was = count(&h);
+    let from = spot(&h, kick, c.end(), 0.3) - vec2(2.0, 0.0);
+    let beyond = spot(&h, kick, c.end() + 2 * 96_000, 0.3);
+    drag(&mut h, from, beyond);
+    assert!(count(&h) > was, "{:?}", h.state().ui.status);
+}
+
+#[test]
+fn option_zooms_to_a_box_and_back_and_shift_places_the_playhead_and_cycle_edges() {
+    let (mut h, kick) = set_up();
+    run(&mut h, "studio.automation_view", json!({"value": false}));
+    let zoom = |h: &H| h.state().engine.session().edit.zoom.samples_per_px;
+    let was = zoom(&h);
+    let held = |h: &mut H, m: Modifiers| {
+        h.event(Event::ModifiersChanged(m));
+        h.run_steps(1);
+    };
+    // Before the first Kick region: empty lane.
+    let from = spot(&h, kick, 48_000, 0.6);
+    held(&mut h, Modifiers::ALT);
+    drag(&mut h, from, from + vec2(150.0, 0.0));
+    assert!(zoom(&h) < was, "zoomed to the box");
+    let at = spot(&h, kick, h.state().engine.session().edit.zoom.scroll + 4_800, 0.6);
+    h.hover_at(at);
+    button(&mut h, at, true);
+    button(&mut h, at, false);
+    h.run_steps(3);
+    assert!((zoom(&h) - was).abs() < 1e-6, "back");
+    held(&mut h, Modifiers::SHIFT);
+    h.run_steps(40);
+    let at = spot(&h, kick, 96_000, 0.6);
+    h.hover_at(at);
+    button(&mut h, at, true);
+    button(&mut h, at, false);
+    h.run_steps(3);
+    assert!((h.state().position() - 96_000).abs() < 4_800);
+    held(&mut h, Modifiers::NONE);
+    run(&mut h, "studio.cycle", json!({"start": 48_000, "end": 192_000}));
+    held(&mut h, Modifiers::SHIFT);
+    let tl = rect(h.state().edit_layout.timeline);
+    let x = x_of(h.state().engine.session(), tl, 240_000);
+    let ruler = pos2(x, tl.min.y - 6.0);
+    h.hover_at(ruler);
+    button(&mut h, ruler, true);
+    button(&mut h, ruler, false);
+    h.run_steps(3);
+    let cycle = h.state().engine.session().edit.timeline_selection;
+    assert_eq!(cycle.start, 48_000);
+    assert!(cycle.end > 192_000, "the nearer edge moved");
+}
+
+#[test]
+fn a_bracket_trims_to_the_playhead_and_repeat_multiple_is_answered_by_key() {
+    let (mut h, kick) = set_up();
+    run(&mut h, "studio.automation_view", json!({"value": false}));
+    let clips = |h: &H| h.state().engine.session().track(kick).unwrap().clips().to_vec();
+    let others: Vec<u64> = clips(&h).iter().skip(1).map(|c| c.id.0).collect();
+    run(&mut h, "arrange.delete", json!({"clips": others}));
+    let c = clips(&h)[0].clone();
+    run(&mut h, "edit.select", json!({"tracks": [kick.0], "clips": [c.id.0]}));
+    run(&mut h, "transport.locate", json!({"at": c.start + 96_000}));
+    h.key_press(Key::CloseBracket);
+    h.run_steps(3);
+    assert_eq!(clips(&h)[0].range().end, c.start + 96_000, "{:?}", h.state().ui.status);
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::R);
+    h.run_steps(3);
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    assert_eq!(clips(&h).len(), 3, "{:?}", h.state().ui.status);
+}
+
+#[test]
+fn the_empty_lanes_menu_makes_regions_and_a_tracks_height_follows_its_edge_and_key() {
+    use egui_kittest::kittest::Queryable;
+    let (mut h, _) = set_up();
+    run(&mut h, "studio.automation_view", json!({"value": false}));
+    let keys = h.state().engine.session().track_by_name("Keys").unwrap().id;
+    run(&mut h, "track.height", json!({"tracks": [keys.0], "height": 80}));
+    let count = |h: &H| h.state().engine.session().track(keys).unwrap().clips().len();
+    let height = |h: &H| h.state().edit_layout.rows.iter().find(|(id, _)| *id == keys.0).unwrap().1;
+    let at = h.state().engine.session().content_end() + 48_000;
+    run(&mut h, "view.scroll", json!({"to": at - 96_000}));
+    let was = count(&h);
+    let p = spot(&h, keys, at, 0.6);
+    h.hover_at(p);
+    h.run_steps(2);
+    for pressed in [true, false] {
+        h.event(Event::PointerButton { pos: p, button: PointerButton::Secondary, pressed, modifiers: Modifiers::NONE });
+        h.run_steps(2);
+    }
+    assert!(h.query_by_label("Select All in Track").is_some());
+    h.get_by_label("Create MIDI Region").click();
+    h.run_steps(3);
+    assert_eq!(count(&h), was + 1, "{:?}", h.state().ui.status);
+    let row = height(&h);
+    let edge = pos2(rect(h.state().edit_layout.timeline).min.x - 40.0, row[3] - 1.0);
+    drag(&mut h, edge, edge + vec2(0.0, 60.0));
+    let taller = height(&h);
+    assert!(taller[3] - taller[1] > row[3] - row[1], "the header's lower edge drags the height");
+    run(&mut h, "edit.select", json!({"tracks": [keys.0]}));
+    h.key_press_modifiers(Modifiers::CTRL, Key::Z);
+    h.run_steps(3);
+    assert!(height(&h)[3] - height(&h)[1] > 200.0, "{:?}", h.state().ui.status);
+}
+
+#[test]
+fn trim_loop_split_playhead_and_cycle_all_land_on_the_smart_grid() {
+    let (mut h, kick) = set_up();
+    run(&mut h, "studio.automation_view", json!({"value": false}));
+    let clips = |h: &H| h.state().engine.session().track(kick).unwrap().clips().to_vec();
+    let others: Vec<u64> = clips(&h).iter().skip(1).map(|c| c.id.0).collect();
+    run(&mut h, "arrange.delete", json!({"clips": others}));
+    run(&mut h, "edit.mode", json!({"mode": "grid"}));
+    run(&mut h, "view.grid", json!({"value": "smart"}));
+    let rate = h.state().engine.session().sample_rate.as_f64();
+    run(&mut h, "view.zoom_set", json!({"samples_per_px": rate / 50.0}));
+    let on_grid = |h: &H, at: i64| (h.state().engine.session().snap_to_grid(at) - at).abs() <= 1;
+    let c = clips(&h)[0].clone();
+    run(&mut h, "view.scroll", json!({"to": (c.start - 48_000).max(0)}));
+
+    // Trim the start, from its lower edge.
+    let from = spot(&h, kick, c.start, 0.8) + vec2(2.0, 0.0);
+    drag(&mut h, from, from + vec2(47.0, 0.0));
+    let trimmed = clips(&h)[0].clone();
+    assert!(trimmed.start > c.start && on_grid(&h, trimmed.start), "trim {}", trimmed.start);
+
+    // Loop from the upper right edge.
+    run(&mut h, "view.scroll", json!({"to": c.end() - 2 * 96_000}));
+    let from = spot(&h, kick, c.end(), 0.3) - vec2(2.0, 0.0);
+    let to = spot(&h, kick, c.end() + 137_000, 0.3);
+    drag(&mut h, from, to);
+    let end = clips(&h).iter().map(|c| c.end()).max().unwrap();
+    assert!(end > c.end() && on_grid(&h, end), "loop {end}");
+    run(&mut h, "edit.undo", json!({}));
+
+    // Split with the Scissors.
+    run(&mut h, "studio.tool", json!({"tool": "scissors"}));
+    let p = spot(&h, kick, c.end() - 100_000, 0.6);
+    h.hover_at(p);
+    h.run_steps(2);
+    button(&mut h, p, true);
+    button(&mut h, p, false);
+    h.run_steps(3);
+    let after = clips(&h);
+    assert_eq!(after.len(), 2, "{:?}", h.state().ui.status);
+    assert!(on_grid(&h, after[1].start), "split {}", after[1].start);
+    run(&mut h, "studio.tool", json!({"tool": "pointer"}));
+
+    // The playhead from the bar ruler, then a cycle drawn in its strip.
+    let tl = rect(h.state().edit_layout.timeline);
+    let x = |h: &H, at| x_of(h.state().engine.session(), tl, at);
+    let p = pos2(x(&h, c.end() - 61_000), tl.min.y - 6.0);
+    h.hover_at(p);
+    button(&mut h, p, true);
+    button(&mut h, p, false);
+    h.run_steps(3);
+    let head = h.state().position();
+    assert!(head > 0 && on_grid(&h, head), "playhead {head}");
+    let strip = tl.min.y - 24.0;
+    let (a, b) = (pos2(x(&h, c.end() - 131_000), strip), pos2(x(&h, c.end() + 61_000), strip));
+    drag(&mut h, a, b);
+    let cycle = h.state().engine.session().edit.timeline_selection;
+    assert!(!cycle.is_empty() && on_grid(&h, cycle.start) && on_grid(&h, cycle.end), "cycle {cycle:?}");
+}

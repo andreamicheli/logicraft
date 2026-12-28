@@ -20,7 +20,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "New...",
             ["Track"],
             Some("Cmd+Shift+N"),
-            "{count?: 1, format?: mono|stereo|5.1…, kind?: audio|aux|master|midi|instrument|vca|folder, name?, timebase?: samples|ticks, instrument?: plugin id, rows?: [objects with the same fields] (1–128 tracks total)}",
+            "{count?: 1, format?: mono|stereo|5.1…, kind?: audio|aux|master|midi|instrument|vca|folder, name?, timebase?: samples|ticks, instrument?: plugin id, rows?: [objects with the same fields] (1–128 tracks total)} → {tracks: ids, names: where a track got a number after the name asked for, as that was taken or is only its kind's}",
             always,
             new_track
         ),
@@ -414,7 +414,15 @@ pub(super) fn new_track(e: &mut Engine, p: &Value) -> Result<Value> {
     };
     place_after_selection(e.session_mut(), &ids);
     e.session_mut().edit.selected_tracks = ids.clone();
-    Ok(json!({"tracks": ids}))
+    let s = e.session();
+    let names: Vec<&str> = ids.iter().filter_map(|id| s.track(*id)).map(|t| t.name.as_str()).collect();
+    let rows = p.get("rows").and_then(Value::as_array).into_iter().flatten();
+    let asked: Vec<&str> = std::iter::once(p).chain(rows).filter_map(|r| str_param(r, "name")).collect();
+    let mut made = json!({"tracks": ids});
+    if !asked.is_empty() && names.iter().any(|n| !asked.contains(n)) {
+        made["names"] = json!(names);
+    }
+    Ok(made)
 }
 
 /// All rows run inside one command, so failures roll back and Undo covers the whole creation.
@@ -442,7 +450,7 @@ fn new_track_row(e: &mut Engine, p: &Value, inputs: &mut NewTrackInputs) -> Resu
         Some(value) => {
             let id = value.as_str().ok_or_else(|| bad("track.new", "`instrument` must be a plugin id string"))?;
             if kind == TrackKind::Instrument {
-                let info = super::clap::plugin_info(id).ok_or_else(|| bad("track.new", format!("unknown plugin `{id}`")))?;
+                let info = super::clap::plugin_info(id).ok_or_else(|| bad("track.new", super::names::unknown_plugin(id)))?;
                 if !info.is_instrument {
                     return Err(bad("track.new", format!("`{id}` is not an instrument")));
                 }

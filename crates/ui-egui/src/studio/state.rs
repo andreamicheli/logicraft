@@ -255,6 +255,12 @@ pub struct StudioState {
     /// The Solo tool is held on a region.
     #[serde(skip)]
     pub(super) holding_solo: bool,
+    /// Repeat Multiple was asked for.
+    #[serde(skip)]
+    pub(super) repeat_asked: bool,
+    /// The height the focused track had before it was zoomed.
+    #[serde(skip)]
+    pub(super) unzoomed: Option<f32>,
     /// The Automation Select tool's points.
     #[serde(skip)]
     pub(super) picked: Option<super::auto_select::Picked>,
@@ -300,6 +306,8 @@ impl Default for StudioState {
             point_added: false,
             typing: Default::default(),
             holding_solo: false,
+            repeat_asked: false,
+            unzoomed: None,
             picked: None,
             zooms: Vec::new(),
         }
