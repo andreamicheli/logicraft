@@ -161,3 +161,87 @@ fn a_patch_picked_in_the_library_loads_onto_the_selected_track_and_keeps_its_reg
     assert!(keys.mixer.inserts.iter().flatten().any(|i| i.plugin == "compressor"), "the patch's chain is on the track");
     assert_eq!((regions(&h), s.tracks.len()), (before, tracks));
 }
+
+#[test]
+fn down_on_a_library_row_loads_the_next_patch_onto_the_same_track() {
+    let mut h = harness(vec2(1440.0, 900.0));
+    run(&mut h, "studio.toggle_pane", json!({"pane": "library", "value": true}));
+    let tracks = h.state().engine.session().tracks.len();
+    click(&mut h, "Round Sub, Instrument");
+    let first = cutoff(&h);
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(4);
+    let s = h.state().engine.session();
+    assert_ne!(cutoff(&h), first, "Saw Bass is loaded");
+    assert_eq!(s.tracks.len(), tracks);
+    assert_eq!(s.edit.selected_tracks.first().copied(), s.track_by_name("Keys").map(|t| t.id));
+}
+
+#[test]
+fn a_second_stop_goes_to_the_cycle_start_and_the_position_can_be_typed() {
+    let mut h = harness(vec2(1440.0, 900.0));
+    run(&mut h, "studio.cycle", json!({"start": 48_000, "end": 96_000, "on": true}));
+    run(&mut h, "studio.locate", json!({"at": 10}));
+    click(&mut h, "Stop");
+    assert_eq!(h.state().position(), 48_000);
+
+    let display = h.get_by(|n| n.label().is_some_and(|l| l.starts_with("Position: bar")));
+    display.focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    h.get_by_label("Position (bar|beat|tick)").focus();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.event(egui::Event::Text("5|1|0".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert!(h.query_by(|n| n.label().is_some_and(|l| l.starts_with("Position: bar 5, beat 1,"))).is_some());
+}
+
+#[test]
+fn the_solo_key_brings_back_what_it_cleared_and_the_stack_dialog_stacks_the_selection() {
+    let mut h = harness(vec2(1440.0, 900.0));
+    run(&mut h, "mix.solo", json!({"tracks": ["Kick", "Bass"], "value": true}));
+    let solos = |h: &Harness<'_, SoundApp>| h.state().engine.session().tracks.iter().filter(|t| t.mixer.solo).count();
+    click(&mut h, "Solos: clear or restore");
+    assert_eq!(solos(&h), 0);
+    click(&mut h, "Solos: clear or restore");
+    assert_eq!(solos(&h), 2);
+
+    run(&mut h, "edit.select", json!({"tracks": ["Kick", "Snare"]}));
+    h.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::G);
+    h.run_steps(4);
+    click(&mut h, "Create");
+    let s = h.state().engine.session();
+    let stack = s.tracks.iter().find(|t| t.is_folder()).map(|t| t.id);
+    assert!(stack.is_some());
+    assert_eq!(s.track_by_name("Snare").unwrap().folder, stack);
+}
+
+#[test]
+fn mute_on_one_of_several_selected_strips_mutes_them_all() {
+    let mut h = harness(vec2(1440.0, 900.0));
+    run(&mut h, "studio.toggle_pane", json!({"pane": "mixer", "value": true}));
+    run(&mut h, "edit.select", json!({"tracks": ["Kick", "Snare"]}));
+    // The inspector shows a strip of the selection too: the mixer's comes last.
+    h.query_all_by_label("Mute for Kick").last().unwrap().click();
+    h.run_steps(3);
+    let s = h.state().engine.session();
+    let muted = |name: &str| s.track_by_name(name).unwrap().mixer.mute;
+    assert!(muted("Kick") && muted("Snare") && !muted("Bass"));
+}
+
+#[test]
+fn an_empty_send_makes_an_auxiliary_that_returns_it() {
+    let mut h = harness(vec2(1440.0, 900.0));
+    run(&mut h, "studio.toggle_pane", json!({"pane": "mixer", "value": true}));
+    run(&mut h, "edit.select", json!({"tracks": ["Kick"]}));
+    h.query_all_by_label("a, Send A for Kick").last().unwrap().click();
+    h.run_steps(3);
+    click(&mut h, "Create New Auxiliary");
+    let s = h.state().engine.session();
+    let target = s.track_by_name("Kick").unwrap().mixer.sends.first().cloned().flatten().map(|send| send.target);
+    assert!(target.is_some());
+    assert!(s.tracks.iter().any(|t| t.kind == soundcraft_model::TrackKind::Aux && Some(&t.mixer.input) == target.as_ref()));
+}

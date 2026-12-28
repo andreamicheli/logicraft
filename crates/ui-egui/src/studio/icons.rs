@@ -17,6 +17,7 @@ pub(super) enum Icon {
     Browser,
     Cycle,
     Metronome,
+    Capture,
     CountIn,
     Automation,
     Global,
@@ -159,6 +160,11 @@ pub(super) fn draw(painter: &Painter, r: Rect, icon: Icon, c: Color32) {
             painter.add(Shape::closed_line(vec![at(0.4, 0.16), at(0.6, 0.16), at(0.78, 0.84), at(0.22, 0.84)], s));
             line(at(0.26, 0.66), at(0.74, 0.66));
             line(at(0.5, 0.66), at(0.78, 0.26));
+        }
+        // A ring round a dot: what was played, taken after the fact.
+        Icon::Capture => {
+            painter.circle_stroke(at(0.5, 0.5), r.width() * 0.36, egui::Stroke::new(1.5, c));
+            painter.circle_filled(at(0.5, 0.5), r.width() * 0.16, c);
         }
         Icon::CountIn => {
             let font = crate::theme::bold(r.height() * 0.56);
