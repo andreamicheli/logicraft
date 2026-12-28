@@ -151,3 +151,24 @@ fn shaped_automation_replaces_only_its_range() {
     let lane = e.session().track(t).unwrap().lane(&soundcraft_model::AutoParam::Volume).unwrap();
     assert_eq!(lane.points.iter().map(|p| p.at).collect::<Vec<_>>(), vec![0, 450, 550, 2_000]);
 }
+
+/// Every note keeps its place and share of the region, and touching notes still touch.
+#[test]
+fn a_stretched_midi_region_takes_its_notes_along() {
+    use soundcraft_midi::{Note, Sequence};
+    use soundcraft_model::ClipContent;
+    let mut s = Session::default();
+    let t = s.add_track(TrackKind::Instrument, soundcraft_model::ChannelFormat::Stereo, Some("Keys"));
+    let note = |start, length| Note { start, length, pitch: 60, velocity: 100, channel: 0, release_velocity: 64 };
+    let sequence = Sequence { notes: vec![note(0, 960), note(960, 960), note(2880, 480)], ..Default::default() };
+    let id = s.new_clip_id();
+    let clip = Clip::midi(id, "Keys", 96_000, 96_000, sequence);
+    s.track_mut(t).unwrap().playlist_mut().unwrap().clips.push(clip);
+    let mut e = Engine::new(s);
+    e.execute("arrange.stretch", &json!({"clip": id.0, "edge": "start", "to": 48_000})).unwrap();
+    let (_, c) = e.session().find_clip(id).unwrap();
+    let ClipContent::Midi { sequence } = &c.content else { panic!() };
+    assert_eq!((c.start, c.end()), (48_000, 192_000));
+    let places: Vec<_> = sequence.notes.iter().map(|n| (n.start, n.length)).collect();
+    assert_eq!(places, [(0, 1440), (1440, 1440), (4320, 720)]);
+}

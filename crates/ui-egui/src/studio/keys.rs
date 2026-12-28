@@ -51,6 +51,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Alt+.", "markers.next"),
     ("A", "studio.automation_view"),
     ("W", "studio.warp_view"),
+    ("Cmd+F", "studio.warp_view"),
     ("Alt+B", "studio.clip_grid"),
     ("Alt+N", "studio.tracks_area"),
     ("Alt+C", "window.color_palette"),

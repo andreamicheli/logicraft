@@ -34,7 +34,7 @@ map puts it, and parts at their own speed are copied bit for bit; `crates/dsp/te
 
 ## In the tracks
 
-`W` (`studio.warp_view`) shows Warp: a switch and the algorithm in each audio track's header, and lines on the waveforms of
+`W` or Command-F (`studio.warp_view`) shows Warp: a switch and the algorithm in each audio track's header, and lines on the waveforms of
 tracks with Warp on.
 
 | | |
@@ -54,6 +54,15 @@ tracks with Warp on.
 
 Drags go to the grid when the tracks snap. Trimming, fades and moving a region stay at its edges and its name. The inspector
 has Quantize, Swing and Strength, and a switch for the region alone.
+
+## Stretching a region
+
+Drag a region's start or end with **Option** held (`arrange.stretch`): everything in it is stretched up to the pointer, and
+the tag shows how long it is now in percent. Audio goes through the track's Warp algorithm with its pitch kept (Speed moves
+the pitch), and turns Warp on for a track that has it off, as Tune does. It can be made as short as a quarter and as long as
+four times the recording, however many drags that takes. Notes, controllers and the performance kept by Quantize move in
+the same proportion. Several selected regions are stretched as much as the one dragged. With automation shown in the lane,
+Option at the end loops, as before. A pattern region's steps don't stretch: it becomes ordinary notes, and says so.
 
 ## Commands
 

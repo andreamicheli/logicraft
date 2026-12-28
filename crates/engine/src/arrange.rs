@@ -3,6 +3,10 @@
 //!
 //! Every function takes a [`Session`], so an interface can show on a copy of it what the command will do.
 
+mod stretch;
+
+pub use stretch::{Stretch, stretch};
+
 use crate::edit::{self as ops, TimeCtx, locked, trim_start};
 use soundcraft_model::{AutoParam, AutomationPoint, Clip, ClipId, Fade, FadeShape, Session, Track, TrackId};
 use soundcraft_time::{Range, Samples};
@@ -335,6 +339,18 @@ pub fn resize(s: &mut Session, r: &Resize) -> Result<Range, String> {
             put_back(s, clip, cut);
         }
     }
+    settle_edges(s, &done, &Edges { mode: r.mode, start: r.start });
+    s.find_clip(r.clip).map(|(_, c)| c.range()).ok_or_else(|| "no such region".into())
+}
+
+/// Which edges of regions moved, and what that does to the regions beside them.
+struct Edges {
+    mode: DragMode,
+    start: bool,
+}
+
+/// Deals with what lies beside regions with a new edge: their track, their ranges before and now.
+fn settle_edges(s: &mut Session, done: &[(TrackId, ClipId, Range, Range)], r: &Edges) {
     let ids: HashSet<ClipId> = done.iter().map(|d| d.1).collect();
     let mut tracks: Vec<TrackId> = done.iter().map(|d| d.0).collect();
     tracks.dedup();
@@ -366,7 +382,6 @@ pub fn resize(s: &mut Session, r: &Resize) -> Result<Range, String> {
         }
         sort(s, track);
     }
-    s.find_clip(r.clip).map(|(_, c)| c.range()).ok_or_else(|| "no such region".into())
 }
 
 /// Moves the edge two regions share, as far as both have material.

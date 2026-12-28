@@ -277,6 +277,9 @@ pub struct StudioState {
     /// The press going on added its region to the selection, so its click doesn't take it out again.
     #[serde(skip)]
     pub(super) press_added: bool,
+    /// What a stretch looks like until its audio is there.
+    #[serde(skip)]
+    pub(super) stretched: Option<super::gestures::stretch::Held>,
     /// An automation value being typed.
     #[serde(skip)]
     pub(super) entry: Option<super::automation::Entry>,
@@ -351,6 +354,7 @@ impl Default for StudioState {
             midi_seen: false,
             clips_seen: None,
             press_added: false,
+            stretched: None,
             entry: None,
             point_added: false,
             typing: Default::default(),

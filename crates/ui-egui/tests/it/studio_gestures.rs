@@ -222,6 +222,27 @@ fn edges_trim_below_and_loop_above() {
 }
 
 #[test]
+fn option_on_an_edge_stretches_the_region_in_one_undo_step() {
+    let mut u = Hand::new();
+    let (track, clip) = u.kick();
+    let steps = u.undo_steps();
+    let end = u.point(track, clip.end(), 0.75) - vec2(2.0, 0.0);
+    let to = u.point(track, clip.end() + clip.length / 2, 0.75) - vec2(2.0, 0.0);
+    u.drag(end, to, OPTION);
+    for _ in 0..600 {
+        if u.h.state().engine.pending_render().is_none() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        u.h.run_steps(1);
+    }
+    let now = u.clip(clip.id);
+    assert_eq!((now.start, u.undo_steps()), (clip.start, steps + 1));
+    assert!((now.length * 2 - clip.length * 3).abs() < clip.length / 20, "{} -> {}", clip.length, now.length);
+    assert_ne!(now.source(), clip.source(), "it plays the stretched audio");
+}
+
+#[test]
 fn the_junction_moves_both_regions_edges() {
     let mut u = Hand::new();
     let (track, clip) = u.kick();

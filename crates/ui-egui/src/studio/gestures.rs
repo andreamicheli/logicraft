@@ -4,6 +4,8 @@
 //! A drag changes nothing until its release, which runs one engine command. Until then the lanes draw [`shown`]: a copy
 //! of the session that the command's own function has changed, so the drop leaves what was drawn.
 
+pub(super) mod stretch;
+
 use super::automation::{self, Change, Edit, Grab, Line, Pull};
 use super::tools::{self, ArrangeTool};
 use super::{icons, regions};
@@ -69,6 +71,13 @@ enum Kind {
         to: Samples,
         same: bool,
     },
+    /// An edge with Option: what is in the regions is stretched up to it.
+    Stretch {
+        clips: Vec<ClipId>,
+        clip: ClipId,
+        start: bool,
+        to: Samples,
+    },
     Junction {
         left: ClipId,
         right: ClipId,
@@ -122,7 +131,7 @@ pub(crate) fn shown(app: &SoundApp) -> Arc<Session> {
             _ => now,
         },
         // An edit whose audio is still being rendered shows as it will be.
-        _ => app.engine.promised().cloned().unwrap_or(now),
+        _ => stretch::shown(app).or_else(|| app.engine.promised().cloned()).unwrap_or(now),
     }
 }
 
@@ -424,6 +433,7 @@ fn cursor(ui: &Ui, here: &At<'_>) {
         return;
     }
     match here.zone {
+        Zone::Edge(..) if here.m.alt && !here.m.shift => stretch::cursor(ctx, here.p),
         Zone::Edge(..) => ctx.set_cursor_icon(CursorIcon::ResizeHorizontal),
         Zone::Fade(..) => {
             ctx.set_cursor_icon(CursorIcon::ResizeHorizontal);
@@ -511,6 +521,9 @@ fn start(app: &mut SoundApp, here: &At<'_>) -> Option<Kind> {
             Zone::Edge(clip, start) => {
                 let clips = if s.edit.selected_clips.contains(&clip) { s.edit.selected_clips.clone() } else { vec![clip] };
                 let to = here.s.find_clip(clip).map(|(_, c)| if start { c.start } else { c.end() })?;
+                if here.m.alt && !here.m.shift {
+                    return Some(Kind::Stretch { clips, clip, start, to });
+                }
                 Some(Kind::Resize { clips, clip, start, to, same: here.m.alt && here.m.shift })
             }
             Zone::Loop(clip) => Some(Kind::Loop { clips: targets(&s, track, clip), clip, until: here.s.find_clip(clip)?.1.end() }),
@@ -727,7 +740,9 @@ pub(crate) fn drive(app: &mut SoundApp, ctx: &egui::Context, tl: Rect, p: Option
     let inside = pos2(d.p.x.max(tl.min.x).min(tl.max.x), d.p.y.max(tl.min.y).min(tl.max.y));
     let out = match d.kind {
         Kind::Band { .. } | Kind::Marquee { .. } | Kind::Move { .. } => d.p - inside,
-        Kind::Resize { .. } | Kind::Loop { .. } | Kind::Junction { .. } | Kind::Create { .. } | Kind::Split { .. } => vec2(d.p.x - inside.x, 0.0),
+        Kind::Resize { .. } | Kind::Stretch { .. } | Kind::Loop { .. } | Kind::Junction { .. } | Kind::Create { .. } | Kind::Split { .. } => {
+            vec2(d.p.x - inside.x, 0.0)
+        }
         _ => Vec2::ZERO,
     };
     if out != Vec2::ZERO {
@@ -816,6 +831,11 @@ impl Drag {
                     *to = edge(if *start { c.start } else { c.end() });
                 }
             }
+            Kind::Stretch { clip, start, to, .. } => {
+                if let Some((_, c)) = s.find_clip(*clip) {
+                    *to = edge(if *start { c.start } else { c.end() });
+                }
+            }
             Kind::Junction { right, to, .. } => {
                 if let Some((_, c)) = s.find_clip(*right) {
                     *to = edge(c.start);
@@ -881,6 +901,14 @@ impl Drag {
                 let edge = if *start { "start" } else { "end" };
                 ("arrange.resize", json!({"clip": clip.0, "clips": ids(clips), "edge": edge, "to": to, "same_length": same}))
             }
+            Kind::Stretch { clips, clip, start, to } => {
+                let (_, c) = s.find_clip(*clip)?;
+                if *to == if *start { c.start } else { c.end() } {
+                    return None;
+                }
+                let edge = if *start { "start" } else { "end" };
+                ("arrange.stretch", json!({"clip": clip.0, "clips": ids(clips), "edge": edge, "to": to}))
+            }
             Kind::Junction { left, right, to } => {
                 if s.find_clip(*right).is_none_or(|(_, c)| c.start == *to) {
                     return None;
@@ -935,6 +963,7 @@ impl Drag {
             Kind::Resize { clips, clip, start, to, same } => {
                 ops::resize(s, &Resize { clips: clips.clone(), clip: *clip, start: *start, to: *to, same_length: *same, mode })?;
             }
+            Kind::Stretch { clips, clip, start, to } => stretch::apply(s, clips, *clip, *start, (*to, mode))?,
             Kind::Junction { left, right, to } => {
                 ops::move_junction(s, *left, *right, *to)?;
             }
@@ -979,6 +1008,10 @@ impl Drag {
             Kind::Resize { clip, .. } => region(clip).map_or_else(String::new, |r| {
                 crate::localized_format!("Position {position}\nLength {length}", position = place(r.start), length = length(s, r.start, r.end))
             }),
+            Kind::Stretch { clip, start, .. } => {
+                let was = self.base.as_ref().and_then(|b| b.find_clip(*clip)).map(|(_, c)| c.range());
+                region(clip).zip(was).map_or_else(String::new, |(now, was)| stretch::says(s, was, now, *start))
+            }
             Kind::Junction { right, .. } => region(right).map_or_else(String::new, |r| place(r.start)),
             Kind::Loop { clip, until, .. } => {
                 // The loops stop at the next region, however far the pointer goes.
@@ -1051,6 +1084,9 @@ impl Drag {
             _ => {
                 if let Some((id, params)) = self.command(app.engine.session()) {
                     act(app, id, params);
+                    if let (Kind::Stretch { .. }, Some(preview)) = (&self.kind, self.preview.take()) {
+                        stretch::keep(app, preview);
+                    }
                 }
             }
         }
@@ -1170,6 +1206,7 @@ pub(super) fn overlay(app: &SoundApp, ui: &Ui, tl: Rect) {
             _ => CursorIcon::Grabbing,
         }),
         Kind::Resize { .. } | Kind::Junction { .. } => ctx.set_cursor_icon(CursorIcon::ResizeHorizontal),
+        Kind::Stretch { .. } => stretch::cursor(ctx, d.p),
         Kind::Loop { clips, until, .. } => {
             for id in clips {
                 let Some((track, c)) = s.find_clip(*id) else { continue };

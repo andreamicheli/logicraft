@@ -39,6 +39,15 @@ pub fn specs() -> Vec<CommandSpec> {
             resize
         ),
         cmd!(
+            "arrange.stretch",
+            "Stretch Regions",
+            [],
+            None,
+            "{clip: id, clips?: [id] (stretched as much), edge: start|end, to: position, mode?: as arrange.move} — makes regions longer or shorter with all that is in them: audio by the track's Warp algorithm, which it turns on, with the pitch kept (but for `speed`), notes by their place and length. Audio goes from a quarter to four times its recorded length — {start, end, ratio}",
+            always,
+            stretch
+        ),
+        cmd!(
             "arrange.junction",
             "Move Junction",
             [],
@@ -257,14 +266,28 @@ fn resize(e: &mut Engine, p: &Value) -> Result<Value> {
     const ID: &str = "arrange.resize";
     let clip = region(p, ID, "clip")?;
     let clips = if p.get("clips").is_some() { targets(e, p, ID)? } else { vec![clip] };
-    let start = match str_param(p, "edge") {
-        Some("start") => true,
-        Some("end") => false,
-        _ => return Err(bad(ID, "`edge` must be start or end")),
-    };
+    let start = start_edge(p, ID)?;
     let r = Resize { clips, clip, start, to: required(e, p, ID, "to")?, same_length: flag_param(p, ID, "same_length")?, mode: mode_param(e, p, ID)? };
     let range = ops::resize(e.session_mut(), &r).map_err(|why| bad(ID, why))?;
     Ok(json!({"start": range.start, "end": range.end}))
+}
+
+fn stretch(e: &mut Engine, p: &Value) -> Result<Value> {
+    const ID: &str = "arrange.stretch";
+    let clip = region(p, ID, "clip")?;
+    let clips = if p.get("clips").is_some() { targets(e, p, ID)? } else { vec![clip] };
+    let start = start_edge(p, ID)?;
+    let r = ops::Stretch { clips, clip, start, to: required(e, p, ID, "to")?, mode: mode_param(e, p, ID)? };
+    let (ratio, range) = ops::stretch(e.session_mut(), &r).map_err(|why| bad(ID, why))?;
+    Ok(json!({"start": range.start, "end": range.end, "ratio": ratio}))
+}
+
+fn start_edge(p: &Value, cmd: &str) -> Result<bool> {
+    match str_param(p, "edge") {
+        Some("start") => Ok(true),
+        Some("end") => Ok(false),
+        _ => Err(bad(cmd, "`edge` must be start or end")),
+    }
 }
 
 fn junction(e: &mut Engine, p: &Value) -> Result<Value> {

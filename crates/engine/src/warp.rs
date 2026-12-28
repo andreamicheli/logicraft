@@ -57,6 +57,10 @@ pub struct WarpClip {
     /// Where the region began and ended when a marker was last placed: they hold.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ends: Vec<Marker>,
+    /// How many times longer the region was made than it came in ([`crate::arrange::stretch`]). `base` and the markers
+    /// have it in them.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub stretched: f64,
     /// The notes that Tune changed ([`crate::tune`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<Note>,
@@ -90,6 +94,14 @@ pub struct Rendered {
     pub map: Vec<(f64, f64)>,
 }
 
+const fn one() -> f64 {
+    1.0
+}
+
+fn is_one(v: &f64) -> bool {
+    *v == 1.0
+}
+
 fn is_zero(v: &u64) -> bool {
     *v == 0
 }
@@ -101,7 +113,14 @@ impl WarpClip {
         }
         let w = WarpClip::deserialize(c.extensions.get(KEY)?).ok()?;
         let sound = |m: &[Marker]| m.iter().all(|m| m.src.is_finite() && m.tick.is_finite());
-        (w.base.len() >= 2 && sound(&w.base) && sound(&w.markers) && sound(&w.ends) && w.notes.iter().all(Note::sound)).then_some(w)
+        (w.base.len() >= 2
+            && sound(&w.base)
+            && sound(&w.markers)
+            && sound(&w.ends)
+            && w.notes.iter().all(Note::sound)
+            && w.stretched.is_finite()
+            && w.stretched > 0.0)
+            .then_some(w)
     }
 
     pub fn write(&self, c: &mut Clip) {
@@ -154,6 +173,7 @@ impl WarpClip {
             base,
             markers: Vec::new(),
             ends: Vec::new(),
+            stretched: 1.0,
             notes: Vec::new(),
             place: None,
             render: None,
@@ -205,6 +225,12 @@ impl WarpClip {
         self.markers.push(Marker { src, tick });
         self.markers.sort_by(|a, b| a.src.total_cmp(&b.src));
         Ok(l.clock.sample_at(tick + l.zero))
+    }
+
+    /// Has all of it play `ratio` times as long as it does.
+    pub fn stretch(&mut self, ratio: f64) {
+        self.stretched *= ratio;
+        self.base.iter_mut().chain(&mut self.markers).chain(&mut self.ends).for_each(|m| m.tick *= ratio);
     }
 
     pub fn remove_marker(&mut self, l: &Layout, src: f64) {

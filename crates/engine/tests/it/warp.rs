@@ -258,3 +258,28 @@ fn regions_of_a_take_folder_keep_their_sound_until_it_is_flattened() {
     let flat = e.session().all_clips().next().unwrap().id.0;
     run(&mut e, "warp.marker_move", json!({"clip": flat, "marker": SR / 2, "to": SR * 5 / 8}));
 }
+
+/// Dragged by its end or its start, a region plays all of its audio in the new time, and again when it is dragged back.
+#[test]
+fn a_region_stretched_by_an_edge_keeps_all_of_its_audio() {
+    let (mut e, id) = session(&[SR, 2 * SR, 3 * SR], 0);
+    let sr = SR as i64;
+    let v = run(&mut e, "arrange.stretch", json!({"clip": id.0, "edge": "end", "to": 6 * sr}));
+    assert_eq!((v["end"].as_i64(), v["ratio"].as_f64()), (Some(6 * sr), Some(1.5)));
+    let near = |found: &[i64], want: &[f64]| {
+        assert_eq!(found.len(), want.len(), "{found:?}");
+        assert!(found.iter().zip(want).all(|(a, b)| (*a as f64 - b * SR as f64).abs() < 100.0), "{found:?} {want:?}");
+    };
+    near(&onsets(&e, 8), &[1.5, 3.0, 4.5]);
+    run(&mut e, "arrange.stretch", json!({"clip": id.0, "edge": "start", "to": 3 * sr}));
+    near(&onsets(&e, 8), &[3.75, 4.5, 5.25]);
+    run(&mut e, "arrange.stretch", json!({"clip": id.0, "edge": "end", "to": 7 * sr}));
+    let c = e.session().find_clip(id).unwrap().1.clone();
+    assert_eq!(c.range(), Range::new(3 * sr, 7 * sr));
+    assert_eq!(e.session().source(c.source().unwrap()).unwrap().name, "hits", "at its own speed the recording itself plays");
+    // As far as the audio allows, and back in one step.
+    run(&mut e, "arrange.stretch", json!({"clip": id.0, "edge": "end", "to": 60 * sr}));
+    assert_eq!(e.session().find_clip(id).unwrap().1.length, 16 * sr);
+    run(&mut e, "edit.undo", json!({}));
+    assert_eq!(e.session().find_clip(id).unwrap().1, &c);
+}
