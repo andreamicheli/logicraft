@@ -73,7 +73,7 @@ pub(super) fn plugin_menu_with_search(app: &mut SoundApp, ui: &mut Ui, id: Track
         }
     }
     for c in cats {
-        ui.menu_button(format!("{c:?}"), |ui| {
+        ui.menu_button(crate::localization::text(category_name(c)), |ui| {
             for p in soundcraft_dsp::plugins().iter().filter(|p| p.category == c && !p.is_instrument && !marks.hidden(p.id)) {
                 if ui.button(p.name).clicked() {
                     pick_insert(app, ui, id, slot, p.id);
@@ -84,6 +84,23 @@ pub(super) fn plugin_menu_with_search(app: &mut SoundApp, ui: &mut Ui, id: Track
     if let Some(plugin) = hosted_menus(ui, false, &marks) {
         pick_insert(app, ui, id, slot, &plugin);
     }
+}
+
+/// A category's submenu name, as the plugin browser names it.
+fn category_name(c: soundcraft_dsp::Category) -> &'static str {
+    use soundcraft_dsp::Category as C;
+    crate::plugin_manager::category_label(match c {
+        C::Eq => "eq",
+        C::Dynamics => "dynamics",
+        C::PitchShift => "pitch_shift",
+        C::Reverb => "reverb",
+        C::Delay => "delay",
+        C::Modulation => "modulation",
+        C::Harmonic => "harmonic",
+        C::Dither => "dither",
+        C::Instrument => "instrument",
+        C::Other => "other",
+    })
 }
 
 /// The user's favorite and hidden plugins as the menus use them, looked up by id from the engine's marks each frame
