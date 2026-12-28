@@ -148,3 +148,16 @@ fn every_strip_keeps_its_whole_fader_inside_the_mixer_pane() {
         assert!(screen.contains_rect(r) && r.height() >= 90.0, "{r:?}");
     }
 }
+
+#[test]
+fn a_patch_picked_in_the_library_loads_onto_the_selected_track_and_keeps_its_region() {
+    let mut h = harness(vec2(1440.0, 900.0));
+    run(&mut h, "studio.toggle_pane", json!({"pane": "library", "value": true}));
+    let regions = |h: &Harness<'_, SoundApp>| h.state().engine.session().track_by_name("Keys").unwrap().clips().len();
+    let (before, tracks) = (regions(&h), h.state().engine.session().tracks.len());
+    click(&mut h, "Round Sub, Instrument");
+    let s = h.state().engine.session();
+    let keys = s.track_by_name("Keys").unwrap();
+    assert!(keys.mixer.inserts.iter().flatten().any(|i| i.plugin == "compressor"), "the patch's chain is on the track");
+    assert_eq!((regions(&h), s.tracks.len()), (before, tracks));
+}
