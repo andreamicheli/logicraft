@@ -19,6 +19,7 @@ craft-i18n = { version = "0.1.0", git = "https://github.com/storytold/craft-libs
 soundcraft-interchange = { path = "crates/interchange" }
 soundcraft-time = { path = "crates/time" }
 soundcraft-ltc = { path = "crates/ltc" }
+soundcraft-mp3 = { path = "crates/mp3" }
 soundcraft-midi = { path = "crates/midi" }
 soundcraft-video = { path = "crates/video" }
 soundcraft-dsp = { path = "crates/dsp" }

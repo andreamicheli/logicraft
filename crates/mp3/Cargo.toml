@@ -1,0 +1,18 @@
+[package]
+name = "soundcraft-mp3"
+description = "MP3 (MPEG-1 Audio Layer III) encoder with gapless info and ID3v2 tags"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+rustfft.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+craft-audio.workspace = true
+
+[lints]
+workspace = true

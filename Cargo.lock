@@ -6894,6 +6894,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "soundcraft-mp3"
+version = "0.21.0"
+dependencies = [
+ "craft-audio",
+ "rustfft",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "soundcraft-playback"
 version = "0.21.0"
 dependencies = [
