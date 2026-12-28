@@ -56,7 +56,7 @@ pub(super) fn section(ui: &mut Ui, title: &str, open: bool, body: impl FnOnce(&m
 pub(super) fn field(ui: &mut Ui, name: &str, value: impl FnOnce(&mut Ui)) {
     let t = Tokens::current();
     ui.horizontal(|ui| {
-        let (r, _) = ui.allocate_exact_size(vec2(62.0, 18.0), egui::Sense::hover());
+        let (r, _) = ui.allocate_exact_size(vec2(74.0, 18.0), egui::Sense::hover());
         ui.painter().text(pos2(r.max.x, r.center().y), Align2::RIGHT_CENTER, name, crate::theme::regular(11.0), t.text_dim);
         value(ui);
     });

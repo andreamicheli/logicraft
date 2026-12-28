@@ -142,7 +142,10 @@ pub(crate) fn status_bar(app: &mut SoundApp, ui: &mut Ui) {
     let mut name = s.name.replace(['\r', '\n', '\u{2028}', '\u{2029}'], " ");
     let status = capped_status(&app.ui.status);
     soundcraft_model::truncate_chars(&mut name, soundcraft_model::MAX_NAME_CHARS);
-    let left = crate::localized_format!("{} · {} Hz · {} · {} · {}", name, s.sample_rate.hz(), depth, tracks, status);
+    let mut left = crate::localized_format!("{} · {} Hz · {} · {}", name, s.sample_rate.hz(), depth, tracks);
+    if !status.is_empty() {
+        left = format!("{left} · {status}");
+    }
     let undo = app.engine.undo_label().map_or(String::new(), |l| crate::localized_format!("Undo {l}", l = crate::localization::text(l)));
     let right = status_right(undo, app.ui.show_frame_time, app.frame_ms);
     let right = ui.painter().layout_no_wrap(right, regular(11.0), t.text_dim);
