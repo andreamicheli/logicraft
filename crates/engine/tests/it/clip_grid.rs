@@ -172,3 +172,41 @@ fn a_take_recorded_into_a_cell_is_cut_at_the_lines_and_leaves_the_regions() {
     run(&mut e, "edit.undo", json!({}));
     assert!(cell(e.session(), cell_id).is_none() && regions(&e) == before);
 }
+
+#[test]
+fn cells_follow_the_tempo_from_the_file_they_were_made_of() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut e, [(audio, loop_), (keys, notes)]) = grid(dir.path());
+    let effect = format!("clip_fx.{loop_}.gain");
+    e.session_mut().edit.values.insert(effect, -3.0);
+    let of = |e: &Engine, id: u64| cell(e.session(), ClipId(id)).map(|(_, c, _)| (c.source(), c.length)).unwrap();
+    let original = of(&e, loop_);
+    assert_eq!(original.1, BAR, "at its own tempo it plays as it is");
+    let slower = BAR * 4 / 3;
+    run(&mut e, "event.tempo", json!({"at": 0, "bpm": 90}));
+    let (rendered, length) = of(&e, loop_);
+    assert!(rendered != original.0 && (length - slower).abs() <= 1, "a bar at the new tempo: {length}");
+    assert!((of(&e, notes).1 - slower).abs() <= 1, "notes, too");
+
+    // Written into the tracks area, on a track without Warp, it sounds the same.
+    let launches = json!([{"scene": 1}]);
+    let out = dir.path().join("slow.wav").to_string_lossy().into_owned();
+    run(&mut e, "grid.render", json!({"path": out, "start": 0, "end": 2 * slower, "launches": launches}));
+    let (_, played) = craft_audio::decode(&std::fs::read(&out).unwrap(), Some("wav")).unwrap();
+    run(&mut e, "grid.perform", json!({"start": 0, "end": 2 * slower, "launches": launches}));
+    assert_eq!(e.session().track(TrackId(audio)).unwrap().clips()[0].source(), rendered);
+    let tracks = sound(e.session(), 2 * slower);
+    let near = |i: i64| [0, slower, 2 * slower].iter().any(|at| (at - 2..at + 400).contains(&i));
+    for (a, b) in played.channels.iter().zip(&tracks) {
+        assert_eq!((0i64..).zip(a.iter().zip(b)).find(|(i, (a, b))| (**a - **b).abs() > 1e-4 && !near(*i)), None);
+    }
+    assert_eq!(e.session().track(TrackId(keys)).unwrap().clips().len(), 2);
+    run(&mut e, "edit.undo", json!({}));
+
+    // Back at its tempo it is the file again; without the setting it stays that.
+    run(&mut e, "event.tempo", json!({"at": 0, "bpm": 120}));
+    assert_eq!(of(&e, loop_), original);
+    run(&mut e, "grid.cell_set", json!({"cell": loop_, "follow_tempo": false}));
+    run(&mut e, "event.tempo", json!({"at": 0, "bpm": 90}));
+    assert_eq!(of(&e, loop_), original);
+}

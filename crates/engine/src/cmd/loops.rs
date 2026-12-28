@@ -373,6 +373,31 @@ fn conformed_frames(s: &Session, item: &Item, frames: usize, at: Samples, warnin
     usize::try_from(out).ok().filter(|&n| n > 0)
 }
 
+/// How long a file is at its own tempo.
+pub(super) struct Own {
+    /// `None`: it plays at its own speed.
+    pub(super) ticks: Option<f64>,
+    pub(super) warning: Option<&'static str>,
+}
+
+/// What `p`, as for `loops.insert`, asks of the file's length in ticks.
+pub(super) fn own_ticks(e: &mut Engine, id: &str, p: &Value) -> Result<Own> {
+    let own = |ticks, warning| Ok(Own { ticks, warning });
+    let item = item_of(e, &path_param(p, id)?, id)?;
+    if !default_on(p, id, "conform")? || item.kind == ItemKind::Midi || item.one_shot {
+        return own(None, None);
+    }
+    let (Some(tempo), Some(seconds)) = (item.tempo.filter(|t| *t > 0.0), item.duration) else {
+        return own(None, Some("the file's tempo is unknown: it plays at its own speed"));
+    };
+    let ratio = tempo / e.session().tempo.tempo_at_tick(0);
+    if !RATIOS.contains(&ratio) {
+        return Err(bad(id, format!("the file would have to be stretched {ratio:.2} times: pass `conform: false` to keep its speed")));
+    }
+    let beats = item.beats.filter(|b| (b * 60.0 / tempo - seconds).abs() <= seconds * 0.01).unwrap_or(seconds * tempo / 60.0);
+    own(Some(beats * TICKS_PER_QUARTER as f64), None)
+}
+
 /// The whole file at the session rate.
 fn decode(path: &Path, rate: u32) -> Result<AudioBuffer> {
     let bytes = crate::io::read_file_capped(path, MAX_CONFORM_BYTES)?;

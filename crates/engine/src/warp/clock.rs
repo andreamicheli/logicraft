@@ -1,6 +1,6 @@
 //! The tempo map between samples and ticks, with fractions on both sides.
 
-use soundcraft_model::Session;
+use soundcraft_model::{Clip, GRID_CELL_KEY, Session};
 use soundcraft_time::TICKS_PER_QUARTER;
 
 /// [`soundcraft_time::TempoMap`] gives whole samples for whole ticks. A stretch needs the exact place.
@@ -25,6 +25,17 @@ impl Clock {
             parts.push((0.0, 0.0, s.sample_rate.as_f64() / (2.0 * TICKS_PER_QUARTER as f64)));
         }
         Clock { parts }
+    }
+
+    /// The clock `c` runs by. A cell of the Clip Grid is on no place of the timeline: the tempo at the start is its own.
+    pub fn of(s: &Session, c: &Clip) -> Clock {
+        let all = Clock::new(s);
+        if c.extensions.contains_key(GRID_CELL_KEY) { all.start() } else { all }
+    }
+
+    /// The tempo at the start all along.
+    pub(super) fn start(&self) -> Clock {
+        Clock { parts: self.parts.iter().take(1).copied().collect() }
     }
 
     pub fn sample_at(&self, tick: f64) -> f64 {

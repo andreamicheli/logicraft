@@ -2,10 +2,10 @@
 
 use super::render::Job;
 use super::stock::{Made, Missing, Stock, Task};
-use super::{Clock, KEY, Layout, Place, Rendered, SAME, TRACK_KEY, TRANSIENTS_KEY, WarpClip, algorithm, set_transients, transients};
+use super::{Clock, KEY, Layout, Place, Rendered, SAME, TRACK_KEY, TRANSIENTS_KEY, WarpClip, algorithm_of, set_transients, transients};
 use soundcraft_dsp::tune::Note;
 use soundcraft_dsp::warp::{Algorithm, Pin, WarpMap};
-use soundcraft_model::{Clip, ClipContent, ClipId, FileFormat, Session, SourceAudio, SourceId, Track};
+use soundcraft_model::{Clip, ClipContent, ClipId, FileFormat, GRID_CELL_KEY, Session, SourceAudio, SourceId, Track};
 use soundcraft_time::Samples;
 use std::collections::{BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
@@ -21,9 +21,10 @@ const HANDLE_SECONDS: f64 = 30.0;
 /// up to date and this is to be done over when that is made.
 pub(crate) fn follow(before: &Session, doc: &mut Arc<Session>, stock: &mut Stock) -> Vec<String> {
     let concerned = |s: &Session| {
-        s.tracks
-            .iter()
-            .any(|t| t.extensions.contains_key(TRACK_KEY) || t.playlists.iter().flat_map(|p| &p.clips).any(|c| c.extensions.contains_key(KEY)))
+        s.tracks.iter().any(|t| {
+            t.extensions.contains_key(TRACK_KEY)
+                || t.playlists.iter().flat_map(|p| &p.clips).any(|c| c.extensions.contains_key(KEY) || c.is_audio() && algorithm_of(t, c).is_some())
+        })
     };
     if !concerned(doc) {
         return Vec::new();
@@ -35,7 +36,7 @@ pub(crate) fn follow(before: &Session, doc: &mut Arc<Session>, stock: &mut Stock
         let s = Arc::make_mut(doc);
         let mut done: Vec<ClipId> = Vec::new();
         for (t, p, i) in todo {
-            let Some((track, c)) = at(s, (t, p, i)).map(|(t, c)| (algorithm(t), c.clone())) else { continue };
+            let Some((track, c)) = at(s, (t, p, i)).map(|(t, c)| (algorithm_of(t, c), c.clone())) else { continue };
             match edit.updated(s, &c, track, stock) {
                 Ok(Some(new)) => {
                     if let Some(c) = clip_at(s, (t, p, i)) {
@@ -63,22 +64,40 @@ fn clip_at(s: &mut Session, (t, p, i): (usize, usize, usize)) -> Option<&mut Cli
     s.tracks.get_mut(t)?.playlists.get_mut(p)?.clips.get_mut(i)
 }
 
+/// The clock of the timeline and that of the cells of the Clip Grid ([`Clock::of`]).
+struct Clocks {
+    line: Clock,
+    cells: Clock,
+}
+
+impl Clocks {
+    fn new(s: &Session) -> Clocks {
+        let line = Clock::new(s);
+        Clocks { cells: line.start(), line }
+    }
+
+    fn of(&self, c: &Clip) -> &Clock {
+        if c.extensions.contains_key(GRID_CELL_KEY) { &self.cells } else { &self.line }
+    }
+}
+
 struct Edit {
     /// The clips before the edit, and whether their track warps them, with what.
     was: HashMap<ClipId, (Clip, Option<Algorithm>)>,
-    old: Clock,
-    now: Clock,
+    old: Clocks,
+    now: Clocks,
     retimed: bool,
     transients_changed: bool,
 }
 
 impl Edit {
     fn new(before: &Session, doc: &Session) -> Edit {
-        let was = before.tracks.iter().flat_map(|t| t.playlists.iter().flat_map(|p| &p.clips).map(|c| (c.id, (c.clone(), algorithm(t))))).collect();
+        let was =
+            before.tracks.iter().flat_map(|t| t.playlists.iter().flat_map(|p| &p.clips).map(|c| (c.id, (c.clone(), algorithm_of(t, c))))).collect();
         Edit {
             was,
-            old: Clock::new(before),
-            now: Clock::new(doc),
+            old: Clocks::new(before),
+            now: Clocks::new(doc),
             retimed: before.tempo.tempos() != doc.tempo.tempos() || before.sample_rate != doc.sample_rate,
             transients_changed: before.extensions.get(TRANSIENTS_KEY) != doc.extensions.get(TRANSIENTS_KEY),
         }
@@ -89,9 +108,9 @@ impl Edit {
         let ids: BTreeSet<ClipId> = s.all_clips().map(|c| c.id).collect();
         let mut out = Vec::new();
         for (t, track) in s.tracks.iter().enumerate() {
-            let now = algorithm(track);
             for (p, pl) in track.playlists.iter().enumerate() {
                 for (i, c) in pl.clips.iter().enumerate() {
+                    let now = algorithm_of(track, c);
                     if !c.is_audio() || now.is_none() && !c.extensions.contains_key(KEY) {
                         continue;
                     }
@@ -115,16 +134,17 @@ impl Edit {
     /// `c` as it should be, `None` when it is.
     fn updated(&self, s: &mut Session, c: &Clip, track: Option<Algorithm>, stock: &mut Stock) -> Result<Option<Clip>, Missing> {
         let mut new = c.clone();
+        let (old, now) = (self.old.of(c), self.now.of(c));
         let carried = self.retimed && track.is_some() && self.was.get(&c.id).is_some_and(|(was, _)| was.start == c.start);
         if carried {
-            new.start = self.now.sample_at(self.old.tick_at(c.start as f64)).round() as Samples;
+            new.start = now.sample_at(old.tick_at(c.start as f64)).round() as Samples;
         }
         let kept = WarpClip::of(s, c);
         if kept.is_none() {
             // Another process replaced the audio: what the markers were on is gone.
             new.extensions.remove(KEY);
         }
-        let Some(mut w) = kept.or_else(|| track.and_then(|_| WarpClip::new(s, &new, &self.now))) else {
+        let Some(mut w) = kept.or_else(|| track.and_then(|_| WarpClip::new(s, &new, now))) else {
             return Ok((new != *c).then_some(new));
         };
         let source = SourceId(w.source);
@@ -136,10 +156,10 @@ impl Edit {
             }
         }
         let (from, to) = w.shown(c);
-        let clock = if carried { &self.old } else { &self.now };
+        let clock = if carried { old } else { now };
         let ticks = clock.tick_at(c.end() as f64) - clock.tick_at(c.start as f64);
-        let end = w.plays_render(c).then(|| self.now.tick_at(new.start as f64) + ticks);
-        let layout = Layout::with(s, &new, &w, self.now.clone(), (from, to), end);
+        let end = w.plays_render(c).then(|| now.tick_at(new.start as f64) + ticks);
+        let layout = Layout::with(s, &new, &w, now.clone(), (from, to), end);
         let plain = |w: &mut WarpClip| {
             w.render = None;
             let offset = from.round().max(0.0) as Samples;

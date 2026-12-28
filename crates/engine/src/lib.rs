@@ -2046,6 +2046,7 @@ impl Engine {
         }
         takes::follow(&before, &mut self.doc);
         live_loop::follow(&before, &mut self.doc);
+        grid::follow(&before, &mut self.doc);
         // The clips that the edit took out leave no Clip Effects behind. Undo has them in `before`.
         clip_effects::forget_gone(&before, &mut self.doc);
         let (from, to) = (undo_options::Options::of(&before.edit), undo_options::Options::of(&self.doc.edit));

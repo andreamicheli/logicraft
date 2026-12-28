@@ -124,11 +124,18 @@ impl WarpClip {
 
     /// What `c` remembers, or what it would when Warp comes on for it.
     pub fn of_or_new(s: &Session, c: &Clip) -> Option<WarpClip> {
-        Self::of(s, c).or_else(|| Self::new(s, c, &Clock::new(s)))
+        Self::of(s, c).or_else(|| Self::new(s, c, &Clock::of(s, c)))
+    }
+
+    /// The same for a region whose whole file has `ticks` at its own tempo.
+    pub(crate) fn even(s: &Session, c: &Clip, ticks: f64) -> Option<WarpClip> {
+        let mut w = Self::new(s, c, &Clock::new(s))?;
+        w.base = vec![Marker { src: 0.0, tick: 0.0 }, Marker { src: w.frames as f64, tick: ticks }];
+        Some(w)
     }
 
     /// A region that plays `c`'s source as it is, along the bars of `clock`.
-    fn new(s: &Session, c: &Clip, clock: &Clock) -> Option<WarpClip> {
+    pub(crate) fn new(s: &Session, c: &Clip, clock: &Clock) -> Option<WarpClip> {
         let ClipContent::Audio { source, offset } = c.content else { return None };
         let frames = s.source(source)?.frames;
         if in_folder(c) || frames < 2 || (c.stretch - 1.0).abs() > 1e-9 {
@@ -320,6 +327,23 @@ pub fn algorithm(t: &Track) -> Option<Algorithm> {
     Some(v.get("algorithm").and_then(Value::as_str).and_then(Algorithm::from_id).unwrap_or_default())
 }
 
+/// The algorithm `c`, which `t` has, is warped with. A cell of the Clip Grid can follow the tempo on a track without Warp,
+/// and not follow it on one with it.
+pub fn algorithm_of(t: &Track, c: &Clip) -> Option<Algorithm> {
+    match soundcraft_mix::Cell::of(&c.extensions).and_then(|cell| cell.follow) {
+        Some(true) => Some(algorithm(t).unwrap_or_default()),
+        Some(false) => None,
+        None => algorithm(t),
+    }
+}
+
+/// Has a region made from warped audio keep the sound it has on `t`, where nothing would warp it.
+pub(crate) fn settle_on(t: &Track, c: &mut Clip) {
+    if algorithm_of(t, c).is_none() {
+        c.extensions.remove(KEY);
+    }
+}
+
 /// The transients kept for a source, ascending; `None` when it was never looked at.
 pub fn transients(s: &Session, source: u64) -> Option<Vec<usize>> {
     let list = s.extensions.get(TRANSIENTS_KEY)?.get(source.to_string())?.as_array()?;
@@ -357,7 +381,7 @@ pub struct Warped {
 impl Warped {
     /// `None` when Warp is off for the clip or its track, or it can't be warped.
     pub fn of(s: &Session, t: &Track, c: &Clip) -> Option<Warped> {
-        let algorithm = algorithm(t)?;
+        let algorithm = algorithm_of(t, c)?;
         let data = WarpClip::of(s, c).filter(|w| !w.off)?;
         let transients = transients(s, data.source).unwrap_or_default();
         Some(Warped { algorithm, layout: Layout::new(s, c, &data), data, transients })
@@ -380,7 +404,7 @@ pub struct Layout {
 impl Layout {
     pub fn new(s: &Session, c: &Clip, w: &WarpClip) -> Layout {
         let (from, to) = w.shown(c);
-        let clock = Clock::new(s);
+        let clock = Clock::of(s, c);
         let end = w.plays_render(c).then(|| clock.tick_at(c.end() as f64));
         Self::with(s, c, w, clock, (from, to), end)
     }

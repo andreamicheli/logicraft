@@ -10,6 +10,7 @@ use crate::studio::value::{self, Spec};
 use egui::{Id, Ui};
 use serde_json::json;
 use soundcraft_engine::grid::cell;
+use soundcraft_engine::warp::algorithm_of;
 use soundcraft_mix::{Cell, PlayFrom, PlayMode, Quantize, global_quantize};
 use soundcraft_model::Session;
 use soundcraft_time::TICKS_PER_QUARTER;
@@ -41,6 +42,14 @@ pub(in crate::studio) fn show(app: &mut SoundApp, ui: &mut Ui, s: &Session) {
                 run(app, "grid.cell_set", json!({"cells": ids, "loop": on}));
             }
         });
+        if found.iter().all(|(c, _)| c.is_audio()) {
+            field(ui, text("Follow Tempo"), |ui| {
+                let now = common(found.iter().map(|(c, _)| s.find_clip(c.id).and_then(|(t, _)| algorithm_of(s.track(t)?, c)).is_some()));
+                if let Some(on) = value::tri_check(ui, Id::unique("cell_follow"), text("Follow Tempo"), "", now) {
+                    run(app, "grid.cell_set", json!({"cells": ids, "follow_tempo": on}));
+                }
+            });
+        }
         let show_long = |v: f64| long(bar, v);
         type Of = fn(&Cell) -> i64;
         let numbers: [(&str, &str, &'static str, f64, f64, Of); 2] =

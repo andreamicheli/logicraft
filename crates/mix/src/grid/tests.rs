@@ -288,3 +288,25 @@ fn the_midi_offset_of_a_track_moves_its_cells_like_its_regions() {
         assert!(peak(&got, Range::new(700, BAR_LEN / 4)) > 0.01, "the note on the first beat");
     }
 }
+
+#[test]
+fn a_cell_stays_on_its_beat_when_the_tempo_changes_while_it_plays() {
+    let mut s = Session::default();
+    let (t, clip) = midi(&mut s);
+    let cell = add_cell(&mut s, t, clip, Cell::new(1, BAR));
+    let mut slow = s.clone();
+    slow.tempo.set_tempo(0, 90.0).unwrap();
+    let mut render = RangeRender::new(&s, None, Range::new(0, 8 * BAR_LEN), 512);
+    let feed = render.play_grid([(0, launch(t, cell))]);
+    let mut last = 0;
+    for block in 0..600 {
+        let now = if block < 250 { &s } else { &slow };
+        let Some((_, n)) = render.next_block(now) else { break };
+        last += n as i64;
+        let state = feed.track(t).unwrap();
+        assert_eq!(state.playing, Some(cell));
+        // The start of this block, in the bar of the tempo it was played at.
+        let tick = play::tick_at(now, last - n as i64);
+        assert!((state.into - tick.rem_euclid(BAR)).rem_euclid(BAR) <= 1, "block {block}: {} and {tick}", state.into);
+    }
+}

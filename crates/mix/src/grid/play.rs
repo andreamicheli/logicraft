@@ -193,7 +193,7 @@ pub(crate) struct GridPlayer {
 }
 
 /// The first tick of the timeline that falls on `at` or later.
-fn tick_at(s: &Session, at: Samples) -> i64 {
+pub(super) fn tick_at(s: &Session, at: Samples) -> i64 {
     let sample = |tick| s.tempo.tick_to_samples(tick, s.sample_rate);
     let near = s.tempo.samples_to_ticks(at, s.sample_rate);
     // More than one tick a sample only happens at tempos nobody plays.
@@ -288,6 +288,7 @@ impl GridPlayer {
         for (id, strip) in strips.iter_mut() {
             strip.grid.offset = s.track(*id).filter(|t| t.kind != TrackKind::Audio).map_or(0, |t| midi_offset(s, t));
         }
+        let goes_on = self.end == Some(pos);
         match self.end {
             Some(end) if end == pos => {}
             Some(end) if strips.values().any(|strip| strip.grid.goes_on()) => {
@@ -303,9 +304,11 @@ impl GridPlayer {
         let mut limit: Option<Samples> = None;
         for (id, strip) in strips.iter_mut() {
             let own = own_tick(s, here, pos, strip.grid.offset);
+            let was = strip.grid.to;
             strip.grid.from = own.saturating_add(self.shift);
+            let retimed = goes_on && was != strip.grid.from;
             strip.grid.shift = self.shift;
-            self.bring(s, *id, strip, pos, here);
+            self.bring(s, *id, strip, (pos, here), retimed);
             let g = &strip.grid;
             let ends = g.voice.map(|v| v.began.saturating_add(v.cell.length));
             for at in ends.into_iter().chain(g.queued.and_then(|q| q.at)) {
@@ -326,8 +329,9 @@ impl GridPlayer {
         n
     }
 
-    /// What starts and stops on `strip` at the start of the block, which is at `here`.
-    fn bring(&self, s: &Session, id: TrackId, strip: &mut Strip, pos: Samples, here: i64) {
+    /// What starts and stops on `strip` at the start of the block, which is at the sample `pos` and the tick `here`. With
+    /// `retimed` the tempo or the track's MIDI offset changed since the last one.
+    fn bring(&self, s: &Session, id: TrackId, strip: &mut Strip, (pos, here): (Samples, i64), retimed: bool) {
         let Some(t) = s.track(id) else { return };
         // On the timeline, as if the notes had no offset.
         let pos = pos.saturating_sub(strip.grid.offset);
@@ -383,6 +387,15 @@ impl GridPlayer {
         }
         let g = &mut strip.grid;
         let Some(v) = &mut g.voice else { return };
+        if retimed {
+            // The timeline has other ticks here now: the cell goes on where it is in its beat, in audio that may be new.
+            let past = g.from.saturating_sub(v.began);
+            if v.cell.looped {
+                v.began = g.from.saturating_sub(past.rem_euclid(v.cell.length.max(1)));
+            }
+            let past = g.from.saturating_sub(v.began).max(0);
+            v.at = ticks_long(s, here, v.cell.start.saturating_add(past));
+        }
         let past = g.from.saturating_sub(v.began);
         if past >= v.cell.length {
             if v.cell.looped {

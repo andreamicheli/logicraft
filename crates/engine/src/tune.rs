@@ -97,7 +97,7 @@ impl Tuned {
         }
         let data = WarpClip::of_or_new(s, c).ok_or_else(|| format!("“{}” can't be tuned: its speed was changed or its audio is missing", c.name))?;
         let voice = voice_of(s, data.source)?;
-        let on = warp::algorithm(t).is_some() && !data.off;
+        let on = warp::algorithm_of(t, c).is_some() && !data.off;
         Ok(Tuned { on, layout: Layout::new(s, c, &data), notes: merged(&voice.notes, &data.notes), data, voice })
     }
 

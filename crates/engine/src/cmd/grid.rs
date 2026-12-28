@@ -4,6 +4,7 @@
 use super::{CommandSpec, always, bad, clip_ids_param, flag_param, position_param, range_param, str_param, track_param};
 use crate::grid::{self, MAX_SCENES, Scene, cell, cell_in, scenes};
 use crate::grid_take::CellTake;
+use crate::warp::WarpClip;
 use crate::{Engine, Result, TransportRequest, cmd, io};
 use craft_audio::AudioBuffer;
 use serde_json::{Value, json};
@@ -22,7 +23,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Get Clip Grid",
             [],
             None,
-            "{} → {quantize, recording, scenes: [{id, name}], tracks: [{track, name, plays: cells|regions, playing?, into?: ticks, queued?, stopping, switching, cells: [{clip, scene, name, kind, loop, length: ticks, start: ticks, quantize, mode, from}]}]}",
+            "{} → {quantize, recording, scenes: [{id, name}], tracks: [{track, name, plays: cells|regions, playing?, into?: ticks, queued?, stopping, switching, cells: [{clip, scene, name, kind, loop, length: ticks, start: ticks, quantize, mode, from, follow_tempo?}]}]}",
             always,
             get
         ),
@@ -72,7 +73,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Set Cell Properties",
             [],
             None,
-            "{cell?/cells?, loop?, length?: ticks, bars?: length in bars, start?: ticks, quantize?: as grid.set_quantize or global, mode?: start_stop|momentary|retrigger, from?: start|stop_position|playing_position}",
+            "{cell?/cells?, loop?, length?: ticks, bars?: length in bars, start?: ticks, quantize?: as grid.set_quantize or global, mode?: start_stop|momentary|retrigger, from?: start|stop_position|playing_position, follow_tempo?: bool (audio: fitted to the tempo again when it changes)}",
             always,
             cell_set
         ),
@@ -440,26 +441,34 @@ fn from_file(e: &mut Engine, p: &Value) -> Result<Value> {
     const CMD: &str = "grid.cell_from_file";
     let scene = scene_required(e.session(), CMD, p)?;
     let track = track_param(e, CMD, p, "track")?;
-    let mut insert = json!({"path": p.get("path"), "new_track": true, "at": 0});
-    for key in ["conform", "transpose"] {
-        if let Some(v) = p.get(key) {
-            insert[key] = v.clone();
-        }
+    // As it is: Warp fits it to the tempo after the command, now and whenever that changes.
+    let own = super::loops::own_ticks(e, CMD, p)?;
+    let mut insert = json!({"path": p.get("path"), "new_track": true, "at": 0, "conform": false});
+    if let Some(v) = p.get("transpose") {
+        insert["transpose"] = v.clone();
     }
+    let fitted = |s: &Session, clip: &mut Clip| match own.ticks.and_then(|ticks| Some((ticks, WarpClip::even(s, clip, ticks)?))) {
+        Some((ticks, w)) => {
+            w.write(clip);
+            Cell { follow: Some(true), ..grid::cell_of_length(ticks.round() as i64, scene) }
+        }
+        None => grid::cell_of(s, clip, scene),
+    };
+    let warn = |made: Option<&Value>| own.warning.map_or_else(|| made.cloned().unwrap_or_default(), Value::from);
     let Some(track) = track else {
         // The new track stays, with its region in the cell.
         let made = super::loops::insert(e, &insert)?;
         let id = made.get("clip").and_then(Value::as_u64).map(ClipId);
         let s = e.session_mut();
-        let (t, clip) = id.and_then(|id| s.find_clip(id)).map(|(t, c)| (t, c.clone())).ok_or_else(|| bad(CMD, "nothing to put into the cell"))?;
+        let (t, mut clip) = id.and_then(|id| s.find_clip(id)).map(|(t, c)| (t, c.clone())).ok_or_else(|| bad(CMD, "nothing to put into the cell"))?;
         if let Some(pl) = s.track_mut(t).and_then(|t| t.playlist_mut()) {
             pl.clips.retain(|c| c.id != clip.id);
         }
-        let cell = grid::cell_of(s, &clip, scene);
-        return Ok(json!({"clip": grid::put(s, t, clip, cell), "track": t, "warning": made.get("warning")}));
+        let cell = fitted(s, &mut clip);
+        return Ok(json!({"clip": grid::put(s, t, clip, cell), "track": t, "warning": warn(made.get("warning"))}));
     };
     let mut warning = None;
-    let clip = aside(
+    let mut clip = aside(
         e,
         |e, _| {
             let made = super::loops::insert(e, &insert)?;
@@ -473,8 +482,8 @@ fn from_file(e: &mut Engine, p: &Value) -> Result<Value> {
         return Err(bad(CMD, why));
     }
     let s = e.session_mut();
-    let cell = grid::cell_of(s, &clip, scene);
-    Ok(json!({"clip": grid::put(s, track, clip, cell), "track": track, "warning": warning}))
+    let cell = fitted(s, &mut clip);
+    Ok(json!({"clip": grid::put(s, track, clip, cell), "track": track, "warning": warn(warning.as_ref())}))
 }
 
 fn cell_set(e: &mut Engine, p: &Value) -> Result<Value> {
@@ -483,6 +492,10 @@ fn cell_set(e: &mut Engine, p: &Value) -> Result<Value> {
     let looped = match p.get("loop") {
         None | Some(Value::Null) => None,
         Some(v) => Some(v.as_bool().ok_or_else(|| bad(CMD, "`loop` must be true or false"))?),
+    };
+    let follow = match p.get("follow_tempo") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(v.as_bool().ok_or_else(|| bad(CMD, "`follow_tempo` must be true or false"))?),
     };
     let bar = e.session().tempo.meter_at_tick(0).ticks_per_bar().max(1);
     let bars = whole(CMD, p, "bars", 1..=1024)?.map(|n| n.saturating_mul(bar).min(*CELL_LENGTH.end()));
@@ -501,6 +514,7 @@ fn cell_set(e: &mut Engine, p: &Value) -> Result<Value> {
             quantize: quantize.unwrap_or(was.quantize),
             mode: mode.unwrap_or(was.mode),
             from: from.unwrap_or(was.from),
+            follow: follow.or(was.follow),
         };
         if now != was
             && let Some(c) = e.session_mut().find_clip_mut(id)
@@ -556,7 +570,10 @@ fn to_tracks(e: &mut Engine, p: &Value) -> Result<Value> {
     let s = e.session_mut();
     let made = grid::region(s, id, at, was.length.saturating_mul(rounds));
     let ids: Vec<ClipId> = made.iter().map(|c| c.id).collect();
-    for clip in made {
+    for mut clip in made {
+        if let Some(track) = s.track(to) {
+            crate::warp::settle_on(track, &mut clip);
+        }
         crate::edit::place_clip(s, to, clip);
     }
     Ok(json!({"clips": ids}))
