@@ -445,6 +445,40 @@ fn draw_note(p: &egui::Painter, v: &View, r: Rect, n: &Note, selected: bool, col
     }
 }
 
+/// The drag that begins at `o`, on `note` or beside the notes, with `tool`.
+fn begin(
+    app: &SoundApp,
+    v: &View,
+    clip: &Edited,
+    snapping: &Snapping<'_>,
+    (note, tool): (Option<usize>, RollTool),
+    o: egui::Pos2,
+    mods: egui::Modifiers,
+) -> Option<Drag> {
+    let edge = v.hit(&clip.notes, o).map(|h| h.1);
+    match (note, tool) {
+        (Some(i), RollTool::Pointer | RollTool::Pencil) => Some(match edge {
+            Some(Part::End) => Drag::Resize { grabbed: i, ticks: 0 },
+            Some(Part::Start) => Drag::ResizeStart { grabbed: i, ticks: 0 },
+            _ => Drag::Move { grabbed: i, ticks: 0, semitones: 0, copy: mods.alt },
+        }),
+        (Some(_), RollTool::Velocity) => Some(Drag::Velocity { add: 0 }),
+        (note, RollTool::Eraser) => Some(Drag::Erase { marked: note.map(|i| (clip.id.0, i)).into_iter().collect() }),
+        (_, RollTool::Mute) => Some(gestures::start_mute(app, v, clip, o)),
+        (_, RollTool::Brush) => Some(gestures::start_brush(app, v, o)),
+        (_, RollTool::TimeRange) => {
+            let at = snapping.line(app, v.tick(o.x));
+            Some(Drag::Range { from: at, to: at })
+        }
+        (None, RollTool::Pointer | RollTool::Velocity) => Some(Drag::Band { from: o, to: o, add: mods.shift }),
+        (None, RollTool::Pencil) => {
+            let start = snapping.start_at(app, v.tick(o.x));
+            Some(Drag::Create { pitch: v.pitch(o.y), start, length: snapping.step(app, v.tick(o.x)).0 })
+        }
+        _ => None,
+    }
+}
+
 /// Everything a press, a click and a drag do on the grid.
 fn pointer(app: &mut SoundApp, ui: &Ui, v: &View, resp: &egui::Response, clip: &Edited) {
     let s = app.engine.session_arc();
@@ -496,28 +530,7 @@ fn pointer(app: &mut SoundApp, ui: &Ui, v: &View, resp: &egui::Response, clip: &
     if resp.drag_started_by(egui::PointerButton::Primary)
         && let (Some(o), Some(press)) = (origin, press)
     {
-        let edge = v.hit(&clip.notes, o).map(|h| h.1);
-        let drag = match (press.note, tool) {
-            (Some(i), RollTool::Pointer | RollTool::Pencil) => Some(match edge {
-                Some(Part::End) => Drag::Resize { grabbed: i, ticks: 0 },
-                Some(Part::Start) => Drag::ResizeStart { grabbed: i, ticks: 0 },
-                _ => Drag::Move { grabbed: i, ticks: 0, semitones: 0, copy: mods.alt },
-            }),
-            (Some(_), RollTool::Velocity) => Some(Drag::Velocity { add: 0 }),
-            (note, RollTool::Eraser) => Some(Drag::Erase { marked: note.map(|i| (clip.id.0, i)).into_iter().collect() }),
-            (_, RollTool::Mute) => Some(gestures::start_mute(app, v, clip, o)),
-            (_, RollTool::Brush) => Some(gestures::start_brush(app, v, o)),
-            (_, RollTool::TimeRange) => {
-                let at = snapping.line(app, v.tick(o.x));
-                Some(Drag::Range { from: at, to: at })
-            }
-            (None, RollTool::Pointer | RollTool::Velocity) => Some(Drag::Band { from: o, to: o, add: mods.shift }),
-            (None, RollTool::Pencil) => {
-                let start = snapping.start_at(app, v.tick(o.x));
-                Some(Drag::Create { pitch: v.pitch(o.y), start, length: snapping.step(app, v.tick(o.x)).0 })
-            }
-            _ => None,
-        };
+        let drag = begin(app, v, clip, &snapping, (press.note, tool), o, mods);
         if let Some(drag) = drag {
             app.midi.pressed = None;
             app.ui.studio.editor.run.drag = Some((clip.id, clip.notes.clone(), drag));
