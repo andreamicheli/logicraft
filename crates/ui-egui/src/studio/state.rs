@@ -284,6 +284,9 @@ pub struct StudioState {
     /// What Bounce in Place or Export as Loop was asked with, for the next frame.
     #[serde(skip)]
     pub(super) bounce_asked: Option<Asked>,
+    /// New from Template or Backups, asked for.
+    #[serde(skip)]
+    pub(super) project_asked: Option<Asked>,
     /// The height the focused track had before it was zoomed.
     #[serde(skip)]
     pub(super) unzoomed: Option<f32>,
@@ -336,6 +339,7 @@ impl Default for StudioState {
             repeat_asked: false,
             new_tracks_asked: false,
             bounce_asked: None,
+            project_asked: None,
             unzoomed: None,
             picked: None,
             zooms: Vec::new(),

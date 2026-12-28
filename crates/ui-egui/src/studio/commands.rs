@@ -34,6 +34,8 @@ pub(crate) fn params_doc(id: &str) -> Option<&'static str> {
         "studio.new_tracks_dialog" => "{} — asks what new tracks to make: kind, number, input, output and a patch",
         "studio.bounce_in_place" => "{tracks?} — asks how to bounce those tracks, or the selected regions, to audio",
         "studio.export_loop" => "{} — asks for the name, tags and folder of a loop made of the selected regions",
+        "studio.new_from_template" => "{} — lists the project templates to start from",
+        "studio.backups" => "{} — lists the backups of the saved session",
         "studio.tool" => {
             "{tool: \"pointer\"|\"pencil\"|\"eraser\"|\"text\"|\"scissors\"|\"glue\"|\"mute\"|\"zoom\"|\"fade\"|\"automation_curve\"|\"marquee\"|\"gain\", alternate?: bool} — `alternate` sets the Command-click tool"
         }
@@ -70,6 +72,8 @@ pub(crate) fn run(app: &mut SoundApp, id: &str, p: &Value) -> Option<Result<Valu
         "studio.musical_typing" => super::typing::command(app, p),
         "studio.cycle_selection" => cycle::from_selection(app),
         "studio.tool" => tool(app, p),
+        "studio.new_from_template" => super::project::templates(app),
+        "studio.backups" => super::project::backups(app),
         "studio.bounce_in_place" => super::bounce::open(app, p),
         "studio.export_loop" => super::bounce::open_loop(app),
         "studio.new_tracks_dialog" => super::new_tracks::open(app),

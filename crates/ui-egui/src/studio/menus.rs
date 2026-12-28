@@ -22,7 +22,15 @@ enum Item {
 use Item::{Classic, Own, Rest, Sub};
 
 const PLAN: &[(&str, &[Item])] = &[
-    ("File", &[Rest("File"), Sub("Project Settings", &[Rest("Setup")])]),
+    (
+        "File",
+        &[
+            Own("New from Template...", "studio.new_from_template"),
+            Own("Backups...", "studio.backups"),
+            Rest("File"),
+            Sub("Project Settings", &[Rest("Setup")]),
+        ],
+    ),
     (
         "Edit",
         &[

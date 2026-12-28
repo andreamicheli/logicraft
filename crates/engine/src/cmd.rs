@@ -58,6 +58,7 @@ mod plugin_params;
 mod plugin_presets;
 mod plugin_state;
 mod plugins;
+pub mod project;
 mod query;
 mod region;
 mod region_edit;
@@ -275,6 +276,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(extension::specs());
         v.extend(section::specs());
         v.extend(new_tracks::specs());
+        v.extend(project::specs());
         v.extend(bounce_place::specs());
         v.extend(arrangement::specs());
         v.extend(region_edit::specs());

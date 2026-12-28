@@ -2505,6 +2505,57 @@ pub fn export_clips(e: &Engine, ids: &[soundcraft_model::ClipId], dir: &str, opt
     Ok((written, clipped))
 }
 
+/// How many backups a session file keeps.
+const BACKUPS: usize = 10;
+
+/// The start of the names of `file`'s backups. They lie beside it, so its audio is found from them.
+fn backup_prefix(file: &Path) -> String {
+    format!("{}.backup-", file.file_stem().map_or_else(Default::default, |s| s.to_string_lossy()))
+}
+
+/// The backups of the session file `file`, newest first: each with the second it was made.
+pub(crate) fn backups(file: &Path) -> Result<Vec<(PathBuf, u64)>> {
+    let dir = file.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    crate::file_access::check_read(dir).map_err(EngineError::Io)?;
+    let prefix = backup_prefix(file);
+    let entries = std::fs::read_dir(dir).map_err(|err| EngineError::Io(format!("{}: {err}", dir.display())))?;
+    let mut found: Vec<(PathBuf, u64)> = entries
+        .filter_map(|entry| {
+            let path = entry.ok()?.path();
+            let name = path.file_name()?.to_str()?;
+            let stamp = name.strip_prefix(&prefix)?.strip_suffix(soundcraft_model::SESSION_EXTENSION)?.strip_suffix('.')?;
+            let stamp = stamp.parse().ok()?;
+            Some((path, stamp))
+        })
+        .collect();
+    found.sort_by_key(|b| std::cmp::Reverse(b.1));
+    Ok(found)
+}
+
+/// Keeps a copy of the session file at `file` before it is written over. A copy that can't be made
+/// doesn't stop the save; `Err` says why.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn keep_backup(file: &Path) -> std::result::Result<(), String> {
+    if !file.is_file() {
+        return Ok(());
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let dir = file.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    let copy = dir.join(format!("{}{now}.{}", backup_prefix(file), soundcraft_model::SESSION_EXTENSION));
+    crate::file_access::check_read(file)?;
+    crate::file_access::check_write(&copy)?;
+    std::fs::copy(file, &copy).map_err(|err| format!("no backup was made: {err}"))?;
+    for (old, _) in backups(file).map_err(|err| err.to_string())?.into_iter().skip(BACKUPS) {
+        remove_written(&old);
+    }
+    Ok(())
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn keep_backup(_: &Path) -> std::result::Result<(), String> {
+    Ok(())
+}
+
 /// The files an export has named so far, and for each first choice of a file the suffix to try next, so a run of
 /// same-named clips, or of long names that are cut to the same one, doesn't count up from 2 again for every clip.
 #[derive(Default)]

@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use soundcraft_model::{ClipId, TrackId};
 
 use super::{bad, clip_ids_param, has_selection, str_param, tracks_required};
-use crate::io::bounce::{SourceAfter, export_loop, in_place};
+use crate::io::bounce::{How, SourceAfter, export_loop, in_place};
 use crate::{CommandSpec, Engine, Result, cmd};
 
 const MAX_TAIL_SECONDS: f64 = 30.0;
@@ -41,12 +41,6 @@ pub fn specs() -> Vec<CommandSpec> {
     ]
 }
 
-struct How {
-    effects: bool,
-    tail: i64,
-    after: SourceAfter,
-}
-
 fn how(e: &Engine, p: &Value, id: &str, tail: f64) -> Result<How> {
     let after = match str_param(p, "source").unwrap_or("mute") {
         "leave" => SourceAfter::Leave,
@@ -58,7 +52,8 @@ fn how(e: &Engine, p: &Value, id: &str, tail: f64) -> Result<How> {
         None | Some(Value::Null) => tail,
         Some(v) => v.as_f64().filter(|t| (0.0..=MAX_TAIL_SECONDS).contains(t)).ok_or_else(|| bad(id, "`tail` must be 0 to 30 seconds"))?,
     };
-    Ok(How { effects: p.get("effects").and_then(Value::as_bool).unwrap_or(true), tail: e.session().sample_rate.samples(tail), after })
+    let effects = p.get("effects").and_then(Value::as_bool).unwrap_or(true);
+    Ok(How { effects, tail: e.session().sample_rate.samples(tail), same_track: false, after })
 }
 
 fn chosen(e: &Engine, p: &Value, id: &str) -> Result<Vec<ClipId>> {
@@ -71,8 +66,8 @@ fn chosen(e: &Engine, p: &Value, id: &str) -> Result<Vec<ClipId>> {
 
 fn regions(e: &mut Engine, p: &Value) -> Result<Value> {
     const ID: &str = "region.bounce_in_place";
-    let how = how(e, p, ID, 0.0)?;
-    let same = match str_param(p, "destination").unwrap_or("new_track") {
+    let mut how = how(e, p, ID, 0.0)?;
+    how.same_track = match str_param(p, "destination").unwrap_or("new_track") {
         "new_track" => false,
         "same_track" => true,
         _ => return Err(bad(ID, "`destination` must be new_track or same_track")),
@@ -88,7 +83,7 @@ fn regions(e: &mut Engine, p: &Value) -> Result<Value> {
     }
     let mut made = Vec::new();
     for (t, clips) in by_track {
-        made.push(in_place(e, ID, t, &clips, how.effects, how.tail, same, how.after)?.0);
+        made.push(in_place(e, ID, t, &clips, how)?.0);
     }
     Ok(json!({"tracks": made}))
 }
@@ -103,7 +98,7 @@ fn tracks(e: &mut Engine, p: &Value) -> Result<Value> {
             continue;
         }
         // The source is the whole track here: muted or removed as a track.
-        made.push(in_place(e, ID, t, &clips, how.effects, how.tail, false, SourceAfter::Leave)?.0);
+        made.push(in_place(e, ID, t, &clips, How { after: SourceAfter::Leave, ..how })?.0);
         match how.after {
             SourceAfter::Leave => {}
             SourceAfter::Mute => {

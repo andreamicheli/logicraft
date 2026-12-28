@@ -32,6 +32,8 @@ pub const UI_COMMANDS: &[(&str, &str, &str, Option<&str>)] = &[
     ("studio.cycle", "Cycle Range", "", None),
     ("studio.cycle_selection", "Set the Cycle to the Selection", "", None),
     ("studio.tool", "Studio Tool", "", None),
+    ("studio.new_from_template", "New from Template...", "", None),
+    ("studio.backups", "Backups...", "", None),
     ("studio.bounce_in_place", "Bounce in Place...", "", None),
     ("studio.export_loop", "Export as Loop...", "", None),
     ("studio.new_tracks_dialog", "New Tracks...", "", None),

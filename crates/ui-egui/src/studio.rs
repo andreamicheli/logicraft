@@ -32,6 +32,7 @@ mod midifx_ui;
 mod mixer;
 pub(crate) mod new_tracks;
 mod piano_roll;
+pub(crate) mod project;
 mod quick_controls;
 mod region_inspector;
 pub(crate) mod regions;

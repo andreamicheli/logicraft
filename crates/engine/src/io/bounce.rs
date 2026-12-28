@@ -18,6 +18,17 @@ pub enum SourceAfter {
     Delete,
 }
 
+/// How a bounce in place is made.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct How {
+    /// With the track's inserts in the sound.
+    pub effects: bool,
+    pub tail: Samples,
+    /// Onto the source's own audio track, in its regions' place.
+    pub same_track: bool,
+    pub after: SourceAfter,
+}
+
 fn refuse(cmd: &str, why: impl Into<String>) -> EngineError {
     EngineError::BadParams(cmd.into(), why.into())
 }
@@ -58,16 +69,8 @@ fn fits(cmd: &str, range: Range, channels: usize) -> Result<usize> {
 
 /// Renders `clips` of track `t` into a new audio region on a new track below, or back onto the
 /// same audio track. Returns the track the result is on.
-pub(crate) fn in_place(
-    e: &mut Engine,
-    cmd: &str,
-    t: TrackId,
-    clips: &[ClipId],
-    effects: bool,
-    tail: Samples,
-    same_track: bool,
-    after: SourceAfter,
-) -> Result<TrackId> {
+pub(crate) fn in_place(e: &mut Engine, cmd: &str, t: TrackId, clips: &[ClipId], how: How) -> Result<TrackId> {
+    let How { effects, tail, same_track, after } = how;
     let s = e.session();
     let tr = s.track(t).ok_or_else(|| refuse(cmd, "no such track"))?;
     let audio_track = tr.kind == TrackKind::Audio;

@@ -637,6 +637,7 @@ impl SoundApp {
         crate::studio::repeat::show(self, ui);
         crate::studio::new_tracks::show(self, ui);
         crate::studio::bounce::show(self, ui);
+        crate::studio::project::show(self, ui);
         crate::studio::auto_select::keys(self, &ctx);
         shortcuts::handle(self, &ctx);
         self.sample_drop_targets.clear();

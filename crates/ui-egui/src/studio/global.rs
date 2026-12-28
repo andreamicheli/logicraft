@@ -443,8 +443,18 @@ fn tempo(app: &mut SoundApp, ui: &mut Ui, s: &Session, tl: Rect, row: Rect) {
     }
 }
 
+/// What one flag says and does.
+struct Flag<'a> {
+    label: &'a str,
+    spoken: &'a str,
+    id: Id,
+    edit: Ask,
+    remove: Option<(&'static str, Samples)>,
+}
+
 /// A flag of the signature or key row: click and Enter edit it, its menu deletes it.
-fn flag(app: &mut SoundApp, ui: &mut Ui, row: Rect, x: f32, label: &str, spoken: &str, id: Id, edit: Ask, remove: Option<(&str, Samples)>) {
+fn flag(app: &mut SoundApp, ui: &mut Ui, row: Rect, x: f32, flag: Flag<'_>) {
+    let Flag { label, spoken, id, edit, remove } = flag;
     let t = Tokens::current();
     let painter = ui.painter().with_clip_rect(row);
     let galley = painter.layout_no_wrap(label.to_owned(), bold(11.0), t.marker_text);
@@ -496,7 +506,8 @@ fn meter(app: &mut SoundApp, ui: &mut Ui, s: &Session, tl: Rect, row: Rect) {
         let spoken = crate::localized_format!("Signature {value} at bar {bar}", value = label, bar = bar_of(s, at));
         let edit = Ask::Meter { was: Some(at), bar: bar_of(s, at), num: m.numerator, den: m.denominator };
         let remove = (m.tick > 0).then_some(("event.meter_remove", at));
-        flag(app, ui, row, x_of(s, tl, at), &label, &spoken, ui.scope_id().with(("meter_flag", m.tick)), edit, remove);
+        let id = ui.scope_id().with(("meter_flag", m.tick));
+        flag(app, ui, row, x_of(s, tl, at), Flag { label: &label, spoken: &spoken, id, edit, remove });
     }
 }
 
@@ -517,7 +528,8 @@ fn keys(app: &mut SoundApp, ui: &mut Ui, s: &Session, tl: Rect, row: Rect) {
         let (tonic, minor) = split_key(key);
         let spoken = crate::localized_format!("Key {value} at bar {bar}", value = key, bar = bar_of(s, *at));
         let edit = Ask::Key { was: Some(*at), bar: bar_of(s, *at), tonic, minor };
-        flag(app, ui, row, x_of(s, tl, *at), key, &spoken, ui.scope_id().with(("key_flag", *at)), edit, Some(("event.key_remove", *at)));
+        let id = ui.scope_id().with(("key_flag", *at));
+        flag(app, ui, row, x_of(s, tl, *at), Flag { label: key, spoken: &spoken, id, edit, remove: Some(("event.key_remove", *at)) });
     }
 }
 

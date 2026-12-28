@@ -421,3 +421,37 @@ fn new_tracks_and_bounce_in_place_are_answered_by_key() {
     assert_eq!(tracks(&h), was + 2, "{:?}", h.state().ui.status);
     assert!(h.state().engine.session().find_clip(c).unwrap().1.muted, "the source is muted");
 }
+
+#[test]
+fn new_from_template_starts_the_chosen_project() {
+    use egui_kittest::kittest::Queryable;
+    let mut app = SoundApp::new(soundcraft_engine::Engine::default(), None, Services::default());
+    app.ui.layout = LayoutStyle::Studio;
+    let mut h = Harness::builder().with_context_setup(soundcraft_ui_egui::framework::install_headless).with_size(vec2(1500.0, 950.0)).build_ui_state(
+        |ui, app: &mut SoundApp| {
+            app.logic(&ui.ctx().clone());
+            app.ui(ui);
+        },
+        app,
+    );
+    h.run_steps(4);
+    run(&mut h, "studio.new_from_template", json!({}));
+    h.run_steps(3);
+    h.get_by_label("Songwriter").click();
+    h.run_steps(3);
+    let s = h.state().engine.session();
+    assert!(s.track_by_name("Vocal").is_some(), "{:?}", h.state().ui.status);
+}
+
+#[test]
+fn new_from_template_asks_before_dropping_unsaved_changes() {
+    use egui_kittest::kittest::Queryable;
+    let (mut h, _) = set_up();
+    let was = h.state().engine.session().tracks.len();
+    run(&mut h, "studio.new_from_template", json!({}));
+    h.run_steps(3);
+    h.get_by_label("Songwriter").click();
+    h.run_steps(5);
+    assert_eq!(h.state().engine.session().tracks.len(), was, "nothing is dropped yet");
+    assert!(h.query_by_label("Cancel").is_some(), "{:?}", h.state().ui.status);
+}
