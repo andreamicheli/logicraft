@@ -178,6 +178,7 @@ const PLAN: &[(&str, &[Item])] = &[
             Own("Notes", "studio.notes"),
             Own("Loop Browser", "studio.loop_browser"),
             Own("File Browser", "studio.file_browser"),
+            Own("All Files", "studio.all_files"),
             Own("Global Tracks", "studio.global_tracks"),
             Own("Clip Grid", "studio.clip_grid"),
             Own("Tracks Area", "studio.tracks_area"),

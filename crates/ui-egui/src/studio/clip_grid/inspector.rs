@@ -19,7 +19,7 @@ use soundcraft_time::TICKS_PER_QUARTER;
 const STEP: f64 = (TICKS_PER_QUARTER / 4) as f64;
 
 /// Ticks as bars, beats and sixteenths of the session's first meter: "1.0.0" is a bar.
-fn long(bar: i64, ticks: f64) -> String {
+pub(super) fn long(bar: i64, ticks: f64) -> String {
     let ticks = ticks.round() as i64;
     let beat = TICKS_PER_QUARTER;
     let rest = ticks.rem_euclid(bar.max(1));

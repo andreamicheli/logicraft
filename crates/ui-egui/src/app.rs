@@ -706,6 +706,7 @@ impl SoundApp {
         // The sampler's drop rects are current now, so route any captured drop in this pass.
         // Command/Ctrl held at the release reverses grid snapping, as for other drags.
         self.route_dropped_files(&ctx, ctx.input(|i| i.modifiers.command));
+        crate::studio::loop_browser::sampler_drop(self, &ctx);
         // After the drop was routed: a file still hovering shows where it would land.
         edit_window::file_drop::show(self, &ctx);
         shortcuts::run_after_panels(self, &ctx);

@@ -11,14 +11,20 @@ use serde_json::json;
 use soundcraft_engine::grid::{cell, refusal, scenes};
 use soundcraft_engine::loops::ItemKind;
 use soundcraft_mix::has_cells;
-use soundcraft_model::{ClipId, TrackId, TrackKind};
+use soundcraft_model::{ClipContent, ClipId, TrackId, TrackKind};
 use soundcraft_time::BarBeat;
 
 /// The place under the pointer: its track and scene, or no track below the last one.
-struct Spot {
-    track: Option<TrackId>,
-    scene: Option<u64>,
-    r: Rect,
+pub(super) struct Spot {
+    pub track: Option<TrackId>,
+    pub scene: Option<u64>,
+    pub r: Rect,
+}
+
+/// The place under a file from outside, unless a window is over it there.
+pub(super) fn spot_at(app: &SoundApp, ctx: &egui::Context, p: Pos2) -> Option<Spot> {
+    let covered = crate::framework::overlay_open(app, ctx) || ctx.layer_id_at(p).is_some_and(|layer| layer.order != Order::Background);
+    if covered { None } else { spot(app, p) }
 }
 
 fn spot(app: &SoundApp, p: Pos2) -> Option<Spot> {
@@ -73,12 +79,14 @@ pub(crate) fn loop_over(app: &mut SoundApp, ctx: &egui::Context, (path, name, ki
         })
     });
     let refused = !fits || spot.scene.is_none();
-    if !released {
-        let label = match (fits, kind) {
-            (true, _) => name,
-            (_, ItemKind::Audio) => text("Audio loops go on audio tracks"),
-            (_, ItemKind::Midi) => text("MIDI loops go on instrument or MIDI tracks"),
-        };
+    let label = match (fits, kind) {
+        (true, _) => name,
+        (_, ItemKind::Audio) => text("Audio files go on audio tracks"),
+        (_, ItemKind::Midi) => text("MIDI files go on instrument or MIDI tracks"),
+    };
+    if released && !fits {
+        app.ui.say(label.to_owned());
+    } else if !released {
         draw(ctx, p, Some(spot.r), refused, label);
     } else if !refused {
         let transpose = !app.ui.studio.loop_original_key;
@@ -97,12 +105,12 @@ pub(crate) fn regions_over(app: &mut SoundApp, ctx: &egui::Context, clips: &[Cli
     };
     // Several stay on their own tracks, one goes where it is dropped.
     let refused = match one {
-        Some((_, clip)) => spot.track.is_none_or(|t| refusal(&s, clip, t).is_some()),
+        Some((_, clip)) => spot.track.is_some_and(|t| refusal(&s, clip, t).is_some()) || matches!(clip.content, ClipContent::Video { .. }),
         None => !clips.iter().filter_map(|c| s.find_clip(*c)).any(|(t, _)| s.track(t).is_some_and(|t| has_cells(t.kind))),
     } || spot.scene.is_none();
     if !released {
         let label = match one {
-            Some((_, clip)) => clip.name.clone(),
+            Some((_, clip)) => with_new_track(&clip.name, spot.track.is_none()),
             None => crate::localized_format!("{n} regions", n = clips.len()),
         };
         draw(ctx, p, Some(spot.r), refused, &label);
@@ -110,14 +118,21 @@ pub(crate) fn regions_over(app: &mut SoundApp, ctx: &egui::Context, clips: &[Cli
         let mut params = json!({"clips": clips, "scene": spot.scene});
         if one.is_some() {
             params["track"] = json!(spot.track);
+            params["new_track"] = json!(spot.track.is_none());
         }
         run(app, "grid.cell_from_region", params);
     }
     true
 }
 
+/// What is dragged, where letting go makes a track for it.
+fn with_new_track(name: &str, new: bool) -> String {
+    if new { crate::localized_format!("{name} on a new track", name = name) } else { name.to_owned() }
+}
+
 /// A cell on its way to another place or into the tracks area. Once a frame, over everything.
 pub(crate) fn overlay(app: &mut SoundApp, ctx: &egui::Context) {
+    super::files::hover(app, ctx);
     let Some(id) = app.ui.studio.grid.dragged else { return };
     let (p, down, released, escape, copy) = ctx.input(|i| {
         (i.pointer.latest_pos(), i.pointer.primary_down(), i.pointer.primary_released(), i.key_pressed(egui::Key::Escape), i.modifiers.alt)
@@ -135,11 +150,12 @@ pub(crate) fn overlay(app: &mut SoundApp, ctx: &egui::Context) {
     }
     if let Some(spot) = spot(app, p) {
         let there = spot.track.zip(spot.scene);
-        let refused = there.is_none_or(|(t, _)| refusal(&s, clip, t).is_some());
+        let refused = spot.scene.is_none() || spot.track.is_some_and(|t| refusal(&s, clip, t).is_some());
+        let new = spot.track.is_none();
         if !released {
-            draw(ctx, p, Some(spot.r), refused, &label);
+            draw(ctx, p, Some(spot.r), refused, &with_new_track(&label, new));
         } else if !refused && there != Some((own, of.scene)) {
-            run(app, "grid.cell_move", json!({"cell": id, "track": spot.track, "scene": spot.scene, "copy": copy}));
+            run(app, "grid.cell_move", json!({"cell": id, "track": spot.track, "new_track": new, "scene": spot.scene, "copy": copy}));
         }
     } else if tl.contains(p) {
         // At the start of the bar under the pointer, one round.
@@ -147,12 +163,15 @@ pub(crate) fn overlay(app: &mut SoundApp, ctx: &egui::Context) {
         let at = s.tempo.samples_at_bar_beat(BarBeat { bar, beat: 1, tick: 0 }, s.sample_rate).max(0);
         let end = s.tempo.tick_to_samples(s.tempo.samples_to_ticks(at, s.sample_rate).saturating_add(of.length), s.sample_rate);
         let row = app.edit_layout.rows.iter().find(|(_, r)| p.y >= r[1] && p.y < r[3]).map(|(id, r)| (TrackId(*id), *r));
-        let refused = row.is_none_or(|(t, _)| refusal(&s, clip, t).is_some());
+        let refused = row.is_some_and(|(t, _)| refusal(&s, clip, t).is_some());
         if !released {
-            let ghost = row.map(|(_, r)| Rect::from_min_max(pos2(x_of(&s, tl, at), r[1]), pos2(x_of(&s, tl, end), r[3])).intersect(tl));
-            draw(ctx, p, ghost, refused, &label);
-        } else if let Some((track, _)) = row.filter(|_| !refused) {
-            run(app, "grid.cell_to_tracks", json!({"cell": id, "track": track, "at": at}));
+            // Under the last track where it gets one of its own.
+            let last = app.edit_layout.rows.iter().map(|(_, r)| r[3]).fold(tl.min.y, f32::max);
+            let (top, bottom) = row.map_or((last, last + 64.0), |(_, r)| (r[1], r[3]));
+            let ghost = Rect::from_min_max(pos2(x_of(&s, tl, at), top), pos2(x_of(&s, tl, end), bottom)).intersect(tl);
+            draw(ctx, p, Some(ghost), refused, &with_new_track(&label, row.is_none()));
+        } else if !refused {
+            run(app, "grid.cell_to_tracks", json!({"cell": id, "track": row.map(|(t, _)| t), "new_track": row.is_none(), "at": at}));
         }
     } else if !released {
         draw(ctx, p, None, true, &label);

@@ -5,7 +5,9 @@ pub(crate) mod bounce;
 mod cell;
 pub(crate) mod drag;
 mod face;
+pub(crate) mod files;
 pub(super) mod inspector;
+pub(super) mod markers;
 mod menu;
 pub(crate) mod pads;
 mod scenes;
@@ -159,6 +161,8 @@ pub(crate) fn takes(app: &mut SoundApp, id: &str) -> bool {
     match id {
         "edit.copy" | "edit.cut" | "edit.clear" | "edit.paste" => menu::edit(app, id, track, scene, here),
         "edit.duplicate" => menu::duplicate(app, track, scene, here),
+        // The key that imports audio adds it to the cell here.
+        "file.import_audio" => drop(run(app, "studio.cell_file_dialog", json!({}))),
         _ => return false,
     }
     true
@@ -168,6 +172,7 @@ pub(super) fn params_doc(id: &str) -> Option<&'static str> {
     Some(match id {
         "studio.clip_grid" => "{value?: bool} — shows the Clip Grid, or hides it; toggles without `value`. Reply: {grid, tracks}",
         "studio.tracks_area" => "{value?: bool} — hides the tracks area, so that the Clip Grid takes its place, or shows it. Reply: {grid, tracks}",
+        "studio.cell_file_dialog" => "{} — asks for an audio or MIDI file for the selected cell of the Clip Grid. Reply: {cell}",
         "studio.clip_grid_style" => "{style?: \"disc\"|\"waveform\"} — how cells are drawn; the other way without `style`. Reply: {style}",
         _ => return None,
     })
@@ -175,6 +180,9 @@ pub(super) fn params_doc(id: &str) -> Option<&'static str> {
 
 pub(super) fn command(app: &mut SoundApp, id: &str, p: &Value) -> Option<Result<Value, String>> {
     let value = p.get("value").and_then(Value::as_bool);
+    if id == "studio.cell_file_dialog" {
+        return Some(files::ask(app));
+    }
     let grid = &mut app.ui.studio.grid;
     match id {
         "studio.clip_grid" => {
@@ -391,6 +399,7 @@ fn quantize_text(q: Quantize, global: Quantize) -> String {
     let text = crate::localization::text;
     match q {
         Quantize::Off => text("Off").to_owned(),
+        Quantize::CellEnd => text("At Cell End").to_owned(),
         Quantize::Bars(1) => text("1 Bar").to_owned(),
         Quantize::Bars(n) => crate::localized_format!("{n} Bars", n = n),
         Quantize::Note(_) => q.id().to_owned(),
@@ -431,7 +440,7 @@ fn side_buttons(app: &mut SoundApp, ui: &mut Ui, track: &Track, state: TrackStat
         let r = at(0.72);
         let name = crate::localized_format!("Stop the cell of {track}", track = track.name);
         let resp = ui.interact(r, ui.scope_id().with(("grid_stop", track.id.0)), Sense::click());
-        let busy = state.playing.is_some() || state.queued.is_some();
+        let busy = state.playing.is_some() || state.queued.is_some() || state.held.is_some();
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, busy, &name));
         if resp.hovered() && busy {
             ui.painter().rect_filled(r, 4.0, t.button_hi);

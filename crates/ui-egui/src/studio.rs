@@ -5,6 +5,7 @@
 //! what and how to add a pane, a command or a key.
 
 pub(crate) mod actions;
+pub(crate) mod all_files;
 pub(crate) mod arrange;
 pub(crate) mod audio_editor;
 pub(crate) mod auto_select;

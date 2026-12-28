@@ -9,7 +9,7 @@ use crate::widgets::show_focus;
 use egui::{Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use serde_json::json;
 use soundcraft_engine::grid::Scene;
-use soundcraft_mix::has_cells;
+use soundcraft_mix::{Quantize, has_cells};
 use soundcraft_model::Session;
 use soundcraft_time::Samples;
 
@@ -72,6 +72,30 @@ fn whole(app: &mut SoundApp, ui: &mut Ui, r: Rect) {
             run(app, id, params);
         }
     }
+}
+
+/// New scenes from what the tracks area plays: in the cycle, in what is selected there, or in a section.
+fn from_song(app: &mut SoundApp, ui: &mut Ui, s: &Session, index: usize) {
+    let mut item = |ui: &mut Ui, on: bool, label: &str, mut params: serde_json::Value| {
+        if ui.add_enabled(on, egui::Button::new(label)).clicked() {
+            params["index"] = json!(index);
+            run(app, "grid.scene_from_range", params);
+            ui.close();
+        }
+    };
+    let cycle = crate::studio::cycle::range(s);
+    let params = json!({"start": cycle.map(|r| r.start), "end": cycle.map(|r| r.end)});
+    item(ui, cycle.is_some(), text("New Scene from the Cycle Range"), params);
+    let chosen = !s.edit.selection.is_empty();
+    item(ui, chosen, text("New Scene from the Selection"), json!({"from": "selection", "tracks": s.edit.selected_tracks}));
+    let parts = soundcraft_engine::cmd::arrangement::parts(s);
+    ui.add_enabled_ui(!parts.is_empty(), |ui| {
+        ui.menu_button(text("New Scene from Section"), |ui| {
+            for part in &parts {
+                item(ui, true, &part.name, json!({"section": part.id}));
+            }
+        });
+    });
 }
 
 /// The scene from the start of the bar at `at` on, for as long as its longest cell.
@@ -143,6 +167,18 @@ fn trigger(app: &mut SoundApp, ui: &mut Ui, all: &[Scene], index: usize, scene: 
                 ui.close();
             }
         };
+        let own = scene.quantize.as_deref();
+        ui.menu_button(text("Quantize Start"), |ui| {
+            let cells = [("cells", text("As Each Cell").to_owned())];
+            let lines = Quantize::ALL.map(|(id, q)| (id, super::quantize_text(q, q)));
+            for (id, label) in cells.into_iter().chain(lines) {
+                if ui.selectable_label(own.unwrap_or("cells") == id, label).clicked() {
+                    run(app, "grid.scene_set", json!({"scene": scene.id, "quantize": id}));
+                    ui.close();
+                }
+            }
+        });
+        ui.separator();
         item(app, ui, true, "Duplicate Scene", "grid.scene_duplicate", json!({"scene": scene.id}));
         item(app, ui, true, "Insert Scene", "grid.scene_add", json!({"index": index}));
         item(app, ui, index > 0, "Move Scene Left", "grid.scene_move", json!({"scene": scene.id, "to": index.saturating_sub(1)}));
@@ -153,6 +189,10 @@ fn trigger(app: &mut SoundApp, ui: &mut Ui, all: &[Scene], index: usize, scene: 
         item(app, ui, plays, "Capture Playing Cells to a New Scene", "grid.scene_capture", json!({"index": index + 1}));
         super::menu::add_loops(app, ui, scene.id, None);
         item(app, ui, filled, "Copy Scene to the Tracks at the Playhead", "grid.perform", once(&s, scene.id, playhead));
+        item(app, ui, filled, "Insert Scene into the Tracks at the Playhead", "grid.scene_to_tracks", json!({"scene": scene.id}));
+        ui.separator();
+        from_song(app, ui, &s, index + 1);
+        ui.separator();
         super::pads::items(app, ui, (None, Some(scene.id)));
         ui.separator();
         if ui.button(text("Rename...")).clicked() {

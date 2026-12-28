@@ -32,6 +32,8 @@ pub(super) struct Here<'a> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Doing {
     Rests,
+    /// Until Play.
+    Queued,
     Waits,
     Plays,
     Ends,
@@ -91,7 +93,8 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, here: &Here<'_>) {
     if at_cursor && std::mem::take(&mut app.ui.studio.grid.take_focus) {
         resp.request_focus();
     }
-    let doing = found.as_ref().map(|(c, _)| doing(here.state, c.id));
+    let runs = app.engine.transport.playing;
+    let doing = found.as_ref().map(|(c, _)| doing(here.state, c.id, runs));
     let said = said(here, found.as_ref(), doing);
     let selected = found.as_ref().is_some_and(|(c, _)| here.s.edit.selected_clips.contains(&c.id));
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, &said));
@@ -123,7 +126,7 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, here: &Here<'_>) {
             let at = here.s.edit.selection.start;
             run(app, "edit.select", json!({"tracks": [here.track.id.0], "clips": [], "start": at, "end": at}));
             // Nothing is what the track plays next.
-            let on = here.state.queued.is_some() || here.state.playing.is_some() && !here.state.stopping;
+            let on = here.state.queued.is_some() || here.state.held.is_some() || here.state.playing.is_some() && !here.state.stopping;
             if on && resp.clicked() {
                 run(app, "grid.stop", json!({"track": here.track.id.0}));
             }
@@ -143,9 +146,11 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, here: &Here<'_>) {
     resp.context_menu(|ui| menu::show(app, ui, here, found.as_ref()));
 }
 
-fn doing(state: TrackState, id: ClipId) -> Doing {
-    if state.queued == Some(id) {
+fn doing(state: TrackState, id: ClipId, runs: bool) -> Doing {
+    if state.queued == Some(id) && runs {
         Doing::Waits
+    } else if state.playing != Some(id) && (state.held == Some(id) || state.queued == Some(id) && state.held.is_none()) {
+        Doing::Queued
     } else if state.playing != Some(id) {
         Doing::Rests
     } else if state.stopping || state.queued.is_some() {
@@ -162,6 +167,7 @@ fn said(here: &Here<'_>, found: Option<&(&Clip, Cell)>, doing: Option<Doing>) ->
     };
     let how = match doing {
         Some(Doing::Waits) => text("starts next"),
+        Some(Doing::Queued) => text("starts with Play"),
         Some(Doing::Plays) => text("playing"),
         Some(Doing::Ends) => text("stops next"),
         _ => text("stopped"),
@@ -276,7 +282,7 @@ fn trigger_button(app: &mut SoundApp, ui: &mut Ui, shown: &Shown<'_>, zone: Rect
         if stops { crate::localized_format!("Stop {clip}", clip = clip.name) } else { crate::localized_format!("Start {clip}", clip = clip.name) };
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, doing != Doing::Rests, &name));
     let lit = match doing {
-        Doing::Rests => false,
+        Doing::Rests | Doing::Queued => false,
         Doing::Plays => true,
         Doing::Waits | Doing::Ends => blink(ui),
     };
@@ -292,13 +298,25 @@ fn trigger_button(app: &mut SoundApp, ui: &mut Ui, shown: &Shown<'_>, zone: Rect
         // Between blinks, and for those who don't see them, a ring says that something is about to happen.
         ui.painter().circle_stroke(zone.center(), radius + 1.5, Stroke::new(1.5, t.studio.region_edge_on));
     }
+    if doing == Doing::Queued {
+        // Still, with a dot at each quarter of the turn: it waits, and not for a beat.
+        ui.painter().circle_stroke(zone.center(), radius + 1.5, Stroke::new(1.5, t.studio.play_on));
+        for k in 0..4 {
+            let to = egui::Vec2::angled(k as f32 * std::f32::consts::FRAC_PI_2) * (radius + 1.5);
+            ui.painter().circle_filled(zone.center() + to, 2.5, t.studio.play_on);
+        }
+    }
     let icon = if stops { Icon::Stop } else { Icon::Play };
     let ink = if lit { t.ink_on(t.studio.play_on) } else { t.text };
     icons::draw(ui.painter(), Rect::from_center_size(zone.center(), egui::Vec2::splat(radius * if stops { 0.9 } else { 1.2 })), icon, ink);
     if resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed()) {
-        match ui.input(|i| i.modifiers.command || i.modifiers.shift) {
-            true => toggle(app, clip.id),
-            false => press(app, &[clip.id]),
+        let m = ui.input(|i| i.modifiers);
+        if m.command || m.shift {
+            toggle(app, clip.id);
+        } else if m.alt {
+            run(app, "grid.queue", json!({"cell": clip.id.0}));
+        } else {
+            press(app, &[clip.id]);
         }
     } else if resp.clicked() && !ui.input(|i| i.pointer.any_released()) {
         // Pressed by a screen reader, which can't hold it.
@@ -347,7 +365,7 @@ pub(super) fn release(app: &mut SoundApp, ui: &Ui) {
 }
 
 /// The keys of the place that has the keyboard: the arrows go to the next, with Shift
-/// they select it, too, Enter starts and stops the selected cells, Delete takes them away.
+/// they select it, too, Enter starts and stops the selected cells, with Option when Play does, Delete takes them away.
 fn keys(app: &mut SoundApp, ui: &mut Ui, here: &Here<'_>, found: Option<&(&Clip, Cell)>, id: Id) {
     let filter = egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() };
     ui.memory_mut(|m| m.set_focus_lock_filter(id, filter));
@@ -381,8 +399,12 @@ fn keys(app: &mut SoundApp, ui: &mut Ui, here: &Here<'_>, found: Option<&(&Clip,
         }
         return;
     };
+    let queue = ui.input(|i| i.modifiers.alt);
     if pressed(Key::Enter) {
-        press(app, &chosen(app, clip.id));
+        match queue {
+            true => drop(run(app, "grid.queue", json!({"cells": chosen(app, clip.id)}))),
+            false => press(app, &chosen(app, clip.id)),
+        }
     }
     if pressed(Key::Delete) || pressed(Key::Backspace) {
         run(app, "grid.cell_clear", json!({"cells": chosen(app, clip.id)}));

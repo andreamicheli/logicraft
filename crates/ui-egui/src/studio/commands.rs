@@ -58,6 +58,7 @@ pub(crate) fn params_doc(id: &str) -> Option<&'static str> {
         ),
         "studio.audio_editor" => super::audio_editor::PARAMS,
         "studio.musical_typing" => super::typing::PARAMS,
+        "studio.all_files" => super::all_files::PARAMS,
         "studio.cycle_selection" | "studio.tool_menu" | "studio.split" | "studio.loop_regions" => "{}",
         _ => return super::actions::params_doc(id).or_else(|| super::loop_browser::params_doc(id)).or_else(|| super::clip_grid::params_doc(id)),
     })
@@ -74,6 +75,7 @@ pub(crate) fn run(app: &mut SoundApp, id: &str, p: &Value) -> Option<Result<Valu
         "studio.cycle" => cycle::command(app, p),
         "studio.audio_editor" => super::audio_editor::command(app, p),
         "studio.musical_typing" => super::typing::command(app, p),
+        "studio.all_files" => super::all_files::command(app, p),
         "studio.cycle_selection" => cycle::from_selection(app),
         "studio.tool" => tool(app, p),
         "studio.new_from_template" => super::project::templates(app),

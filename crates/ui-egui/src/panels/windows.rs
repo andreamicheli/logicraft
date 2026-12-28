@@ -388,7 +388,7 @@ fn workspace(app: &mut SoundApp, ctx: &egui::Context) {
     if !open {
         return;
     }
-    super::workspace::follow_input(app, ctx);
+    super::workspace::follow_input(app, ctx, egui::LayerId::new(egui::Order::Middle, super::workspace::window_id()), None);
     let shown = egui::Window::new(crate::localization::text("Workspace"))
         .id(super::workspace::window_id())
         .open(&mut open)
@@ -396,19 +396,7 @@ fn workspace(app: &mut SoundApp, ctx: &egui::Context) {
         .min_width(380.0)
         .show(ctx, |ui| {
             let dir = if app.ui.workspace_dir.is_empty() { crate::dialogs::default_dir() } else { app.ui.workspace_dir.clone() };
-            super::workspace::line(ui, |ui| {
-                let up = ui.button(crate::localization::text("⬆")).on_hover_text(crate::localization::text("Parent folder"));
-                up.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, crate::localization::text("Parent folder")));
-                super::workspace::up_button(app, &up);
-                if up.clicked()
-                    && let Some(p) = std::path::Path::new(&dir).parent()
-                {
-                    super::workspace::go_to(app, p.to_string_lossy().into_owned());
-                }
-                super::workspace::path_and_search(app, ui, &dir);
-            });
-            let listing = workspace_entries(ctx, &dir, read_workspace);
-            super::workspace::content(app, ui, &dir, listing);
+            folder(app, ui, &dir);
         });
     crate::panels::escape_window(ctx, &shown, &mut open);
     app.ui.show_workspace = open;
@@ -416,6 +404,29 @@ fn workspace(app: &mut SoundApp, ctx: &egui::Context) {
         // Noted at once: a command may open the window again before it is next drawn.
         super::workspace::after_command(app);
     }
+}
+
+/// The Workspace window's list and player in a pane, which is `area`.
+pub(crate) fn workspace_pane(app: &mut SoundApp, ui: &mut egui::Ui, dir: &str, area: egui::Rect) {
+    super::workspace::follow_input(app, &ui.ctx().clone(), ui.layer_id(), Some(area));
+    folder(app, ui, dir);
+}
+
+/// The folder `dir`: the way up, the search, the list and the player.
+fn folder(app: &mut SoundApp, ui: &mut egui::Ui, dir: &str) {
+    super::workspace::line(ui, |ui| {
+        let up = ui.button(crate::localization::text("⬆")).on_hover_text(crate::localization::text("Parent folder"));
+        up.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, crate::localization::text("Parent folder")));
+        super::workspace::up_button(app, &up);
+        if up.clicked()
+            && let Some(p) = std::path::Path::new(dir).parent()
+        {
+            super::workspace::go_to(app, p.to_string_lossy().into_owned());
+        }
+        super::workspace::path_and_search(app, ui, dir);
+    });
+    let listing = workspace_entries(ui.ctx(), dir, read_workspace);
+    super::workspace::content(app, ui, dir, listing);
 }
 
 /// What the Workspace window lists of a folder: the path and the name of each entry, and whether it is a folder.
@@ -578,6 +589,7 @@ pub fn recall_configuration(app: &mut SoundApp, saved: &Value) -> Result<(), Str
     st.audio = app.ui.audio.clone();
     st.midi_inputs_off = app.ui.midi_inputs_off.clone();
     st.workspace_dir = app.ui.workspace_dir.clone();
+    st.workspace_favorites = app.ui.workspace_favorites.clone();
     st.status = app.ui.status.clone();
     st.show_preferences = app.ui.show_preferences;
     st.preferences_page = app.ui.preferences_page;

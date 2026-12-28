@@ -68,7 +68,7 @@ fn act(app: &mut SoundApp, action: Action) {
         Action::Command(id, params) => run(app, id, params),
         Action::Insert(path) => {
             let at = app.position();
-            super::insert(app, &path, None, at);
+            super::insert(app, (&path, false), None, at);
         }
         Action::Step(step) => run(app, "studio.loops_audition", json!({"step": step})),
         Action::Mark(path) => app.loop_browser.mark(path),
@@ -431,7 +431,7 @@ fn columns(r: Rect) -> [Rect; 6] {
     })
 }
 
-fn star(p: &egui::Painter, centre: egui::Pos2, on: bool, colour: Color32) {
+pub(in crate::studio) fn star(p: &egui::Painter, centre: egui::Pos2, on: bool, colour: Color32) {
     let points: Vec<egui::Pos2> = (0..10)
         .map(|i| {
             let a = i as f32 * std::f32::consts::PI / 5.0 - std::f32::consts::FRAC_PI_2;
@@ -643,7 +643,7 @@ fn table_row(app: &mut SoundApp, ui: &mut Ui, i: usize, row: &Row, actions: &mut
     if resp.drag_started_by(egui::PointerButton::Primary) {
         let all = app.loop_browser.chosen();
         let all = if all.len() > 1 && all.contains(&row.path) { all } else { Vec::new() };
-        actions.push(Action::Drag(super::drag::Drag { path: row.path.clone(), name: row.name.clone(), kind: row.kind, all }));
+        actions.push(Action::Drag(super::drag::Drag { path: row.path.clone(), name: row.name.clone(), kind: row.kind, all, plain: false }));
     }
     resp.on_hover_text(&row.path);
 }

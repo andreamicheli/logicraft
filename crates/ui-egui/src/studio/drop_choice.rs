@@ -58,6 +58,7 @@ pub(crate) fn intercept(
     if !super::on(app) {
         return;
     }
+    super::clip_grid::files::dropped(app, ctx, drops, released);
     let Some(pos) = released else { return };
     let audio = |f: &egui::DroppedFileHandle| f.path().is_absolute() && crate::sampler_window::is_audio_name(f.path());
     let paths: Vec<String> =

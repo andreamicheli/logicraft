@@ -14,7 +14,8 @@ use soundcraft_engine::loops::{self, View};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-pub(crate) use drag::drop_overlay;
+pub(crate) use drag::{drag_file, drop_overlay, sampler_drop};
+pub(super) use view::star;
 
 /// The sort orders of the table's columns, as `loops.search` names them.
 pub(super) const SORTS: [&str; 6] = ["kind", "name", "beats", "key", "tempo", "favorite"];
@@ -509,17 +510,19 @@ fn audition_command(app: &mut SoundApp, p: &Value) -> Result<Value, String> {
 }
 
 /// Put the loop at `path` on `track` at `at`, or on a new track, as it was auditioned. One undo step.
-fn insert(app: &mut SoundApp, path: &str, track: Option<u64>, at: i64) {
+/// Puts a loop on a track, or with `plain` the file as it is.
+fn insert(app: &mut SoundApp, (path, plain): (&str, bool), track: Option<u64>, at: i64) {
     stop_audition(app);
     app.loop_browser.selected = Some(path.to_owned());
     app.loop_browser.marked.clear();
     app.loop_browser.notice = None;
-    let mut params = json!({"path": path, "at": at, "transpose": !app.ui.studio.loop_original_key});
+    let mut params = json!({"path": path, "at": at, "conform": !plain, "transpose": !plain && !app.ui.studio.loop_original_key});
     match track {
         Some(track) => params["track"] = json!(track),
         None => params["new_track"] = json!(true),
     }
     match app.run("loops.insert", params) {
+        Ok(_) if plain => {}
         Ok(r) => {
             if let Some(warning) = r.get("warning").and_then(Value::as_str) {
                 app.loop_browser.notice = Some(warning.to_owned());

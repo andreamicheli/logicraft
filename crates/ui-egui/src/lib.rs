@@ -269,6 +269,8 @@ pub struct UiState {
     pub video_fullscreen: bool,
     pub video_window_rect: Option<[f32; 4]>,
     pub workspace_dir: String,
+    /// Folders kept to go to with one click.
+    pub workspace_favorites: Vec<String>,
     /// The folder of impulse responses that the IR Reverb's window goes through: one for all
     /// sessions, and not part of the layout.
     pub impulse_folder: String,
@@ -425,6 +427,7 @@ impl Default for UiState {
             video_fullscreen: false,
             video_window_rect: None,
             workspace_dir: String::new(),
+            workspace_favorites: Vec::new(),
             impulse_folder: String::new(),
             workspace_sort: Default::default(),
             workspace_descending: false,

@@ -215,3 +215,114 @@ fn return_starts_the_selected_cells_and_an_empty_one_stops_its_track() {
     assert!(kick.stopping || kick.playing.is_none());
     assert!(snare.playing.is_some() && !snare.stopping, "only its own track");
 }
+
+#[test]
+fn option_queues_cells_for_play() {
+    let (mut h, track, cell) = grid();
+    let feed = std::sync::Arc::clone(h.state().engine.grid_feed());
+    feed.attach(true);
+    let mut player = soundcraft_mix::MixEngine::new(48_000.0, 512);
+    player.set_grid(std::sync::Arc::clone(&feed));
+    // The output runs while the transport stands.
+    let mut wait = |h: &mut Hand| {
+        for _ in 0..3 {
+            player.grid_ahead(h.state().engine.session(), 0, 512, false);
+            player.render(h.state().engine.session(), 0, 512, &mut vec![vec![0.0; 512]; 2]);
+        }
+        h.run_steps(2);
+        feed.track(track).unwrap_or_default()
+    };
+    h.get_by_label("Kick, stopped, Kick, scene 1").focus();
+    h.run_steps(3);
+    h.key_press_modifiers(Modifiers::ALT, Key::Enter);
+    h.run_steps(3);
+    let state = wait(&mut h);
+    assert_eq!((state.held, state.playing), (Some(cell), None), "it waits, and nothing plays");
+    let middle = at(&h, "Kick, starts with Play, Kick, scene 1");
+    // The same by pointer takes it back.
+    drag(&mut h, middle, middle, Modifiers::ALT);
+    assert_eq!(wait(&mut h).held, None);
+}
+
+#[test]
+fn a_scene_is_made_from_the_cycle_range() {
+    let (mut h, track, _) = grid();
+    run(&mut h, "studio.cycle", json!({"start": 0, "end": 480_000, "on": true}));
+    let scenes = |h: &Hand| soundcraft_engine::grid::scenes(h.state().engine.session()).len();
+    let before = scenes(&h);
+    h.get_by_label("Start scene 1").click_secondary();
+    h.run_steps(4);
+    h.get_by_label("New Scene from the Cycle Range").click();
+    h.run_steps(4);
+    assert_eq!(scenes(&h), before + 1);
+    let s = h.state().engine.session();
+    assert!(s.track(track).is_some_and(|t| t.clips().len() > 1), "the regions stay on the tracks");
+}
+
+#[test]
+fn a_cell_dropped_under_the_tracks_gets_one_of_its_own() {
+    let (mut h, track, cell) = grid();
+    // Fold the song down so that there is room under its last track.
+    run(&mut h, "studio.track_zoom", json!({"height": 24}));
+    let tracks = h.state().engine.session().tracks.len();
+    let layout = &h.state().edit_layout;
+    let last = layout.rows.iter().map(|(_, r)| r[3]).fold(0.0, f32::max);
+    let [left, _, _, bottom] = layout.timeline;
+    assert!(last + 40.0 < bottom, "there is room: {last} {bottom}");
+    let from = h.get_by_label("Kick, stopped, Kick, scene 1").rect().left_top() + vec2(14.0, 9.0);
+    drag(&mut h, from, Pos2::new(left + 80.0, last + 30.0), Modifiers::NONE);
+    let s = h.state().engine.session();
+    assert_eq!(s.tracks.len(), tracks + 1);
+    assert_eq!(s.tracks.last().unwrap().clips().len(), 1);
+    assert_eq!(scene(&h, track, cell), Some(1), "the cell stays");
+}
+
+#[test]
+fn the_end_of_a_cell_is_moved_in_its_editor() {
+    let (mut h, _, cell) = grid();
+    run(&mut h, "grid.cell_set", json!({"cell": cell.0, "bars": 1}));
+    let open = at(&h, "Kick, stopped, Kick, scene 1");
+    // Beside the middle, which starts it.
+    let open = open + vec2(-22.0, 0.0);
+    for _ in 0..2 {
+        button(&mut h, open, true, Modifiers::NONE);
+        button(&mut h, open, false, Modifiers::NONE);
+    }
+    h.run_steps(6);
+    let length = |h: &Hand| soundcraft_engine::grid::cell(h.state().engine.session(), cell).unwrap().2.length;
+    let before = length(&h);
+    let end = |h: &Hand| h.get_by_label_contains("End of Kick: ").rect().center();
+    h.get_by_label_contains("End of Kick: ").focus();
+    h.run_steps(3);
+    h.key_press(Key::ArrowLeft);
+    h.run_steps(3);
+    let shorter = length(&h);
+    assert!(shorter < before);
+    let from = end(&h);
+    drag(&mut h, from, from - vec2(60.0, 0.0), Modifiers::NONE);
+    assert!(length(&h) < shorter, "and by dragging");
+}
+
+#[test]
+fn a_file_is_dragged_from_all_files_to_a_cell() {
+    let (mut h, track, _) = grid();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("Clap.wav");
+    let header = soundcraft_engine::io::take_header(&file, 48_000, 1, 24_000).unwrap();
+    std::fs::write(&file, [header, vec![0; 24_000 * 4]].concat()).unwrap();
+    let folder = dir.path().to_str().unwrap();
+    run(&mut h, "studio.all_files", json!({"folder": folder, "favorite": true}));
+    for _ in 0..200 {
+        if h.query_by_label("Clap.wav").is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        h.run_steps(1);
+    }
+    let name = dir.path().file_name().unwrap().to_str().unwrap();
+    assert!(h.query_by_label(&format!("{name}, favorite folder")).is_some());
+    let (from, to) = (at(&h, "Clap.wav"), at(&h, "Empty cell, Kick, scene 2"));
+    drag(&mut h, from, to, Modifiers::NONE);
+    let made = cell_in(h.state().engine.session().track(track).unwrap(), 2).map(|(c, _)| c.name.clone());
+    assert_eq!(made.as_deref(), Some("Clap"));
+}

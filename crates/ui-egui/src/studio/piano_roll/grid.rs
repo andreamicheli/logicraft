@@ -84,6 +84,8 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, body: Rect) {
     }
 
     ruler_row(app, ui, &s, &view, &others, clip.id, Rect::from_min_max(pos2(grid.min.x, ruler.min.y), pos2(grid.max.x, ruler.max.y)));
+    let axis = crate::studio::clip_grid::markers::Axis { x: &|tick| view.x(view.base + tick), tick: &|x| view.tick(x) - view.base };
+    crate::studio::clip_grid::markers::show(app, ui, clip.id, (ruler.with_min_x(grid.min.x), grid), &axis);
     ui.painter().rect_filled(ruler.with_max_x(grid.min.x), 0.0, t.studio.menu_row);
     keyboard(app, ui, &view, rows.with_max_x(grid.min.x), &clip);
     if lane_h > 0.0 {

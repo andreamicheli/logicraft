@@ -28,7 +28,12 @@ const GUESTS: [Guest; 4] = [
 ];
 
 pub(super) fn shown(app: &SoundApp) -> bool {
-    app.ui.studio.right.is_some() || GUESTS.iter().any(|g| (g.open)(app))
+    app.ui.studio.right.is_some() || has_guest(app)
+}
+
+/// Whether a panel of the other layout is in front of the panes.
+pub(super) fn has_guest(app: &SoundApp) -> bool {
+    GUESTS.iter().any(|g| (g.open)(app))
 }
 
 pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
@@ -64,11 +69,7 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
             if app.ui.studio.browser_tab == 0 {
                 crate::panels::clip_list(app, &mut body);
             } else {
-                body.add_space(10.0);
-                body.label(text("The files on this computer open in a window of their own for now."));
-                if body.button(text("Open the Workspace")).clicked() {
-                    let _ = app.run("window.workspace", json!({"value": true}));
-                }
+                super::all_files::show(app, &mut body, rest);
             }
         }
     }

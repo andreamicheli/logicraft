@@ -115,9 +115,9 @@ fn adopt(w: &mut WorkspacePanel) {
 /// Input on the window says who uses it, before it starts any reading: a scroll, a title or a key
 /// does as much as a choice. An agent's pointer passing over it is enough; the person takes it back
 /// by pressing, scrolling or typing there.
-pub(super) fn follow_input(app: &mut SoundApp, ctx: &egui::Context) {
+/// `area` is where the list is when it is a pane of `layer` and not all of it.
+pub(super) fn follow_input(app: &mut SoundApp, ctx: &egui::Context, layer: egui::LayerId, area: Option<egui::Rect>) {
     use egui::Event as E;
-    let layer = egui::LayerId::new(egui::Order::Middle, window_id());
     let agent = file_access::current().is_some();
     let (pointer, pointed, keyed) = ctx.input(|i| {
         let pointed = i
@@ -127,16 +127,28 @@ pub(super) fn follow_input(app: &mut SoundApp, ctx: &egui::Context) {
         let keyed = i.events.iter().any(|e| matches!(e, E::Key { pressed: true, .. } | E::Text(_) | E::AccessKitActionRequest(_)));
         (i.pointer.latest_pos(), pointed, keyed)
     });
-    let here = pointed && pointer.and_then(|p| ctx.layer_id_at(p)) == Some(layer);
-    let typed = keyed && ctx.memory(|m| m.focused()).and_then(|id| ctx.read_response(id)).is_some_and(|r| r.layer_id == layer);
+    let within = |p: egui::Pos2| area.is_none_or(|a| a.contains(p));
+    let here = pointed && pointer.is_some_and(|p| within(p) && ctx.layer_id_at(p) == Some(layer));
+    let focused = ctx.memory(|m| m.focused()).and_then(|id| ctx.read_response(id));
+    let typed = keyed && focused.is_some_and(|r| r.layer_id == layer && within(r.rect.center()));
     if here || typed {
         adopt(&mut app.workspace);
     }
 }
 
+/// Whether the list is on screen: in its window, or in the Studio layout's File Browser.
+fn visible(app: &SoundApp) -> bool {
+    app.ui.show_workspace || docked(app)
+}
+
+/// Whether it is in the File Browser, where a click plays a file and a drag takes it along.
+fn docked(app: &SoundApp) -> bool {
+    !app.ui.show_workspace && crate::studio::all_files::shown(app)
+}
+
 /// Notes whether the window is open. Closing it ends a preview.
 pub(super) fn follow(app: &mut SoundApp) {
-    let open = app.ui.show_workspace;
+    let open = visible(app);
     let was = std::mem::replace(&mut app.workspace.open, open);
     // Opened by an agent, it reads only as far as the agent may, also in a folder the person turned to.
     if open && !was {
@@ -167,8 +179,8 @@ pub(crate) fn follow_folder(app: &mut SoundApp) {
 /// Follows a command that may have closed the window or turned to another folder, before the next command runs:
 /// a preview asked for earlier ends or never begins, one asked for later plays.
 pub(crate) fn after_command(app: &mut SoundApp) {
-    let opened = !app.workspace.open && app.ui.show_workspace;
-    let closed = app.workspace.open && !app.ui.show_workspace;
+    let opened = !app.workspace.open && visible(app);
+    let closed = app.workspace.open && !visible(app);
     if closed || app.workspace.dir != app.ui.workspace_dir {
         app.engine.transport_requests.retain(|r| !matches!(r, TransportRequest::Preview { .. }));
         #[cfg(not(target_arch = "wasm32"))]
@@ -178,11 +190,11 @@ pub(crate) fn after_command(app: &mut SoundApp) {
     }
     // An agent's command may change what is read (the order, a recalled configuration): it reads
     // for the agent from here on. Whoever opens the window reads for themselves.
-    if app.ui.show_workspace && (opened || file_access::current().is_some()) {
+    if visible(app) && (opened || file_access::current().is_some()) {
         adopt(&mut app.workspace);
     }
     // (the next command may close the window before it was ever drawn)
-    app.workspace.open = app.ui.show_workspace;
+    app.workspace.open = visible(app);
 }
 
 fn stop(app: &mut SoundApp) {
@@ -220,6 +232,19 @@ fn click(app: &mut SoundApp, path: &Path, is_dir: bool) {
         adopt(&mut app.workspace);
     }
     choose(app, path, is_dir);
+    if !docked(app) || is_dir || !is_audio(path) || app.ui.workspace_auto_play {
+        return;
+    }
+    // There a click is to hear the file, and another one is to stop it.
+    if app.workspace.previewing.as_deref() == Some(path) {
+        stop(app);
+    } else if busy(app) {
+        app.ui.say(text("Stop playback to listen to a file.").to_owned());
+    } else if app.workspace.details.get(path).is_some_and(|d| d.online()) {
+        app.ui.say(kept_online().to_owned());
+    } else {
+        preview(app, path, 0.0);
+    }
 }
 
 /// Chooses `path`, and plays it when that is asked for (Auto Play).
@@ -312,7 +337,12 @@ pub(super) fn content(app: &mut SoundApp, ui: &mut Ui, dir: &str, listing: Optio
     let audio = app.workspace.selected.clone().filter(|p| !app.workspace.folder && is_audio(p));
     waveform(app, ui, audio.as_deref());
     bar(app, ui, audio.as_deref());
-    ui.label(egui::RichText::new(text("Double-click to import audio/MIDI at the insertion point or open a session.")).small());
+    let hint = if docked(app) {
+        text("Click a file to hear it. Drag it to a track, a cell or a sampler. Double-click to import it at the insertion point.")
+    } else {
+        text("Double-click to import audio/MIDI at the insertion point or open a session.")
+    };
+    ui.label(egui::RichText::new(hint).small());
 }
 
 /// Why the chosen file can't be played now.

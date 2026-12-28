@@ -260,6 +260,13 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, id: ClipId) {
         Mode::Tune => notes::show(app, ui, &shown, keys),
     }
     ruler_row(app, ui, &shown, ruler);
+    let tempo = &view.1.tempo;
+    let rate = view.1.sample_rate;
+    let axis = super::clip_grid::markers::Axis {
+        x: &|tick| shown.x(clip.start.saturating_add(tempo.tick_to_samples(tick, rate))),
+        tick: &|x| tempo.samples_to_ticks(shown.at(x).saturating_sub(clip.start), rate),
+    };
+    super::clip_grid::markers::show(app, ui, id, (ruler.with_min_x(body.min.x), body), &axis);
     let x = shown.x(app.position());
     if body.x_range().contains(x) {
         ui.painter().line_segment([pos2(x, ruler.min.y), pos2(x, body.max.y)], Stroke::new(1.0, t.studio.playhead));

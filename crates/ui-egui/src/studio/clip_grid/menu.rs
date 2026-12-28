@@ -23,6 +23,7 @@ pub(super) const fn from_label(from: PlayFrom) -> &'static str {
         PlayFrom::Start => "Start",
         PlayFrom::StopPosition => "Stop Position",
         PlayFrom::PlayingPosition => "Playing Cell's Position",
+        PlayFrom::PlayheadPosition => "Playhead Position",
     }
 }
 
@@ -150,9 +151,19 @@ fn empty(app: &mut SoundApp, ui: &mut Ui, here: &Here<'_>) {
     let params = json!({"path": path, "track": here.track.id.0, "scene": here.scene, "transpose": !app.ui.studio.loop_original_key});
     item(app, ui, path.is_some(), "Add the Loop Chosen in the Loop Browser", "grid.cell_from_file", params);
     add_loops(app, ui, here.scene, Some(here.track.id));
+    add_file(app, ui);
     paste(app, ui, here);
     ui.separator();
     super::pads::items(app, ui, (Some(here.track.id), Some(here.scene)));
+}
+
+/// Asks for a file for the place the menu is of, which is the one the cursor is on.
+fn add_file(app: &mut SoundApp, ui: &mut Ui) {
+    let keys = crate::keymap::shown("file.import_audio", cfg!(target_os = "macos"));
+    if ui.add_enabled(app.services.pick_open.is_some(), egui::Button::new(text("Add File...")).shortcut_text(keys)).clicked() {
+        run(app, "studio.cell_file_dialog", json!({}));
+        ui.close();
+    }
 }
 
 /// Fills the scene with the loops chosen in the Loop Browser, from `track` down.
@@ -178,6 +189,13 @@ fn full(app: &mut SoundApp, ui: &mut Ui, here: &Here<'_>, clip: &Clip, cell: &Ce
         open_editor(app, clip);
         ui.close();
     }
+    let pattern = clip.extensions.contains_key(soundcraft_engine::pattern::KEY);
+    if pattern && ui.button(text("Turn Pattern into Notes")).clicked() {
+        if run(app, "pattern.to_midi", json!({"clip": id})).is_some() {
+            open_editor(app, &Clip { extensions: Default::default(), ..clip.clone() });
+        }
+        ui.close();
+    }
     if ui.button(text("Rename...")).clicked() {
         app.dialogs.open_rename_clip(clip.id, &clip.name);
         ui.close();
@@ -191,6 +209,7 @@ fn full(app: &mut SoundApp, ui: &mut Ui, here: &Here<'_>, clip: &Clip, cell: &Ce
         }
     }
     paste(app, ui, here);
+    add_file(app, ui);
     if ui.button(text("Duplicate")).clicked() {
         duplicate(app, here.track.id, here.scene, Some(clip.id));
         ui.close();
@@ -206,6 +225,10 @@ fn full(app: &mut SoundApp, ui: &mut Ui, here: &Here<'_>, clip: &Clip, cell: &Ce
     });
     item(app, ui, true, "Delete", "grid.cell_clear", json!({"cell": id}));
     ui.separator();
+    let waits = here.state.held == Some(clip.id) || here.state.queued == Some(clip.id) && !app.engine.transport.playing;
+    let label = if waits { "Don't Start with Play" } else { "Start with Play" };
+    item(app, ui, true, label, "grid.queue", json!({"cells": super::cell::chosen(app, clip.id), "on": !waits}));
+    item(app, ui, here.state.held.is_some() && app.engine.transport.playing, "Start Queued Cells Now", "grid.queue_start", json!({}));
     item(app, ui, true, "Copy to the Tracks at the Playhead", "grid.cell_to_tracks", json!({"cell": id}));
     ui.separator();
     let mut choice = |ui: &mut Ui, on: bool, label: &str, params: Value| {

@@ -20,6 +20,40 @@ pub(super) struct Drag {
     pub kind: ItemKind,
     /// All that are dragged, when they are several.
     pub all: Vec<String>,
+    /// A file and no loop: it goes on a track as it is, at its own tempo and key.
+    pub plain: bool,
+}
+
+/// Takes the file at `path` along with the pointer, when it is one that goes on a track.
+pub(crate) fn drag_file(app: &mut SoundApp, path: &std::path::Path, name: &str) {
+    let Some(kind) = ItemKind::of(path) else { return };
+    match crate::dialogs::unicode(path) {
+        Ok(p) => app.loop_browser.drag = Some(Drag { path: p.to_owned(), name: name.to_owned(), kind, all: Vec::new(), plain: true }),
+        Err(e) => app.ui.say(crate::localization::error_text(&e.to_string())),
+    }
+}
+
+/// Whether a window is over the panes at `p`.
+fn covered(ctx: &egui::Context, p: Pos2) -> bool {
+    ctx.layer_id_at(p).is_some_and(|layer| layer.order != Order::Background)
+}
+
+/// What is dragged over a window: a sampler's takes audio. Once a frame, after the windows, whose places are known then.
+pub(crate) fn sampler_drop(app: &mut SoundApp, ctx: &egui::Context) {
+    let Some(drag) = app.loop_browser.drag.clone() else { return };
+    let (pointer, released) = ctx.input(|i| (i.pointer.latest_pos(), i.pointer.primary_released()));
+    let Some(p) = pointer.filter(|p| covered(ctx, *p)) else { return };
+    let track = app.drop_track_in_front(Some(p)).map(|(t, _)| t).filter(|_| drag.kind == ItemKind::Audio && drag.all.is_empty());
+    if released {
+        app.loop_browser.drag = None;
+        if let Some(track) = track {
+            let done = app.run("mix.sampler_load", serde_json::json!({"track": track.0, "path": drag.path}));
+            app.sample_loaded(track, &drag.name, done);
+        }
+        return;
+    }
+    let label = if track.is_some() { crate::localization::text("Load into the sampler") } else { drag.name.as_str() };
+    crate::studio::clip_grid::drag::draw(ctx, p, None, track.is_none(), label);
 }
 
 /// Where a drop would put the loop.
@@ -90,7 +124,8 @@ pub(crate) fn drop_overlay(app: &mut SoundApp, ui: &mut Ui) {
         app.loop_browser.drag = None;
         return;
     }
-    let Some(pointer) = pointer else { return };
+    // Over a window, [`sampler_drop`] has the drag.
+    let Some(pointer) = pointer.filter(|p| !covered(&ctx, *p)) else { return };
     if !drag.all.is_empty() {
         if !crate::studio::clip_grid::drag::loops_over(app, &ctx, &drag.all, pointer, released) && !released {
             crate::studio::clip_grid::drag::draw(
@@ -116,7 +151,7 @@ pub(crate) fn drop_overlay(app: &mut SoundApp, ui: &mut Ui) {
                 crate::studio::drop_choice::sampler_track(app, &[drag.path]);
                 return;
             }
-            super::insert(app, &drag.path, t.track.map(|t| t.0), t.at);
+            super::insert(app, (&drag.path, drag.plain), t.track.map(|t| t.0), t.at);
         }
         return;
     }
@@ -130,8 +165,8 @@ pub(crate) fn drop_overlay(app: &mut SoundApp, ui: &mut Ui) {
     let note = match &found {
         None if zoned => Some(text("New sampler track")),
         Some(f) if f.refused => Some(match drag.kind {
-            ItemKind::Audio => text("Audio loops go on audio tracks"),
-            ItemKind::Midi => text("MIDI loops go on instrument or MIDI tracks"),
+            ItemKind::Audio => text("Audio files go on audio tracks"),
+            ItemKind::Midi => text("MIDI files go on instrument or MIDI tracks"),
         }),
         Some(f) if f.track.is_none() => Some(match drag.kind {
             ItemKind::Audio => text("New audio track"),
