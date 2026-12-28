@@ -103,7 +103,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Start Scene",
             [],
             None,
-            "{scene: id or name, quantize?, stop_others?: true (tracks without a cell there stop theirs)} → {started}",
+            "{scene: id or name, quantize?, stop_others?: true (tracks without a cell there stop theirs)} → {started, frozen: names of the tracks whose cell stayed off, as they are frozen}",
             always,
             launch_scene
         ),
@@ -585,11 +585,23 @@ fn to_tracks(e: &mut Engine, p: &Value) -> Result<Value> {
 
 // ---- playing -------------------------------------------------------------------------------
 
+/// A frozen track plays its render whatever the grid says, so its cells stay as they are. It can go back to its regions.
+fn off_frozen(s: &Session, ask: &GridAsk) -> Option<String> {
+    let (GridAsk::Launch { track, .. } | GridAsk::Stop { track, .. } | GridAsk::Cells { track, .. }) = ask else { return None };
+    s.track(*track).filter(|t| t.freeze().is_some()).map(|t| t.name.clone())
+}
+
+fn refuse_frozen(s: &Session, cmd: &str, asks: &[GridAsk]) -> Result<()> {
+    let name = asks.iter().find_map(|a| off_frozen(s, a));
+    name.map_or(Ok(()), |name| Err(bad(cmd, format!("`{name}` is frozen, so its cells can't play. Unfreeze it first."))))
+}
+
 /// Asks the player, which must be there.
 fn ask(e: &mut Engine, cmd: &str, asks: &[GridAsk]) -> Result<()> {
     if !e.grid_feed().attached() {
         return Err(bad(cmd, "nothing plays the grid here: it needs the app's audio engine, or grid.render"));
     }
+    refuse_frozen(e.session(), cmd, asks)?;
     for ask in asks {
         if let GridAsk::Launch { cell: id, .. } = ask
             && let Some((_, clip, _)) = cell(e.session(), *id)
@@ -663,10 +675,15 @@ fn launch_scene(e: &mut Engine, p: &Value) -> Result<Value> {
     let scene = scene_required(e.session(), CMD, p)?;
     let quantize = when(e, CMD, p)?;
     let stop_others = p.get("stop_others").and_then(Value::as_bool).unwrap_or(true);
-    let asks = scene_asks(e, scene, quantize, stop_others);
+    let (frozen, asks): (Vec<GridAsk>, Vec<GridAsk>) =
+        scene_asks(e, scene, quantize, stop_others).into_iter().partition(|a| off_frozen(e.session(), a).is_some());
     ask(e, CMD, &asks)?;
-    let started = asks.iter().filter(|a| matches!(a, GridAsk::Launch { .. })).count();
-    Ok(json!({"started": started}))
+    let starts = |a: &&GridAsk| matches!(a, GridAsk::Launch { .. });
+    let left: Vec<String> = frozen.iter().filter(starts).filter_map(|a| off_frozen(e.session(), a)).collect();
+    if !left.is_empty() {
+        e.message(format!("Frozen, so their cells didn't start: {}", left.join(", ")));
+    }
+    Ok(json!({"started": asks.iter().filter(starts).count(), "frozen": left}))
 }
 
 fn scene_asks(e: &Engine, scene: u64, quantize: Quantize, stop_others: bool) -> Vec<GridAsk> {
@@ -689,7 +706,8 @@ fn stop(e: &mut Engine, p: &Value) -> Result<Value> {
 fn stop_all(e: &mut Engine, p: &Value) -> Result<Value> {
     const CMD: &str = "grid.stop_all";
     let quantize = quantize_param(CMD, p)?.unwrap_or_default();
-    let asks: Vec<GridAsk> = e.session().tracks.iter().filter(|t| has_cells(t.kind)).map(|t| GridAsk::Stop { track: t.id, quantize }).collect();
+    let asks: Vec<GridAsk> =
+        e.session().tracks.iter().filter(|t| has_cells(t.kind) && t.freeze().is_none()).map(|t| GridAsk::Stop { track: t.id, quantize }).collect();
     ask(e, CMD, &asks)?;
     Ok(json!({}))
 }
@@ -709,7 +727,7 @@ fn activate(e: &mut Engine, p: &Value) -> Result<Value> {
     let on = |e: &Engine, t: TrackId| e.grid_feed().track(t).is_some_and(|x| x.cells);
     let tracks: Vec<TrackId> = match track_param(e, CMD, p, "track")? {
         Some(t) => vec![t],
-        None => e.session().tracks.iter().filter(|t| on(e, t.id) || cells(t).next().is_some()).map(|t| t.id).collect(),
+        None => e.session().tracks.iter().filter(|t| on(e, t.id) || cells(t).next().is_some() && t.freeze().is_none()).map(|t| t.id).collect(),
     };
     let plays = plays_param(CMD, p)?.unwrap_or(!tracks.iter().any(|t| on(e, *t)));
     let to = |track| if plays { GridAsk::Cells { track, quantize } } else { GridAsk::Regions { track, quantize } };
@@ -789,6 +807,9 @@ pub(super) fn script(e: &Engine, cmd: &str, p: &Value, start: Samples) -> Result
             "regions" => one(|track, quantize| GridAsk::Regions { track, quantize }),
             other => return Err(bad(cmd, format!("no action `{other}`"))),
         };
+        // One that isn't asked to play anything goes on.
+        let asks: Vec<GridAsk> = asks.into_iter().filter(|a| !matches!(a, GridAsk::Stop { .. }) || off_frozen(s, a).is_none()).collect();
+        refuse_frozen(s, cmd, &asks)?;
         out.extend(asks.into_iter().map(|a| (at, a)));
     }
     out.sort_by_key(|(at, _)| *at);

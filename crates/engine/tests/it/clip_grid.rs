@@ -327,3 +327,20 @@ fn a_cell_pastes_as_a_region_and_a_region_as_a_cell() {
     assert!([4, 5].iter().all(|scene| soundcraft_engine::grid::cell_in(&track(&e, keys), *scene).is_some()));
     assert!(e.execute("grid.paste", &json!({"track": audio, "scene": 4})).is_err());
 }
+
+#[test]
+fn a_frozen_track_starts_no_cells_and_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut e, [(audio, cell), (keys, _)]) = grid(dir.path());
+    e.grid_feed().attach(true);
+    run(&mut e, "grid.cell_to_tracks", json!({"cell": cell, "at": 0}));
+    run(&mut e, "track.freeze", json!({"tracks": [audio], "value": true}));
+    let refused = e.execute("grid.launch", &json!({"cell": cell})).unwrap_err().to_string();
+    assert!(refused.contains("frozen"), "{refused}");
+    // A scene starts the others.
+    let made = run(&mut e, "grid.launch_scene", json!({"scene": 1}));
+    assert!(made["started"] == 1 && made["frozen"].as_array().unwrap().len() == 1, "{made}, {keys}");
+    let path = dir.path().join("out.wav");
+    let offline = json!({"path": path, "start": 0, "end": BAR, "launches": [{"cell": cell}]});
+    assert!(e.execute("grid.render", &offline).is_err());
+}

@@ -97,6 +97,8 @@ soundcraft-cli run --demo --cmd 'grid.cell_new={"track":"Keys","scene":1,"kind":
   cell starts up to a frame late. Pads have no lights: nothing is sent back to the controller.
 - After Stop, the cells that played wait for Play. A change of the sample rate or of the audio device stops them. The last
   stop is remembered for 16 cells a track.
+- A frozen track plays its render, so its cells don't start: a scene passes it over and says so. A track whose cells play
+  can't be frozen.
 - With a Cycle whose length isn't a multiple of the cell's, cells keep their own beat across its end.
 - Recording into cells needs Cycle and Destructive Record off. The pass is a normal one:
   stopped before the cell begins, it stays on the track as a region. Notes played ahead of the first beat are cut. Take

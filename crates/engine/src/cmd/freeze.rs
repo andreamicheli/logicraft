@@ -26,6 +26,9 @@ fn freeze(e: &mut Engine, p: &Value) -> Result<Value> {
     let target = p.get("value").and_then(Value::as_bool).unwrap_or_else(|| !tracks.iter().all(|t| s.track(*t).is_some_and(|tr| tr.frozen)));
     for t in &tracks {
         if target {
+            if e.grid_feed().track(*t).is_some_and(|x| x.cells) {
+                return Err(bad(ID, "cells of the Clip Grid play on the track: switch it to its regions first"));
+            }
             crate::io::freeze_track(e, *t)?;
         } else {
             unfreeze(e.session_mut(), *t);
