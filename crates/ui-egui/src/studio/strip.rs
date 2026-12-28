@@ -73,29 +73,6 @@ impl Rows {
         let rows = |n: usize| if n == 0 { 0.0 } else { n as f32 * (ROW + 1.0) + GAP - 1.0 };
         EQ_H + GAP + rows(self.midi) + ROW + GAP + rows(self.inserts) + rows(self.sends) + ROW + GAP
     }
-
-    /// How much of the slots to show in `room`: up to the foot of the last row that fits, so that none is half drawn.
-    fn shown(self, room: f32) -> f32 {
-        let want = self.slots_height();
-        if want <= room {
-            return want;
-        }
-        // The rows as `slots` lays them: the EQ, then each block with its own spacing.
-        let mut y = EQ_H + GAP;
-        let mut fits = if y <= room { y } else { room };
-        for (n, step) in [(self.midi, ROW + 1.0), (1, ROW + GAP), (self.inserts, ROW + 1.0), (self.sends, ROW + 1.0), (1, ROW + GAP)] {
-            for _ in 0..n {
-                if y + ROW <= room {
-                    fits = y + ROW;
-                }
-                y += step;
-            }
-            if n > 0 && step < ROW + GAP {
-                y += GAP - 1.0;
-            }
-        }
-        fits
-    }
 }
 
 /// Lays rows down a strip.
@@ -153,7 +130,7 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, id: TrackId, rows: Rows, scr
     // The slots take what they need, or what the fader and the rows under them leave.
     let want = rows.slots_height();
     let room = (r.height() - Rows::min_height()).max(0.0);
-    let view = Rect::from_min_size(pos2(inner.min.x, down.y), vec2(inner.width(), rows.shown(room)));
+    let view = Rect::from_min_size(pos2(inner.min.x, down.y), vec2(inner.width(), want.min(room)));
     if view.height() >= 1.0 {
         let offset = ui.ctx().data(|d| d.get_temp::<f32>(scroll)).unwrap_or(0.0);
         let mut area = child(ui, view, ("slots", id.0));
