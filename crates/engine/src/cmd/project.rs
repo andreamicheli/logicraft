@@ -89,6 +89,8 @@ fn new_project(e: &mut Engine, p: &Value) -> Result<Value> {
         new["name"] = json!(name);
     }
     part(e, "session.new", &new)?;
+    // Before the tracks: Smart snap and no overlaps, as the empty project the app opens with has.
+    e.start_studio_session();
     part(e, "event.tempo", &json!({"bpm": t.bpm}))?;
     let mut first = None;
     for (kind, name) in t.tracks {
@@ -125,6 +127,7 @@ mod tests {
         for t in &super::TEMPLATES {
             let mut e = crate::Engine::default();
             e.execute("project.new", &json!({"template": t.id})).unwrap();
+            assert!(e.session().edit.flag(soundcraft_model::SNAP_SMART), "{}: snap is on", t.id);
             // A patch may add the effect track it sends to.
             let own = e.session().tracks.iter().filter(|t| t.kind != soundcraft_model::TrackKind::Aux).count();
             assert_eq!(own, t.tracks.len(), "{}", t.id);
