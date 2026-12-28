@@ -60,7 +60,7 @@ type Work = Option<(u64, Arc<OnceLock<Option<String>>>)>;
 
 /// The notes of `clip`. The first look at a recording takes seconds and happens on a thread of its own.
 fn heard(app: &SoundApp, ctx: &egui::Context, track: &Track, clip: &Clip) -> Heard {
-    let stamp = (app.doc_epoch, app.engine.revision, clip.id.0);
+    let stamp = (app.doc_epoch, crate::rendering::shown(app), clip.id.0);
     let key = egui::Id::unique("studio_tune_notes");
     let known = ctx.data(|d| d.get_temp::<Cached>(key)).flatten().filter(|c| c.0 == stamp);
     if let Some((_, r)) = known {

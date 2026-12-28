@@ -30,7 +30,7 @@ pub(crate) fn follow_samplers(before: &Session, doc: &mut Arc<Session>, stock: &
         })
         .collect();
     let mut problems = Vec::new();
-    for (t, mut program, f) in stale {
+    for (t, program, f) in stale {
         let s = Arc::make_mut(doc);
         let old = f.made.as_ref().map(|m| m.source);
         let Some(sample) = s.track_mut(t).and_then(|t| t.instrument.as_mut()).filter(|i| i.plugin == "sampler").map(|i| &mut i.sample) else {

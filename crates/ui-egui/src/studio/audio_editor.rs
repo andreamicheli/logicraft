@@ -193,7 +193,7 @@ type View = Option<Arc<((u64, u64), Session)>>;
 
 fn view(app: &SoundApp, ui: &Ui) -> Arc<((u64, u64), Session)> {
     let key = egui::Id::unique("studio_audio_editor_view");
-    let stamp = (app.doc_epoch, app.engine.revision);
+    let stamp = (app.doc_epoch, crate::rendering::shown(app));
     let known = ui.ctx().data_mut(|d| {
         let slot = d.get_temp_mut_or_default::<View>(key);
         slot.take()

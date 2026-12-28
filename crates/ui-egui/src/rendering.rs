@@ -42,6 +42,11 @@ pub(crate) fn newest(app: &SoundApp) -> Option<u64> {
     app.engine.renders_waiting().next_back()
 }
 
+/// Stands for the session as it is shown: the document, or what it will be when the edits that wait are made.
+pub(crate) fn shown(app: &SoundApp) -> u64 {
+    app.engine.revision ^ newest(app).map_or(0, |t| (t + 1) << 32)
+}
+
 /// Answers `reply` once the edit `ticket` is made or cancelled.
 pub(crate) fn answer_later(app: &mut SoundApp, ticket: u64, reply: Sender<Value>) {
     app.rendering.replies.push((ticket, reply));

@@ -32,7 +32,7 @@ tab of the Editors, and the same commands work headless.
 - One note at a time. Chords and drums give no notes, or wrong ones.
 - Pitches from 55 to 1400 Hz, up to two octaves of shift, recordings of up to ten minutes.
 - A region whose clip was stretched the older way (`clip.stretch`) can't be tuned.
-- Drags show the new bar and curve; the sound follows on release.
+- Drags show the new bar and curve; the sound follows on release, once it is rendered.
 - Reversing a file is refused while a region of it has Warp markers or tuned notes.
 
 ## Measured in tests

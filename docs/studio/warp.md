@@ -61,10 +61,26 @@ has Quantize, Swing and Strength, and a switch for the region alone.
 `warp.transient_remove`, `warp.marker_move`, `warp.marker_remove`, `warp.reset`, `warp.slice`: `engine.commands` documents
 their parameters. They run headless. Positions in the source are samples of the recording.
 
+## Rendering beside the window
+
+`crates/engine/src/deferred.rs` and `crates/ui-egui/src/rendering.rs`. With `Engine::defer_renders` on, an edit that needs
+audio is set aside: the document stays as it is, and the work it needs goes to a thread. When the audio is there the same
+command runs again on the document of that moment and finds it made, so there is one undo step and the result is what a
+headless run gives. Edits made meanwhile that need no audio go in at once; those that do wait in line. A newer tick of the
+same drag replaces the one that waits. Undo or Cancel drops an edit that waits. Requests over the control channel are
+answered when their edit is made. The browser has no threads: there the window waits.
+
+For a stereo recording of four minutes in a release build on four cores: 0.2 s (slicing), 0.5 s (rhythmic, polyphonic),
+2.1 s (speed), 3.1 s (monophonic), 2.8 s (all notes tuned). The window itself is held up for about 50 ms, when the audio
+joins the session. Finding the transients takes 0.15 s, once.
+
+Not beside the window yet: the operations of the Audio File tab, which first change the file itself.
+
 ## Limits
 
-- Each change renders again before the command returns, on the calling thread with helpers. The time goes with the length of
-  the recording, not of the change.
+- Each change renders the region again. The time goes with the length of the recording, not of the change. In the window
+  that runs beside it, with a card for its progress and **Cancel** (`render.cancel`); headless, the command returns when it
+  is done. See [Rendering beside the window](#rendering-beside-the-window).
 - Undo keeps the rendered audio of each step in memory.
 - MIDI regions don't move when the tempo changes; warped audio regions do.
 - Transients of one source are shared by every region that plays it. Those edited by hand don't come along to another
