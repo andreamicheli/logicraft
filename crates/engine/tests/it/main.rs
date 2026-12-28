@@ -1,5 +1,6 @@
 //! Integration tests, built as one test binary: each file is a module.
 
+mod chords;
 mod armed_input_monitoring;
 mod arrange;
 mod automation_follows_slip;

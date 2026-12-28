@@ -8,6 +8,7 @@
 mod automation;
 pub mod b64;
 pub mod bundle;
+pub mod chords;
 mod clip;
 mod extensions;
 mod ids;
