@@ -66,7 +66,7 @@ pub(crate) fn show(app: &mut SoundApp, ui: &mut Ui) {
         |ui| {
             ui.horizontal(|ui| {
                 for (kind, label) in KINDS {
-                    let r = ui.radio_value(&mut ask.kind, kind, text(label));
+                    let r = crate::widgets::radio_value(ui, &mut ask.kind, kind, text(label));
                     if ask.fresh && kind == ask.kind {
                         r.request_focus();
                     }
@@ -85,8 +85,8 @@ pub(crate) fn show(app: &mut SoundApp, ui: &mut Ui) {
                 if ask.kind == "audio" {
                     ui.label(text("Channels"));
                     ui.horizontal(|ui| {
-                        ui.radio_value(&mut ask.stereo, false, text("Mono"));
-                        ui.radio_value(&mut ask.stereo, true, text("Stereo"));
+                        crate::widgets::radio_value(ui, &mut ask.stereo, false, text("Mono"));
+                        crate::widgets::radio_value(ui, &mut ask.stereo, true, text("Stereo"));
                     });
                     ui.end_row();
                     pick(ui, "Input", &mut ask.input, "No input", (1..=8).map(|n| format!("In {n}")));

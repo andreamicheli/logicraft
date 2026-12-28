@@ -82,11 +82,11 @@ pub(crate) fn show(app: &mut SoundApp, ui: &mut Ui) {
                     if tracks.is_empty() {
                         ui.label(text("Destination"));
                         ui.horizontal(|ui| {
-                            let first = ui.radio_value(same, false, text("New track"));
+                            let first = crate::widgets::radio_value(ui, same, false, text("New track"));
                             if fresh {
                                 first.request_focus();
                             }
-                            ui.radio_value(same, true, text("Same track"));
+                            crate::widgets::radio_value(ui, same, true, text("Same track"));
                         });
                         ui.end_row();
                     }
@@ -97,7 +97,7 @@ pub(crate) fn show(app: &mut SoundApp, ui: &mut Ui) {
                             *source = "delete";
                         }
                         for (value, label) in [("leave", "Leave"), ("mute", "Mute"), ("delete", "Delete")] {
-                            ui.add_enabled_ui(!*same || value == "delete", |ui| ui.radio_value(source, value, text(label)));
+                            ui.add_enabled_ui(!*same || value == "delete", |ui| crate::widgets::radio_value(ui, source, value, text(label)));
                         }
                     });
                     ui.end_row();
