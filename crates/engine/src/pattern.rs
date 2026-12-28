@@ -5,6 +5,8 @@
 //! lengthening a region keeps each part playing what it played. [`follow`] does that after every edit, and detaches
 //! the pattern when the notes were changed by hand instead of overwriting them. See `docs/studio/patterns.md`.
 
+pub mod lanes;
+
 use serde::{Deserialize, Serialize};
 use soundcraft_midi::{CtrlEvent, CtrlKind, Note, Sequence, XorShift};
 use soundcraft_model::{Clip, ClipContent, ClipId, Session};
@@ -222,6 +224,8 @@ pub enum Target {
     PitchBend,
     /// Channel pressure; a step's `velocity` is its value.
     Pressure,
+    /// The automation lane that [`Row::lane`] names; a step's `velocity` is its value.
+    Automation,
 }
 
 /// A value of one step, as the edit modes show them.
@@ -405,6 +409,9 @@ pub struct Row {
     /// Semitones.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub transpose: i8,
+    /// What a row with [`Target::Automation`] writes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lane: Option<lanes::Lane>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub steps: BTreeMap<u16, Step>,
 }
@@ -425,6 +432,7 @@ impl Row {
             seed: u64::from(id) + 1,
             octave: 0,
             transpose: 0,
+            lane: None,
             steps: BTreeMap::new(),
         }
     }
@@ -511,6 +519,7 @@ impl Pattern {
         self.swing = self.swing.min(100);
         self.root %= 12;
         self.rows.truncate(MAX_ROWS);
+        self.rows.retain(|r| r.target != Target::Automation || r.lane.as_ref().is_some_and(lanes::Lane::is_sound));
         let mut used = std::collections::BTreeSet::new();
         for r in &mut self.rows {
             while !used.insert(r.id) {
@@ -529,7 +538,7 @@ impl Pattern {
             match &mut r.target {
                 Target::Note { pitch } => *pitch = (*pitch).min(127),
                 Target::Cc { number } => *number = (*number).min(127),
-                Target::PitchBend | Target::Pressure => {}
+                Target::PitchBend | Target::Pressure | Target::Automation => {}
             }
         }
     }
@@ -623,29 +632,42 @@ impl Pattern {
         seq
     }
 
-    fn generate_row(&self, r: &Row, offset: i64, span: i64, out: &mut Sequence) {
+    /// The positions of `r`'s own time that can start inside `[offset, offset + span)`: offsets and swing move a step by
+    /// less than itself.
+    fn positions(&self, r: &Row, offset: i64, span: i64) -> std::ops::RangeInclusive<i64> {
         let len = self.row_rate(r).ticks();
-        let live = self.live_steps(r);
-        // Only what can start inside the stretch: offsets and swing move a step by less than itself.
         let first = (offset.div_euclid(len) - 1).max(0);
-        let last = offset.saturating_add(span).div_euclid(len).saturating_add(1).min(first.saturating_add(MAX_POSITIONS));
-        let mut order: (i64, Vec<u16>) = (-1, Vec::new());
+        first..=offset.saturating_add(span).div_euclid(len).saturating_add(1).min(first.saturating_add(MAX_POSITIONS))
+    }
+
+    /// Where the step `s` at position `k` starts, in the pattern's time.
+    fn start_of(&self, r: &Row, s: &Step, k: i64) -> i64 {
+        let len = self.row_rate(r).ticks();
+        let swing = if k % 2 == 1 { len * i64::from(self.swing) / 300 } else { 0 };
+        k * len + swing + len * i64::from(s.start_offset) / 100
+    }
+
+    /// The position of `r` whose place, its own offset aside, is nearest to `tick` of the pattern's time.
+    pub fn nearest(&self, r: &Row, tick: i64) -> i64 {
+        let k = tick.div_euclid(self.row_rate(r).ticks()).max(0);
+        let away = |k: &i64| (self.start_of(r, &Step::default(), *k) - tick).abs();
+        (k..=k + 1).min_by_key(away).unwrap_or(k)
+    }
+
+    fn generate_row(&self, r: &Row, offset: i64, span: i64, out: &mut Sequence) {
+        if r.target == Target::Automation {
+            return;
+        }
+        let len = self.row_rate(r).ticks();
+        let mut walk = Walk::new(self, r);
         // The last note struck, which a tie carries on: its place in `out.notes`.
         let mut held: Option<usize> = None;
-        for k in first..=last {
-            let Some((cycle, p)) = self.cycle_of(r, live.len() as i64, k) else { return };
-            if order.0 != cycle {
-                order = (cycle, self.order(r, &live, cycle));
-            }
-            let Some(i) = order.1.get(p as usize).copied() else { continue };
-            let s = r.step(i);
-            let chance = || mix(&[r.seed, cycle as u64, u64::from(i), p as u64]) % 100 < u64::from(s.chance);
-            if !s.on || (s.chance < 100 && !chance()) {
+        for k in self.positions(r, offset, span) {
+            let Some((_, s)) = walk.lit(k) else {
                 held = None;
                 continue;
-            }
-            let swing = if k % 2 == 1 { len * i64::from(self.swing) / 300 } else { 0 };
-            let at = k * len + swing + len * i64::from(s.start_offset) / 100 - offset;
+            };
+            let at = self.start_of(r, &s, k) - offset;
             let hits = i64::from(s.repeat.max(1));
             let part = (len / hits).max(1);
             for h in 0..hits {
@@ -677,11 +699,37 @@ impl Pattern {
     }
 }
 
+/// Finds the steps a row plays, remembering the order of the repetition it is in.
+struct Walk<'a> {
+    pattern: &'a Pattern,
+    row: &'a Row,
+    live: Vec<u16>,
+    order: Option<(i64, Vec<u16>)>,
+}
+
+impl<'a> Walk<'a> {
+    fn new(pattern: &'a Pattern, row: &'a Row) -> Self {
+        Self { pattern, row, live: pattern.live_steps(row), order: None }
+    }
+
+    /// The step that plays at position `k`; none where the row rests, or chance leaves the step out.
+    fn lit(&mut self, k: i64) -> Option<(u16, Step)> {
+        let (cycle, p) = self.pattern.cycle_of(self.row, self.live.len() as i64, k)?;
+        if self.order.as_ref().is_none_or(|o| o.0 != cycle) {
+            self.order = Some((cycle, self.pattern.order(self.row, &self.live, cycle)));
+        }
+        let i = self.order.as_ref()?.1.get(p as usize).copied()?;
+        let s = self.row.step(i);
+        let chance = || mix(&[self.row.seed, cycle as u64, u64::from(i), p as u64]) % 100 < u64::from(s.chance);
+        (s.on && (s.chance >= 100 || chance())).then_some((i, s))
+    }
+}
+
 fn control(r: &Row, tick: i64, value: u8) -> CtrlEvent {
     let (kind, value) = match r.target {
         Target::Cc { number } => (CtrlKind::Cc(number), i32::from(value)),
         Target::PitchBend => (CtrlKind::PitchBend, ((i32::from(value) - 64) * 128).clamp(-8192, 8191)),
-        Target::Pressure | Target::Note { .. } => (CtrlKind::ChannelPressure, i32::from(value)),
+        Target::Pressure | Target::Note { .. } | Target::Automation => (CtrlKind::ChannelPressure, i32::from(value)),
     };
     CtrlEvent { tick, channel: r.channel, kind, value }
 }
@@ -759,9 +807,7 @@ fn changes(before: &Session, after: &Session) -> Vec<(ClipId, Change)> {
         }
         let (start, span) = clip_ticks(after, clip);
         let now = window(seq, 0, span);
-        if window(&data.pattern.generate(data.offset, span), 0, span) == now && seq.notes.len() == now.0.len() {
-            continue;
-        }
+        let as_made = window(&data.pattern.generate(data.offset, span), 0, span) == now && seq.notes.len() == now.0.len();
         // The clip this one was made from: itself, or for a half of a split or a pasted copy, one with the same data.
         let parent = previous.or_else(|| {
             let same = |p: &&&Clip| p.extensions.get(KEY) == clip.extensions.get(KEY);
@@ -773,8 +819,13 @@ fn changes(before: &Session, after: &Session) -> Vec<(ClipId, Change)> {
                 let inside = p.start <= clip.start && clip.end() <= p.end();
                 let trimmed = if previous.is_some() { p.length != clip.length } else { inside };
                 let by = if trimmed { start - clip_ticks(before, p).0 } else { 0 };
+                // The rows that make no notes need the new start as well.
+                if as_made && by == 0 {
+                    continue;
+                }
                 if window(was, by, span) == now { Change::Regenerate { offset: data.offset.saturating_add(by).max(0) } } else { Change::Detach }
             }
+            None if as_made => continue,
             None => Change::Detach,
         };
         out.push((clip.id, change));
@@ -882,13 +933,18 @@ pub fn from_sequence(seq: &Sequence, span: i64, rate: Rate, palette: &[[u8; 3]])
         let key = (Target::Note { pitch: n.pitch }, n.channel);
         let Some(row) = keys.iter().position(|k| *k == key).and_then(|i| p.rows.get_mut(i)) else { continue };
         let (i, off) = place(n.start);
+        let muted = soundcraft_midi::is_muted(n);
         row.edit_step(i, |s| {
+            if s.on && muted {
+                return;
+            }
             if s.on {
                 // A second note in the step is a repeat of it.
                 s.put(Param::Repeat, s.get(Param::Repeat) + 1);
                 return;
             }
-            s.on = true;
+            // A muted note is a step that is off and keeps its values.
+            s.on = !muted;
             s.put(Param::Velocity, i32::from(n.velocity));
             s.put(Param::Gate, (n.length * 100 / len).min(400) as i32);
             s.put(Param::StartOffset, off);
@@ -925,5 +981,6 @@ pub fn target_name(t: Target) -> String {
         Target::Cc { number } => format!("CC {number}"),
         Target::PitchBend => "Pitch Bend".into(),
         Target::Pressure => "Pressure".into(),
+        Target::Automation => "Automation".into(),
     }
 }

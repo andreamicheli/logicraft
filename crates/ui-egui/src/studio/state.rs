@@ -257,9 +257,21 @@ pub struct StudioState {
     /// An automation value being typed.
     #[serde(skip)]
     pub(super) entry: Option<super::automation::Entry>,
+    /// The last click added an automation point: a second one is not to take it away.
+    #[serde(skip)]
+    pub(super) point_added: bool,
+    /// Playing with the computer keyboard.
+    #[serde(skip)]
+    pub(super) typing: super::typing::Typing,
     /// The Solo tool is held on a region.
     #[serde(skip)]
     pub(super) holding_solo: bool,
+    /// Repeat Multiple was asked for.
+    #[serde(skip)]
+    pub(super) repeat_asked: bool,
+    /// The height the focused track had before it was zoomed.
+    #[serde(skip)]
+    pub(super) unzoomed: Option<f32>,
     /// The Automation Select tool's points.
     #[serde(skip)]
     pub(super) picked: Option<super::auto_select::Picked>,
@@ -306,7 +318,11 @@ impl Default for StudioState {
             clips_seen: None,
             press_added: false,
             entry: None,
+            point_added: false,
+            typing: Default::default(),
             holding_solo: false,
+            repeat_asked: false,
+            unzoomed: None,
             picked: None,
             zooms: Vec::new(),
         }

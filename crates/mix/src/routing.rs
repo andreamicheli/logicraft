@@ -55,6 +55,9 @@ pub(crate) fn structure_fingerprint(s: &Session) -> usize {
         t.mixer.output.hash(&mut h);
         for i in &t.mixer.inserts {
             i.as_ref().map(|x| x.plugin.as_str()).hash(&mut h);
+            if let Some(key) = i.as_ref().and_then(super::sidechain::key_of) {
+                key.source.hash(&mut h);
+            }
             // The impulse response an insert plays, and which decoded audio that is.
             let response = i.as_ref().and_then(|x| x.sample);
             response.hash(&mut h);
@@ -80,8 +83,14 @@ pub(crate) fn structure_fingerprint(s: &Session) -> usize {
     h.finish() as usize
 }
 
-/// Audio/instrument tracks first, then auxes ordered so bus producers come before consumers.
+/// Audio/instrument tracks first, then auxes ordered so bus producers come before consumers. With side chains, in
+/// dependency order ([`super::sidechain::order`]).
 pub(crate) fn processing_order(s: &Session) -> Vec<usize> {
+    if super::sidechain::has_sources(s) { super::sidechain::order(s) } else { usual_order(s) }
+}
+
+/// The order without side chains.
+pub(crate) fn usual_order(s: &Session) -> Vec<usize> {
     let mut order: Vec<usize> =
         (0..s.tracks.len()).filter(|&i| s.tracks.get(i).is_some_and(|t| !matches!(t.kind, TrackKind::Aux | TrackKind::Folder))).collect();
     let mut auxes: Vec<usize> =

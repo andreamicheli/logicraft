@@ -10,8 +10,9 @@ use crate::studio::controls;
 use crate::widgets::{focus_ring, shade, show_focus};
 use egui::{Align2, Color32, Id, Key, Modifiers, Rect, Response, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use serde_json::{Map, Value, json};
+use soundcraft_engine::pattern::lanes::{Lane, has_param};
 use soundcraft_engine::pattern::{Mode, Param, Rate, Row, Step, Target, clip_ticks};
-use soundcraft_model::{ClipId, TrackId};
+use soundcraft_model::{AutoParam, ClipId, Track, TrackId, TrackPlugins};
 
 const GAP: f32 = 2.0;
 const BEAT_GAP: f32 = 6.0;
@@ -99,13 +100,15 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, ed: &Editor<'_>, view: &mut 
         overview(ui, ed, view, &cols);
     }
     ruler(ui, ed, &cols);
+    let session = app.engine.session_arc();
+    let track = session.find_clip(ClipId(ed.clip)).and_then(|(t, _)| session.track(t));
     let mut cells = Vec::new();
     let mut lanes = Vec::new();
     egui::ScrollArea::vertical().id_salt("rows").auto_shrink([false, false]).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = if view.compact { 1.0 } else { 3.0 };
         for row in &p.rows {
             let now = playing.and_then(|tick| p.step_at(row, tick.div_euclid(p.row_rate(row).ticks())));
-            let mut paint = RowPaint { ed, cols: &cols, row, now, cells: &mut cells };
+            let mut paint = RowPaint { ed, cols: &cols, row, now, cells: &mut cells, track };
             paint.row(app, ui, view, out);
             lanes.push((row.id, None));
             if view.open.contains(&row.id) {
@@ -220,6 +223,8 @@ struct RowPaint<'a, 'b> {
     row: &'a Row,
     now: Option<u16>,
     cells: &'a mut Vec<Cell>,
+    /// The track the region is on.
+    track: Option<&'a Track>,
 }
 
 impl RowPaint<'_, '_> {
@@ -286,7 +291,9 @@ impl RowPaint<'_, '_> {
             };
             let selected = if param.is_switch() { step.get(param) != 0 } else { step.on };
             let mut info = egui::WidgetInfo::selected(egui::Role::Cell, true, selected, label);
-            if !param.is_switch() {
+            if let Some(lane) = self.row.lane.as_ref().filter(|_| matches!(param, Param::On | Param::Velocity)) {
+                info.current_text_value = Some(lane_text(self.track, lane, lane.value(step.velocity)));
+            } else if !param.is_switch() {
                 info.value = Some(f64::from(step.get(param)));
             }
             info
@@ -316,6 +323,11 @@ impl RowPaint<'_, '_> {
         let lit = t.slot_bg.lerp_to_gamma(rowc, 0.45 + 0.55 * f32::from(s.velocity) / 127.0);
         p.rect_filled(r, 3.0, ground);
         match param {
+            // The height is what a value row's step is about.
+            Param::On if s.on && !matches!(self.row.target, Target::Note { .. }) => {
+                value_bar(p, r, s, Param::Velocity, lit);
+                marks(p, r, s, t.text);
+            }
             Param::On => {
                 if s.on {
                     p.rect_filled(r.shrink(1.0), 3.0, lit);
@@ -339,7 +351,11 @@ impl RowPaint<'_, '_> {
         if shows_value {
             let v = s.get(param);
             let signed = param.range().0 < 0 && v > 0;
-            let label = if signed { format!("+{v}") } else { v.to_string() };
+            let label = match self.row.lane.as_ref().filter(|_| param == Param::Velocity) {
+                Some(lane) => short(lane.value(s.velocity)),
+                None if signed => format!("+{v}"),
+                None => v.to_string(),
+            };
             p.text(r.center(), Align2::CENTER_CENTER, label, crate::theme::bold(10.0), t.text);
         }
         if s.skip && param != Param::Skip {
@@ -469,7 +485,10 @@ impl RowPaint<'_, '_> {
     fn name_menu(&self, ui: &mut Ui, r: Rect, id: Id, view: &mut View, out: &mut Vec<Action>) {
         let t = self.ed.t;
         let resp = ui.interact(r, id.with("name"), Sense::click());
-        let name = crate::localized_format!("Row {row}", row = self.row.name);
+        let mut name = crate::localized_format!("Row {row}", row = self.row.name);
+        if let Some(why) = self.silent() {
+            name = format!("{name}. {why}");
+        }
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
         let p = ui.painter();
         p.rect(r, 4.0, if resp.hovered() { t.button_hi } else { t.button }, Stroke::new(1.0, t.button_border), StrokeKind::Inside);
@@ -481,6 +500,10 @@ impl RowPaint<'_, '_> {
             crate::theme::regular(12.0),
             t.text,
         );
+        if let Some(why) = self.silent() {
+            p.hline(inner.min.x..=inner.max.x - 10.0, r.center().y, Stroke::new(1.0, t.text));
+            resp.clone().on_hover_text(why);
+        }
         crate::edit_window::arrow(p, pos2(r.max.x - 9.0, r.center().y), true, t.text_dim);
         show_focus(p, r, &resp);
         if resp.clicked() {
@@ -508,6 +531,7 @@ impl RowPaint<'_, '_> {
             }
         });
         self.target_items(ui, out);
+        ui.menu_button(text("Fill"), |ui| super::toolbar::fill_items(ui, self.ed, Some(row.id), 0, out));
         self.timing_items(ui, out);
         ui.separator();
         ui.horizontal_wrapped(|ui| {
@@ -565,8 +589,47 @@ impl RowPaint<'_, '_> {
             }
             Target::Cc { number } => self.number(ui, text("Controller"), i32::from(number), 0..=127, "controller", out),
             Target::PitchBend | Target::Pressure => {}
+            Target::Automation => return self.lane_items(ui, out),
         }
         self.number(ui, text("MIDI channel"), i32::from(row.channel), 0..=15, "channel", out);
+    }
+
+    /// Why an automation row is not heard, when it isn't.
+    fn silent(&self) -> Option<&'static str> {
+        let (lane, track) = (self.row.lane.as_ref()?, self.track?);
+        if !has_param(track, &lane.auto()?) {
+            return Some(text("This track has no such control, so the row writes nothing"));
+        }
+        if self.ed.in_cell {
+            return Some(text(soundcraft_engine::cmd::pattern::IN_CELL));
+        }
+        let off = track.mixer.automation_mode == soundcraft_model::AutomationMode::Off;
+        off.then(|| text("The track's automation is off, so the row is written but not played"))
+    }
+
+    /// The range an automation row's steps span.
+    fn lane_items(&self, ui: &mut Ui, out: &mut Vec<Action>) {
+        let Some(lane) = &self.row.lane else { return };
+        if let Some(param) = lane.auto() {
+            let name = self.track.map_or_else(|| lane.param.clone(), |t| crate::edit_window::param_label(t, &param));
+            ui.label(crate::localized_format!("Writes the track's automation: {control}", control = name));
+        }
+        if let Some(why) = self.silent() {
+            ui.label(why);
+        }
+        for (label, key, value) in [(text("Value at 127"), "high", lane.high), (text("Value at 0"), "low", lane.low)] {
+            ui.horizontal(|ui| {
+                ui.label(label);
+                let mut v = value;
+                let speed = (lane.high - lane.low).abs().max(0.01) / 200.0;
+                let r =
+                    ui.add(egui::DragValue::new(&mut v).speed(speed).max_decimals(2).custom_formatter(|v, _| lane_text(self.track, lane, v as f32)));
+                r.widget_info(|| egui::WidgetInfo::slider(true, f64::from(v), label));
+                if r.changed() {
+                    out.push(self.set(key, json!(v)));
+                }
+            });
+        }
     }
 
     fn timing_items(&self, ui: &mut Ui, out: &mut Vec<Action>) {
@@ -587,6 +650,30 @@ impl RowPaint<'_, '_> {
                 }
             }
         });
+    }
+}
+
+/// A value of an automation row as its control shows it.
+fn lane_text(track: Option<&Track>, lane: &Lane, v: f32) -> String {
+    match lane.auto() {
+        Some(AutoParam::Volume | AutoParam::SendLevel(_)) => format!("{v:.1} dB"),
+        Some(AutoParam::Plugin { slot, param }) => track
+            .and_then(|t| t.plugin_at(slot))
+            .and_then(|i| crate::mix_window::plugin_info(&i.plugin))
+            .and_then(|i| i.param(&param))
+            .map_or_else(|| short(v), |p| p.format(v)),
+        _ => format!("{v:.2}"),
+    }
+}
+
+/// A value in the few characters a cell has room for.
+fn short(v: f32) -> String {
+    match v.abs() {
+        a if a >= 10_000.0 => format!("{:.0}k", v / 1000.0),
+        a if a >= 1000.0 => format!("{:.1}k", v / 1000.0),
+        a if a >= 10.0 => format!("{v:.0}"),
+        a if a >= 1.0 => format!("{v:.1}"),
+        _ => format!("{v:.2}"),
     }
 }
 
@@ -761,6 +848,27 @@ fn release(ed: &Editor<'_>, view: &mut View, cells: &[Cell], out: &mut Vec<Actio
     }
 }
 
+/// The keys for the cursor's whole row: Shift+Left and Shift+Right rotate it, 1 to 9 light every so many steps from
+/// the cursor on, 0 clears it.
+fn row_keys(ui: &Ui, ed: &Editor<'_>, view: &View, out: &mut Vec<Action>) -> bool {
+    const FILL: [Key; 9] = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
+    let took = |m: Modifiers, k: Key| ui.input_mut(|i| i.consume_key(m, k));
+    let (clip, row) = (ed.clip, view.cursor.row);
+    let action = if took(Modifiers::SHIFT, Key::ArrowLeft) {
+        Action::new("pattern.rotate_row", json!({"clip": clip, "row": row, "by": -1}))
+    } else if took(Modifiers::SHIFT, Key::ArrowRight) {
+        Action::new("pattern.rotate_row", json!({"clip": clip, "row": row, "by": 1}))
+    } else if took(Modifiers::NONE, Key::Num0) {
+        Action::new("pattern.clear_row", json!({"clip": clip, "row": row}))
+    } else if let Some(i) = FILL.iter().position(|k| took(Modifiers::NONE, *k)) {
+        Action::new("pattern.fill_row", json!({"clip": clip, "row": row, "every": i + 1, "from": view.cursor.step}))
+    } else {
+        return false;
+    };
+    out.push(action);
+    true
+}
+
 /// Arrows move the cursor, Home and End along the row; plus and minus change the value shown.
 fn keys(app: &mut SoundApp, ui: &Ui, ed: &Editor<'_>, view: &mut View, lanes: &[(u32, Option<Param>)], cells: &[Cell], out: &mut Vec<Action>) {
     if !ui.memory(|m| m.focused()).is_some_and(|f| f == cell_id(view.cursor)) {
@@ -770,6 +878,9 @@ fn keys(app: &mut SoundApp, ui: &Ui, ed: &Editor<'_>, view: &mut View, lanes: &[
     let p = &ed.data.pattern;
     let length = p.row(view.cursor.row).map_or(1, |r| p.row_length(r));
     let at = lanes.iter().position(|l| *l == (view.cursor.row, view.cursor.lane)).unwrap_or(0);
+    if row_keys(ui, ed, view, out) {
+        return;
+    }
     let mut next = view.cursor;
     if pressed(Key::ArrowLeft) {
         next.step = next.step.saturating_sub(1);

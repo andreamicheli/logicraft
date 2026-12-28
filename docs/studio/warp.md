@@ -74,7 +74,8 @@ For a stereo recording of four minutes in a release build on four cores: 0.2 s (
 2.1 s (speed), 3.1 s (monophonic), 2.8 s (all notes tuned). The window itself is held up for about 50 ms, when the audio
 joins the session. Finding the transients takes 0.15 s, once.
 
-Not beside the window yet: the operations of the Audio File tab, which first change the file itself.
+The operations of the Audio File tab and *Detect Transients Again* run beside the window in the same way. For a long
+recording in a saved session that includes writing the changed file; a cancelled edit takes its file away again.
 
 ## Limits
 

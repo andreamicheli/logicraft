@@ -140,6 +140,15 @@ fn metadata_owner(key: &str) -> Option<u64> {
     None
 }
 
+/// Gives `to`, a copy of clip `from`, its settings too, such as its Clip Effects.
+pub(crate) fn copy_settings(s: &mut Session, from: ClipId, to: ClipId) {
+    let named = |key: &str| metadata_suffix(key, from).map(|t| t.replacen("{id}", &to.0.to_string(), 1));
+    let values: Vec<(String, f64)> = clip_value_keys(s, from).into_iter().filter_map(|(key, v)| Some((named(key)?, v))).collect();
+    let flags: Vec<String> = clip_flag_keys(s, from).into_iter().filter_map(|key| named(key)).collect();
+    s.edit.values.extend(values);
+    s.edit.flags.extend(flags);
+}
+
 /// The events and bytes of the clip itself, then the number of its metadata entries and their bytes.
 fn clip_cost(s: &Session, c: &Clip) -> Result<(usize, usize, usize, usize)> {
     let mut points = c.gain_env.len();
@@ -182,7 +191,6 @@ fn check_sequence(sequence: &soundcraft_midi::Sequence, first: i64) -> Result<()
             || n.start.checked_add(n.length).is_none()
             || n.pitch > 127
             || !(1..=127).contains(&n.velocity)
-            || n.release_velocity > 127
             || n.channel > 15
     }) || sequence.ctrls.iter().any(|c| {
         c.tick < first

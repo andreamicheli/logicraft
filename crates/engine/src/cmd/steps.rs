@@ -168,18 +168,25 @@ fn step_grid(e: &mut Engine, p: &Value) -> Result<Value> {
     // One entry per (pitch, step): a step holds at most one note in the grid, the earliest.
     // The notes may be unsorted (a loader or a hand edit), so the earliest start decides, and the last of notes that
     // start together, as in `step_set`.
-    let mut rows: BTreeMap<u8, BTreeMap<i64, (i64, u8)>> = BTreeMap::new();
+    let mut rows: BTreeMap<u8, BTreeMap<i64, (i64, &soundcraft_midi::Note)>> = BTreeMap::new();
     for n in &seq.notes {
         if let Some(step) = l.step_at(n.start) {
-            let held = rows.entry(n.pitch).or_default().entry(step).or_insert((n.start, n.velocity));
+            let held = rows.entry(n.pitch).or_default().entry(step).or_insert((n.start, n));
             if n.start <= held.0 {
-                *held = (n.start, n.velocity);
+                *held = (n.start, n);
             }
         }
     }
+    let shown = |step: i64, n: &soundcraft_midi::Note| {
+        let mut v = json!({"step": step, "velocity": n.velocity});
+        if soundcraft_midi::is_muted(n) {
+            v["muted"] = json!(true);
+        }
+        v
+    };
     let rows: Vec<Value> = rows
         .into_iter()
-        .map(|(pitch, steps)| json!({"pitch": pitch, "steps": steps.into_iter().map(|(step, (_, velocity))| json!({"step": step, "velocity": velocity})).collect::<Vec<_>>()}))
+        .map(|(pitch, steps)| json!({"pitch": pitch, "steps": steps.into_iter().map(|(step, (_, n))| shown(step, n)).collect::<Vec<_>>()}))
         .collect();
     Ok(json!({"clip": id, "grid": l.label, "steps": l.steps, "origin_ticks": l.origin, "bar_step": l.bar_step, "rows": rows}))
 }

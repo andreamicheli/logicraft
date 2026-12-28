@@ -31,22 +31,27 @@ struct Values {
 
 /// Open the window on the selection, showing its first note's values.
 pub(super) fn open(app: &mut SoundApp, g: &Roll<'_>) {
-    let Some(n) = app.midi.selected.iter().min().and_then(|&i| g.sequence.notes.get(i)) else { return };
+    open_on(app, &g.sequence.notes);
+}
+
+/// [`open`] for the selected ones of `notes`.
+pub(crate) fn open_on(app: &mut SoundApp, notes: &[soundcraft_midi::Note]) {
+    let Some(n) = app.midi.selected.iter().min().and_then(|&i| notes.get(i)) else { return };
     // A loaded clip may be unsorted, so the first index need not be the earliest note.
-    let start = app.midi.selected.iter().filter_map(|&i| g.sequence.notes.get(i)).map(|n| n.start).min().unwrap_or(n.start);
+    let start = app.midi.selected.iter().filter_map(|&i| notes.get(i)).map(|n| n.start).min().unwrap_or(n.start);
     let shown = Values {
         start,
         pitch: n.pitch,
         velocity: n.velocity,
-        release_velocity: n.release_velocity,
+        release_velocity: soundcraft_midi::release_velocity(n),
         length: n.length,
         channel: n.channel.saturating_add(1),
     };
-    let originals = app.midi.selected.iter().filter_map(|&i| g.sequence.notes.get(i).copied()).collect();
+    let originals = app.midi.selected.iter().filter_map(|&i| notes.get(i).copied()).collect();
     app.midi.properties = Some(NoteProperties { notes: app.midi.selected.clone(), originals, shown, typed: shown });
 }
 
-pub(super) fn window(app: &mut SoundApp, ctx: &egui::Context, cid: ClipId) {
+pub(crate) fn window(app: &mut SoundApp, ctx: &egui::Context, cid: ClipId) {
     let Some(mut state) = app.midi.properties.take() else { return };
     let unchanged = match app.engine.session().find_clip(cid).map(|(_, c)| &c.content) {
         Some(soundcraft_model::ClipContent::Midi { sequence }) => {

@@ -1533,7 +1533,7 @@ fn plan_many<'a>(
 /// reason; the whole call is one undo step. Each reply entry gives the width its strip processes.
 fn insert(e: &mut Engine, p: &Value) -> Result<Value> {
     let plugin = str_param(p, "plugin").ok_or_else(|| bad("mix.insert", "`plugin` required"))?.to_string();
-    let info = super::clap::plugin_info(&plugin).ok_or_else(|| bad("mix.insert", format!("unknown plugin `{plugin}`")))?;
+    let info = super::clap::plugin_info(&plugin).ok_or_else(|| bad("mix.insert", super::names::unknown_plugin(&plugin)))?;
     let targets = insert_targets(e, p)?;
     let explicit = optional_slot(p, "mix.insert", INSERT_SLOTS)?;
     let wide = super::clap::mono_to_stereo(info.id);
@@ -2073,6 +2073,7 @@ fn insert_move(e: &mut Engine, p: &Value) -> Result<Value> {
             {
                 tr.view = format!("plugin:{}:{param}", char::from(b'a' + moved(slot)));
             }
+            crate::pattern::lanes::slots_moved(tr, moved);
         }
     }
     e.swap_auditions(t, from, to);
@@ -2150,6 +2151,9 @@ fn insert_transfer(e: &mut Engine, p: &Value) -> Result<Value> {
         *sl = Some(ins);
     }
     let widened = widen_mono_aux(tr, wide);
+    if t == to_t && !copy {
+        crate::pattern::lanes::slots_moved(tr, |k| if k == from8 { to8 } else { k });
+    }
     tr.automation.retain(|l| !is_slot(l, to8));
     for mut l in lanes {
         if let AutoParam::Plugin { slot, .. } = &mut l.param {
@@ -2196,7 +2200,9 @@ fn send(e: &mut Engine, p: &Value) -> Result<Value> {
     };
     let target = match (&bus, &output) {
         (Some(_), Some(_)) => return Err(bad("mix.send", "give `bus` or `output`, not both")),
-        (Some(bus), None) => Route::Bus(s.bus_by_name(bus).map(|b| b.id).ok_or_else(|| bad("mix.send", format!("no bus named \"{bus}\"")))?),
+        (Some(bus), None) => {
+            Route::Bus(s.bus_by_name(bus).map(|b| b.id).ok_or_else(|| bad("mix.send", format!("no bus named \"{bus}\": `mix.new_bus` makes one")))?)
+        }
         (None, Some(output)) => output_path_route(s, output).ok_or_else(|| bad("mix.send", format!("no output path named \"{output}\"")))?,
         (None, None) => return Err(bad("mix.send", "`bus` or `output` required")),
     };

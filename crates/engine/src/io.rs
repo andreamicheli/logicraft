@@ -17,6 +17,7 @@ mod import;
 pub mod managed;
 mod midi;
 mod midi_take;
+mod mp3;
 mod open;
 #[cfg(not(target_arch = "wasm32"))]
 mod overviews;
@@ -33,7 +34,6 @@ mod strip;
 
 use bundle::BundleLimits;
 pub use bundle::{BUNDLE_EXTENSION, open_session_bytes, session_bundle};
-pub(crate) use import::RenderFolder;
 use import::soundtrack_name;
 /// Adds audio that is at the session's rate to the session, as a source a save writes.
 pub(crate) fn add_audio(s: &mut Session, name: &str, buf: AudioBuffer) -> SourceId {
@@ -47,12 +47,16 @@ pub use import::{
 #[cfg(test)]
 pub(crate) use import::{ImportLimit, WHOLE_READS};
 pub(crate) use import::{MAX_IMPORT_SAMPLES, Placed, at_rate, new_track_format, place_buffer, place_decoded, stamp_at_rate};
+pub(crate) use import::{RenderFolder, RenderPlace, Rendered};
 #[cfg(any(unix, windows))]
 pub use import::{decode_into, decode_link};
 pub use midi::{export_midi, import_midi_bytes};
 pub use midi_take::{
     MAX_MIDI_TAKE_EVENTS, MidiPass, MidiRecordInput, MidiTake, MidiTakeBuilder, MidiTakeEvent, add_midi_recording, add_midi_recording_from,
     capture_midi_performance, midi_record_inputs, records_midi,
+};
+pub use mp3::{
+    BOUNCE_EXTENSIONS, MP3_BITRATES, MP3_EXTENSION, Mp3Options, Mp3Rate, Mp3Tags, StemMp3, WORST_MP3_QUALITY, is_mp3, mp3_beside, mp3_sample_rate,
 };
 pub use open::{LoadedSession, OpenProgress, OpenRequest};
 #[cfg(test)]
@@ -984,6 +988,8 @@ pub struct Bounce {
     outcome: Option<LoudnessOutcome>,
     render: soundcraft_mix::RangeRender,
     alignment: soundcraft_mix::Alignment,
+    /// What the Clip Grid plays along, and when.
+    grid: Vec<(Samples, soundcraft_mix::GridAsk)>,
     block: Vec<Vec<f32>>,
     done: usize,
     gain: f32,
@@ -992,6 +998,10 @@ pub struct Bounce {
     /// The file has an integer bit depth, so the encoder clips to full scale (a float file keeps its headroom).
     integer: bool,
     enc: Option<craft_audio::FileEncoder<Out>>,
+    /// The MP3 written instead of `enc`'s file, or beside it.
+    mp3: Option<mp3::Mp3Output>,
+    /// Where the MP3 beside `enc`'s file goes, also while both are published.
+    mp3_beside: Option<PathBuf>,
     reads: Vec<(soundcraft_model::SourceId, u64)>,
     /// The plugins that dropped out in a pass already done.
     failed_plugins: Vec<FailedPlugin>,
@@ -1019,7 +1029,7 @@ fn time_stamp(s: &Session, at: Samples, rate: SampleRate) -> craft_audio::BwfInf
 /// A loudness to normalize a bounce to: integrated loudness (LUFS, ITU-R BS.1770 / EBU R128) and
 /// a true-peak ceiling (dBTP). The ceiling is hard: the written samples' true peak stays at or under
 /// it, even when the loudness cannot be measured (the bounce is then lowered to it, never raised).
-/// Every format a bounce writes is PCM or lossless, so the file holds those samples.
+/// A file in a PCM or lossless format holds those samples; an MP3 comes close to them.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LoudnessTarget {
     pub lufs: f32,
@@ -1070,6 +1080,8 @@ pub struct Bounced {
     pub failed_plugins: Vec<FailedPlugin>,
     /// The audio it was rendered without, because the file is missing.
     pub missing_audio: Vec<MissingAudio>,
+    /// The MP3 written beside it, and its size.
+    pub mp3: Option<(PathBuf, u64)>,
 }
 
 /// Settings for the delivered mix; rendering and plugins stay at the session rate.
@@ -1165,12 +1177,15 @@ impl Bounce {
             outcome: None,
             render,
             alignment: soundcraft_mix::Alignment::default(),
+            grid: Vec::new(),
             block: Vec::new(),
             done: 0,
             gain: 1.0,
             peak: 0.0,
             meter,
             enc: Some(enc),
+            mp3: None,
+            mp3_beside: None,
             integer: opts.bit_depth != craft_audio::BitDepth::Float32,
             reads,
             failed_plugins: Vec::new(),
@@ -1201,6 +1216,19 @@ impl Bounce {
         self.alignment = a;
         self.render.set_alignment(a);
         self
+    }
+
+    /// Has the Clip Grid play along: each ask, in order of time, is made where it says. Call before the first step.
+    pub fn with_grid(mut self, asks: Vec<(Samples, soundcraft_mix::GridAsk)>) -> Self {
+        self.grid = asks;
+        self.play_grid();
+        self
+    }
+
+    fn play_grid(&mut self) {
+        if !self.grid.is_empty() {
+            self.render.play_grid(self.grid.iter().copied());
+        }
     }
 
     pub fn sample_rate(&self) -> SampleRate {
@@ -1266,6 +1294,11 @@ impl Bounce {
 
     fn render_blocks(&mut self, mut more: impl FnMut() -> bool, live: Option<&Engine>) -> Result<Option<Bounced>> {
         loop {
+            // A host that renders in slices goes on with its frame instead of waiting for the encoder.
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.background_publication && self.mp3.as_ref().is_some_and(mp3::Mp3Output::behind) {
+                return Ok(None);
+            }
             match self.render.next_block(&self.session) {
                 Some((chunk, n)) => {
                     fill(&mut self.block, chunk, n, self.fold, if self.conversion.is_some() { 1.0 } else { self.gain });
@@ -1313,6 +1346,7 @@ impl Bounce {
                     self.measuring = false;
                     self.render = soundcraft_mix::RangeRender::new(&self.session, self.bus, self.range, 1024);
                     self.render.set_alignment(self.alignment);
+                    self.play_grid();
                     if self.conversion.is_some() {
                         self.conversion = Some(soundcraft_dsp::offline::StreamResampler::new(
                             self.block.len(),
@@ -1413,6 +1447,9 @@ impl Bounce {
         if let Some(enc) = &mut self.enc {
             enc.write(&self.block, n).map_err(|err| EngineError::Io(format!("{}: {err}", self.destination.display())))?;
         }
+        if let Some(mp3) = &mut self.mp3 {
+            mp3.write(&self.block)?;
+        }
         Ok(())
     }
 
@@ -1487,8 +1524,12 @@ impl Bounce {
             loudness: self.outcome,
             failed_plugins: std::mem::take(&mut self.failed_plugins),
             missing_audio: std::mem::take(&mut self.missing_audio),
+            mp3: None,
         };
-        let Some(enc) = self.enc.take() else { return Ok(Some(done)) };
+        let (enc, mp3) = (self.enc.take(), self.mp3.take());
+        if enc.is_none() && mp3.is_none() {
+            return Ok(Some(done));
+        }
         crate::file_access::check_write(&self.destination).map_err(EngineError::Io)?;
         let staged = crate::file_access::confine(self.write_roots.as_ref(), || {
             crate::file_access::check_write(&self.destination).map_err(EngineError::Io)?;
@@ -1501,7 +1542,10 @@ impl Bounce {
             if self.replace && bounce_targets_media(&self.session, &self.destination, None, true) {
                 return Err(EngineError::BadParams("file.bounce_mix".into(), "choose a destination not used by session media".into()));
             }
-            enc.finish().map_err(|err| EngineError::Io(format!("{}: {err}", self.destination.display())))
+            if let Some(mp3) = &mp3 {
+                mp3.check(&self.session, live)?;
+            }
+            enc.map(|enc| enc.finish().map_err(|err| EngineError::Io(format!("{}: {err}", self.destination.display())))).transpose()
         })?;
         let destination = self.destination.clone();
         let replace = self.replace;
@@ -1515,7 +1559,16 @@ impl Bounce {
                 if replace && bounce_targets_media(&session, &destination, None, true) {
                     return Err(EngineError::BadParams("file.bounce_mix".into(), "choose a destination not used by session media".into()));
                 }
-                done.bytes = staged.complete(&destination, replace)?;
+                // Both files are complete before either gets its name.
+                let mp3 = mp3.map(|mp3| Ok::<_, EngineError>((mp3.path.clone(), mp3.finish(replace)?))).transpose()?;
+                if let Some(staged) = staged {
+                    done.bytes = staged.complete(&destination, replace)?;
+                    // The first file is there already: an error says so.
+                    let beside = |err| EngineError::Io(format!("{} was written, but not the MP3 beside it: {err}", destination.display()));
+                    done.mp3 = mp3.map(|(path, mp3)| mp3.complete().map(|bytes| (path, bytes))).transpose().map_err(beside)?;
+                } else if let Some((_, mp3)) = mp3 {
+                    done.bytes = mp3.complete()?;
+                }
                 Ok(done)
             };
             // Carry the effective file-access scope explicitly to the new thread, including a
@@ -1917,6 +1970,7 @@ mod bounce_publication_tests {
                 loudness: None,
                 failed_plugins: Vec::new(),
                 missing_audio: Vec::new(),
+                mp3: None,
             })
         }));
         assert!(job.step(|| false).unwrap().is_none());
@@ -2182,6 +2236,12 @@ fn stem_session(s: &Session, id: TrackId, r: Range) -> Session {
     // stem's own effects chain and keeps its sends; one the solo mutes is cleared too,
     // as it can make sound of its own.
     let muted: Vec<bool> = solo.tracks.iter().map(|t| soundcraft_mix::solo_mutes(&solo, t)).collect();
+    // What a heard track's side chain listens to keeps its plugins: its key is taken behind them.
+    let keys = {
+        let heard: std::collections::HashSet<TrackId> =
+            solo.tracks.iter().zip(&muted).filter(|(t, m)| t.id == id || !**m).map(|(t, _)| t.id).collect();
+        soundcraft_mix::key_sources(&solo, |t| heard.contains(&t.id))
+    };
     for (t, muted) in solo.tracks.iter_mut().zip(muted).filter(|(t, _)| t.id != id) {
         let plays = matches!(t.kind, TrackKind::Audio | TrackKind::Instrument | TrackKind::Midi);
         let returns = matches!(t.kind, TrackKind::Aux | TrackKind::Folder);
@@ -2191,7 +2251,7 @@ fn stem_session(s: &Session, id: TrackId, r: Range) -> Session {
         // Muted and sending nothing, it can't be heard: none of its plugins are made. With every track's plugins made
         // for every stem, a big session made hundreds of copies. The track stays, as what it plays onto still waits for
         // it. Without delay compensation it is as late as its plugins make it, so there it keeps them.
-        if (plays || returns) && muted && s.edit.delay_compensation {
+        if (plays || returns) && muted && s.edit.delay_compensation && !keys.contains(&t.id) {
             t.instrument = None;
             t.mixer.inserts.iter_mut().for_each(|slot| *slot = None);
         }
@@ -2247,6 +2307,7 @@ pub struct StemBounce {
     range: Range,
     opts: EncodeOptions,
     fold_stereo: bool,
+    mp3: Option<StemMp3>,
     /// Each track that gets a stem, with its name and whether it is muted: that one gets a stem only if it plays sound.
     stems: Vec<(TrackId, String, bool)>,
     /// How many of them were handed out, or left out as silent.
@@ -2280,12 +2341,19 @@ impl StemBounce {
             range: r,
             opts: opts.clone(),
             fold_stereo,
+            mp3: None,
             stems,
             started: 0,
             alignment: None,
             written: Vec::new(),
             out: Stems::default(),
         })
+    }
+
+    /// Writes MP3s, too, or only those. A title left out is the track's name. Call before the first stem.
+    pub fn with_mp3(mut self, mp3: Option<StemMp3>) -> Self {
+        self.mp3 = mp3;
+        self
     }
 
     /// The next stem to render, or `None` after the last. Give what came of it to [`Self::finish_stem`] before asking
@@ -2316,7 +2384,23 @@ impl StemBounce {
         // aux's chorus or an automated knob would otherwise land elsewhere than in the mix, and the stems not add up to
         // it. Measuring that makes every plugin of the session, so it waits until there is a file to write.
         let alignment = *self.alignment.get_or_insert_with(|| soundcraft_mix::Alignment::of(&self.session, self.range));
-        let job = Bounce::new(Arc::new(solo), &path, self.range, &self.opts, None, false, self.fold_stereo)?;
+        let only_mp3 = self.mp3.as_ref().is_some_and(|m| !m.beside);
+        let sample_rate = if only_mp3 { mp3_sample_rate(solo.sample_rate) } else { solo.sample_rate };
+        let delivery = BounceDelivery { sample_rate, normalize: false, fold_stereo: self.fold_stereo || only_mp3 };
+        let mut job = Bounce::new_at_rate(Arc::new(solo), &path, self.range, &self.opts, None, delivery)?;
+        if let Some(StemMp3 { mut options, beside }) = self.mp3.clone() {
+            if options.tags.title.is_empty() {
+                options.tags.title = name;
+            }
+            job = if beside {
+                let beside = mp3_beside(&path);
+                let replace = writable_entry_found(&beside);
+                preflight_destination(&self.session, self.document.as_deref(), &beside, replace)?;
+                job.with_mp3_beside(&options, replace)?
+            } else {
+                job.into_mp3(&options)?
+            };
+        }
         Ok(Some(job.with_alignment(alignment).with_replace(replace)))
     }
 
@@ -2331,7 +2415,7 @@ impl StemBounce {
     /// written so far are asked for once for this track, and only when a candidate is on the disk at all, not again
     /// for every number tried.
     fn free_path(&self, track: &str) -> Result<PathBuf> {
-        let ext = self.opts.format.extension();
+        let ext = if self.mp3.as_ref().is_some_and(|m| !m.beside) { MP3_EXTENSION } else { self.opts.format.extension() };
         let file = |k: u32| self.dir.join(render::stem_name(&self.session.name, track, &render::numbered(k, ext)));
         let mut path = file(1);
         let mut earlier: Option<Vec<Option<_>>> = None;
@@ -2364,6 +2448,7 @@ impl StemBounce {
         }
         self.out.note_missing_audio(done.missing_audio);
         self.out.files.push(path.to_string_lossy().into_owned());
+        self.out.files.extend(done.mp3.map(|(mp3, _)| mp3.to_string_lossy().into_owned()));
         self.written.push(path);
     }
 

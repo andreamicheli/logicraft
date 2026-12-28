@@ -27,6 +27,8 @@ pub(crate) fn params_doc(id: &str) -> Option<&'static str> {
             "{start?: samples, end?: samples, on?: bool} — sets the cycle range, or turns cycle on or off; `{}` toggles it, over the ",
             "selection or four bars when there is no range yet. Reply: {on, start, end}"
         ),
+        "studio.repeat_dialog" => "{} — asks how often to repeat the selected regions, as copies or aliases, and how far apart",
+        "studio.zoom_focused_track" => "{} — the selected tracks tall, or back to the height they had",
         "studio.tool" => {
             "{tool: \"pointer\"|\"pencil\"|\"eraser\"|\"text\"|\"scissors\"|\"glue\"|\"mute\"|\"zoom\"|\"fade\"|\"automation_curve\"|\"marquee\"|\"gain\", alternate?: bool} — `alternate` sets the Command-click tool"
         }
@@ -43,11 +45,12 @@ pub(crate) fn params_doc(id: &str) -> Option<&'static str> {
         }
         "studio.midifx_window" => "{track, id, open?: true} — the editor window of a MIDI effect",
         "studio.roll" => concat!(
-            "{tab?: \"piano_roll\"|\"step_sequencer\"|\"score\", tool?, command_tool?: \"pointer\"|\"pencil\"|\"eraser\"|\"scissors\"|\"glue\"|\"velocity\", ",
-            "snap?: \"smart\"|\"bar\"|\"beat\"|\"division\"|\"ticks\"|\"off\", zoom_x?, zoom_y?, inspector?, lane?, lane_open?, quantize_grid?, strength?, swing?, ",
-            "root?, scale?} — the editors under the tracks; `{}` reads them. Reply: the settings"
+            "{tab?: \"piano_roll\"|\"step_sequencer\"|\"score\", tool?, command_tool?: \"pointer\"|\"pencil\"|\"eraser\"|\"scissors\"|\"glue\"|\"velocity\"|\"mute\"|\"brush\"|\"time_range\", ",
+            "snap?: \"smart\"|\"bar\"|\"beat\"|\"division\"|\"ticks\"|\"off\", zoom_x?, zoom_y?, inspector?, lane?, lane_open?, chord_tones?, quantize_grid?, strength?, swing?, ",
+            "root?, scale?, drum_view?: bool, others?: \"edit\"|\"ghost\"|\"hide\", step_input?: bool, step_length?, record_steps?: bool (into a pattern region)} — the editors under the tracks; `{}` reads them. Reply: the settings"
         ),
         "studio.audio_editor" => super::audio_editor::PARAMS,
+        "studio.musical_typing" => super::typing::PARAMS,
         "studio.cycle_selection" | "studio.tool_menu" | "studio.split" | "studio.loop_regions" => "{}",
         _ => return super::actions::params_doc(id).or_else(|| super::loop_browser::params_doc(id)).or_else(|| super::clip_grid::params_doc(id)),
     })
@@ -63,8 +66,11 @@ pub(crate) fn run(app: &mut SoundApp, id: &str, p: &Value) -> Option<Result<Valu
         "studio.step" => step(app, p),
         "studio.cycle" => cycle::command(app, p),
         "studio.audio_editor" => super::audio_editor::command(app, p),
+        "studio.musical_typing" => super::typing::command(app, p),
         "studio.cycle_selection" => cycle::from_selection(app),
         "studio.tool" => tool(app, p),
+        "studio.zoom_focused_track" => super::lane_menu::zoom_focused(app),
+        "studio.repeat_dialog" => super::repeat::open(app),
         "studio.tool_menu" => {
             app.ui.studio.tool_menu = true;
             Ok(json!({}))

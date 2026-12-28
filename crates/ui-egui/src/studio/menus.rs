@@ -131,6 +131,15 @@ const PLAN: &[(&str, &[Item])] = &[
             Own("Show Automation", "studio.automation_view"),
             Own("Show Warp", "studio.warp_view"),
             Classic("Options > Automation Follows Edit"),
+            Sub(
+                "Delete Automation",
+                &[
+                    Own("Visible, on the Selected Tracks", "automation.delete_visible"),
+                    Own("All, on the Selected Tracks", "automation.delete_lanes"),
+                    Own("Visible, on All Tracks", "automation.delete_visible_everywhere"),
+                    Own("All, on All Tracks", "automation.delete_everywhere"),
+                ],
+            ),
             Classic("Edit > Automation"),
             Classic("Window > Automation"),
             Classic("View > Automation"),
@@ -172,7 +181,7 @@ const PLAN: &[(&str, &[Item])] = &[
             Rest("View"),
         ],
     ),
-    ("Window", &[Rest("Window")]),
+    ("Window", &[Own("Musical Typing", "studio.musical_typing"), Rest("Window")]),
     ("Help", &[Classic("Setup > Keyboard Shortcuts..."), Own("About SoundCraft", "window.about"), Own("Check for Updates…", "app.checkForUpdates")]),
 ];
 

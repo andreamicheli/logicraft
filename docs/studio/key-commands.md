@@ -12,6 +12,9 @@ With the pointer over the piano roll the arrow keys are the notes'. In a text fi
 
 Keys are written as on a Mac. Off a Mac, Command is Ctrl and the Control keys do not exist.
 
+The piano roll has [keys of its own](piano-roll.md#tools), and so has the [step sequencer](patterns.md#keys-of-the-cursors-row).
+While musical typing or step input is on, the letters play notes instead.
+
 ## Italian keyboard
 
 Letters go by the letter typed. The comma, the period and their Shift chords are in the same place as on a US keyboard;
@@ -39,6 +42,7 @@ brackets is reached like this:
 | C | Cycle on or off | `studio.cycle` |
 | Command-U | Cycle round the selection | `studio.cycle_selection` |
 | Shift-Command-`,` / `.` | Move the cycle by its length | `studio.cycle_back`, `studio.cycle_forward` |
+| Command-K | [Musical typing](piano-roll.md#musical-typing): the computer keyboard plays | `studio.musical_typing` |
 | K / Shift-K | Metronome / count-in | `options.click`, `options.countoff` |
 
 ## Panes and view
@@ -106,6 +110,12 @@ Curve, R Marquee, N Gain.
 
 *Keyboard Shortcuts* also lists these, to be given one: the single tools (`studio.tool_pencil` and the like), nudging by
 a beat or a bar (`studio.nudge_beat_left` and the like), `studio.toolbar`, `studio.notes` and `studio.step_sequencer`.
+
+| Key | What it does | Command |
+|---|---|---|
+| [ | Start of the selected regions to the playhead | `region.set_edge` |
+| ] | End of the selected regions to the playhead | `region.set_edge` |
+| Command-Option-R | Repeat Multiple (copies or aliases; auto, bar or beat spacing) | `studio.repeat_dialog` |
 
 ## Mouse gestures
 

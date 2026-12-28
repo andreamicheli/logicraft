@@ -43,11 +43,15 @@ use std::time::Instant;
 /// Events waiting for the audio thread. A callback takes them all, so this covers one callback.
 /// More than that marks the port as having lost events (see the module text).
 pub(crate) const INCOMING: usize = 1024;
+/// Played events waiting for an editor that listens ([`MidiFeed::listen`]).
+const HEARD: usize = 1024;
+/// The name of the port the computer keyboard plays through.
+pub const TYPING_PORT: &str = "Computer Keyboard";
 /// Recorded events waiting for the UI thread, which collects every frame.
 const RECORDED: usize = 16_384;
 
 /// A fixed-size queue of stamped events for one reader and one writer at a time. Lock-free.
-struct Ring {
+pub(crate) struct Ring {
     stamps: Vec<AtomicI64>,
     events: Vec<AtomicU32>,
     write: AtomicUsize,
@@ -55,7 +59,7 @@ struct Ring {
 }
 
 impl Ring {
-    fn new(capacity: usize) -> Ring {
+    pub(crate) fn new(capacity: usize) -> Ring {
         let n = capacity.next_power_of_two();
         Ring {
             stamps: (0..n).map(|_| AtomicI64::new(0)).collect(),
@@ -65,8 +69,12 @@ impl Ring {
         }
     }
 
+    pub(crate) fn len(&self) -> usize {
+        self.write.load(Ordering::Acquire).wrapping_sub(self.read.load(Ordering::Acquire))
+    }
+
     /// False when full (the event is dropped).
-    fn push(&self, stamp: i64, event: u32) -> bool {
+    pub(crate) fn push(&self, stamp: i64, event: u32) -> bool {
         let n = self.events.len();
         let w = self.write.load(Ordering::Relaxed);
         if w.wrapping_sub(self.read.load(Ordering::Acquire)) >= n {
@@ -79,7 +87,7 @@ impl Ring {
         true
     }
 
-    fn pop(&self) -> Option<(i64, u32)> {
+    pub(crate) fn pop(&self) -> Option<(i64, u32)> {
         let n = self.events.len();
         let r = self.read.load(Ordering::Relaxed);
         if r == self.write.load(Ordering::Acquire) {
@@ -154,10 +162,15 @@ pub struct MidiFeed {
     /// a full queue is not written into the queue yet.
     writers: Mutex<u64>,
     recorded: Ring,
+    /// What is played, for an editor that enters notes from it, while `listening`.
+    heard: Ring,
+    listening: AtomicBool,
     /// What is played while nothing records.
     pub(crate) rolling: Rolling,
     /// Controller messages for the UI thread.
     controls: crate::controls::Controls,
+    /// The notes the app acts on.
+    pads: crate::pads::Pads,
     /// When the feed was made. Not on the web: there is no MIDI input there, and no clock in std.
     #[cfg(not(target_arch = "wasm32"))]
     epoch: Instant,
@@ -208,8 +221,11 @@ impl Default for MidiFeed {
             incoming: Ring::new(INCOMING),
             writers: Mutex::new(0),
             recorded: Ring::new(RECORDED),
+            heard: Ring::new(HEARD),
+            listening: AtomicBool::new(false),
             rolling: Rolling::default(),
             controls: Default::default(),
+            pads: crate::pads::Pads::default(),
             #[cfg(not(target_arch = "wasm32"))]
             epoch: Instant::now(),
             connected: AtomicUsize::new(0),
@@ -296,17 +312,19 @@ impl MidiFeed {
             return;
         }
         let data = |i: usize| bytes.get(i).copied().unwrap_or(0) & 0x7F;
-        let e = pack(&LiveMidi { offset: 0, port, status, data1: data(1), data2: data(2) });
+        let event = LiveMidi { offset: 0, port, status, data1: data(1), data2: data(2) };
+        let e = pack(&event);
         if open.is_none_or(|open| open.load(Ordering::Acquire)) {
             self.controls.hear(status, data(1), data(2));
         }
-        {
+        let pad = {
             let mut owed = self.writers.lock().unwrap_or_else(PoisonError::into_inner);
             // Shut off under the same lock that `close_port` holds: a message is either in the
             // queue before the port's loss is marked, or it is discarded here.
             if open.is_some_and(|o| !o.load(Ordering::Acquire)) {
                 return;
             }
+            let pad = self.pads.take(&event);
             let now = self.now();
             // Losses from a full queue go into the queue first, where they happened: ahead of
             // the first event that fits again. Each mark carries the time its port's events
@@ -320,7 +338,7 @@ impl MidiFeed {
                 }
                 *owed &= !(1u64 << bit);
             }
-            if *owed != 0 || !self.incoming.push(now, e) {
+            if !pad && (*owed != 0 || !self.incoming.push(now, e)) {
                 // The queue is full. This may be a release, so the port's notes have to go.
                 self.dropped.fetch_add(1, Ordering::Relaxed);
                 // One time for the drop and for the loss it is: the mark in the queue and the
@@ -331,6 +349,14 @@ impl MidiFeed {
                 self.port_lost_at(port, now);
                 *owed |= midi_port_bit(port);
             }
+            if !pad && self.listening.load(Ordering::Relaxed) {
+                // An editor that does not keep up misses notes; nothing sounds or is recorded from here.
+                self.heard.push(now, e);
+            }
+            pad
+        };
+        if pad {
+            self.pads.wake();
         }
         let count = (self.activity.load(Ordering::Relaxed) >> 32).wrapping_add(1) & 0xFFFF_FFFF;
         self.activity.store(count << 32 | u64::from(e), Ordering::Relaxed);
@@ -351,6 +377,7 @@ impl MidiFeed {
     /// holds. Called when the queue is full and when a port closes.
     pub fn port_lost(&self, port: u8) {
         self.port_lost_at(port, self.now());
+        self.pads.release();
     }
 
     /// [`Self::port_lost`] at the time `now`.
@@ -360,6 +387,22 @@ impl MidiFeed {
             at.fetch_max(now, Ordering::AcqRel);
         }
         self.lost.fetch_or(midi_port_bit(port), Ordering::Release);
+    }
+
+    /// UI thread: the notes (channel 1 to 16 or any, and note) the app acts on. Tracks don't hear them. With `all`, every
+    /// note is one, to find out which the user hits.
+    pub fn want_pads(&self, notes: &[(Option<u8>, u8)], all: bool) {
+        self.pads.want(notes, all);
+    }
+
+    /// `wake` is called on a device's thread when a pad was hit. The first one given stays.
+    pub fn on_pad(&self, wake: impl Fn() + Send + Sync + 'static) {
+        self.pads.on_wake(Box::new(wake));
+    }
+
+    /// UI thread: the next pad pressed or let go.
+    pub fn next_pad(&self) -> Option<crate::pads::PadHit> {
+        self.pads.next()
     }
 
     /// Audio thread: the ports that lost events since the last call ([`midi_port_bit`]). Ask
@@ -598,6 +641,18 @@ impl MidiFeed {
         self.controls.next()
     }
 
+    /// UI thread: keep what is played for [`Self::take_heard`], or stop doing so.
+    pub fn listen(&self, on: bool) {
+        if self.listening.swap(on, Ordering::Relaxed) != on {
+            while self.heard.pop().is_some() {}
+        }
+    }
+
+    /// UI thread: the next message played since [`Self::listen`] was switched on.
+    pub fn take_heard(&self) -> Option<LiveMidi> {
+        self.heard.pop().map(|(_, e)| unpack(e))
+    }
+
     /// UI thread: move the recorded events so far to the end of `out`.
     pub fn take_recorded(&self, out: &mut Vec<RecordedMidi>) {
         while let Some((at, e)) = self.recorded.pop() {
@@ -667,6 +722,8 @@ pub struct MidiInputs {
     missing: Vec<String>,
     /// What changed since [`MidiInputs::take_news`] was last called.
     news: PortNews,
+    /// The computer keyboard's port, while it plays.
+    typing: Option<u8>,
 }
 
 impl MidiInputs {
@@ -682,6 +739,7 @@ impl MidiInputs {
             followed: Vec::new(),
             missing: Vec::new(),
             news: PortNews::default(),
+            typing: None,
         };
         m.rescan();
         m
@@ -702,6 +760,7 @@ impl MidiInputs {
             followed: Vec::new(),
             missing: Vec::new(),
             news: PortNews::default(),
+            typing: None,
         };
         m.rescan();
         m
@@ -783,8 +842,34 @@ impl MidiInputs {
         for gone in closed_ports(&before, &self.ports) {
             self.feed.port_lost(self.feed.ports().assign(gone));
         }
-        self.feed.set_connected(self.ports.iter().filter(|p| p.open).count());
+        self.count_open();
         before != self.ports
+    }
+
+    fn count_open(&self) {
+        self.feed.set_connected(self.ports.iter().filter(|p| p.open).count() + usize::from(self.typing.is_some()));
+    }
+
+    /// Open or close the port the computer keyboard plays through. It counts as a connected input and is not
+    /// one of [`Self::ports`], which are devices. Closing it releases what it holds.
+    pub fn set_typing(&mut self, on: bool) {
+        if on == self.typing.is_some() {
+            return;
+        }
+        let port = self.feed.ports().assign(TYPING_PORT);
+        self.typing = on.then_some(port);
+        if !on {
+            self.feed.port_lost(port);
+        }
+        self.count_open();
+    }
+
+    /// A key of the computer keyboard: a MIDI message, as a device's. False while the port is closed.
+    pub fn type_message(&self, bytes: &[u8]) -> bool {
+        if let Some(port) = self.typing {
+            self.feed.receive(port, bytes);
+        }
+        self.typing.is_some()
     }
 
     /// The devices that went away or came back since the last call (for the status line), and

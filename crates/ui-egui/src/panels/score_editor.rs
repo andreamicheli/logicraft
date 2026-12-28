@@ -104,8 +104,8 @@ pub(crate) fn content(app: &mut SoundApp, ui: &mut egui::Ui) {
             bar_tick += m.ticks_per_bar().max(1);
             guard += 1;
         }
-        // Notes.
-        for n in &sequence.notes {
+        // Notes. A muted one is not played, so it is not written either.
+        for n in sequence.notes.iter().filter(|n| !soundcraft_midi::is_muted(n)) {
             let x = left + n.start as f32 * px_per_tick;
             let (step, sharp) = diatonic(n.pitch);
             let y = y_of(step);

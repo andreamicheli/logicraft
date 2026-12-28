@@ -1,0 +1,42 @@
+use serde_json::{Value, json};
+use soundcraft_engine::Engine;
+
+fn run(e: &mut Engine, id: &str, p: Value) -> Value {
+    e.execute(id, &p).unwrap_or_else(|err| panic!("{id}: {err}"))
+}
+
+fn symbols(e: &mut Engine) -> Vec<String> {
+    run(e, "chords.get", json!({}))["chords"].as_array().unwrap().iter().map(|c| c["symbol"].as_str().unwrap().to_string()).collect()
+}
+
+fn pitches(e: &mut Engine, clip: &Value) -> Vec<u64> {
+    run(e, "midi.notes", json!({"clip": clip}))["notes"].as_array().unwrap().iter().map(|n| n["pitch"].as_u64().unwrap()).collect()
+}
+
+#[test]
+fn chords_are_read_from_notes_and_a_region_follows_the_track() {
+    let mut e = Engine::new(soundcraft_model::Session::default());
+    run(&mut e, "track.new", json!({"name": "Keys", "kind": "instrument"}));
+    let clip = run(&mut e, "midi.new_clip", json!({"track": "Keys", "start": 0, "length": 96_000 * 2}))["clip"].clone();
+    // One bar of F major, one of G7.
+    for (start, pitch) in [(0, 53), (0, 57), (0, 60), (3840, 55), (3840, 59), (3840, 62), (3840, 65)] {
+        run(&mut e, "midi.note_add", json!({"clip": clip, "pitch": pitch, "start_ticks": start, "length_ticks": 3840}));
+    }
+    run(&mut e, "chords.from_midi", json!({"clip": clip}));
+    assert_eq!(symbols(&mut e), ["F", "G7"]);
+
+    // A new chord takes its place; what it covered gives way.
+    run(&mut e, "chords.add", json!({"symbol": "Am", "bar": 1.5, "bars": 1}));
+    assert_eq!(symbols(&mut e), ["F", "Am", "G7"]);
+    run(&mut e, "edit.undo", json!({}));
+
+    // Following changes what plays, not what is written; writing it in puts what played into the notes.
+    run(&mut e, "chords.delete", json!({"ids": [1, 2]}));
+    run(&mut e, "chords.add", json!({"symbol": "Dm", "bar": 1, "bars": 2}));
+    run(&mut e, "region.set_params", json!({"clips": [clip], "follow": "chords"}));
+    let written = pitches(&mut e, &clip);
+    run(&mut e, "region.normalize_params", json!({"clips": [clip]}));
+    let played = pitches(&mut e, &clip);
+    assert_ne!(written, played);
+    assert!(played.iter().all(|p| [2, 5, 9].contains(&(p % 12))), "{played:?}");
+}

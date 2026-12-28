@@ -83,6 +83,12 @@ CleanQ, the 24-band dynamic EQ (`crates/dsp/src/plugins/cleanq.rs`, `crates/dsp/
 @s0lidr0ck's own work. They wrote it in their own repository, s0lidr0ck/FreeDAWm (at `fbe3471`), and
 contribute it here under Apache-2.0 OR MIT. It is not taken from another product.
 
+The constant tables of the MPEG-1 Layer III standard in `crates/mp3/src/huffman_tables.rs`, and the filter window,
+the long scalefactor bands and the scalefactor lengths in `crates/mp3/src/tables.rs`, are copied from
+[craft-audio](https://github.com/storytold/craft-libs/tree/abe14c9628064da59e386335f6ae2a4ecc97b016/crates/audio/src/mp3)
+by the Storytold contributors (MIT OR Apache-2.0). The rest of the MP3 encoder is original; `crates/mp3/README.md` lists
+its sources.
+
 ## FreeBSD audio
 
 The FreeBSD build uses [Storytold’s CPAL 0.18.2 fork](https://github.com/storytold/cpal/tree/46a1628163deed5c3304e042897cf061df6e6ab1) (Apache-2.0) with the [pulseaudio 0.3.2 client](https://crates.io/crates/pulseaudio/0.3.2) (MIT). Its licence is in `NOTICE`.

@@ -207,7 +207,7 @@ fn glue(e: &mut Engine, p: &Value) -> Result<Value> {
             Some(last) if (last.channel, last.pitch) == (n.channel, n.pitch) => {
                 if n.end() > last.end() {
                     last.length = n.end().saturating_sub(last.start);
-                    last.release_velocity = n.release_velocity;
+                    *last = soundcraft_midi::with_mute(Note { release_velocity: n.release_velocity, ..*last }, soundcraft_midi::is_muted(last));
                 }
             }
             _ => joined.push(n),

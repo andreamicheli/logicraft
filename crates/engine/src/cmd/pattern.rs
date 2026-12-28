@@ -1,7 +1,10 @@
 //! `pattern.*`: step patterns in MIDI regions ([`crate::pattern`]). Every edit changes the data on the clip and
 //! regenerates its notes in the same undo step.
 
-use super::{CommandSpec, always, bad, clip_id, str_param, track_param};
+mod live;
+mod rows;
+
+use super::{CommandSpec, always, bad, clip_id, position_param, str_param, track_param};
 use crate::pattern::{
     self, MAX_ROWS, MAX_STEPS, Mode, Param, Pattern, PatternClip, Rate, Row, Scale, Step, Target, clip_ticks, from_sequence, target_name,
 };
@@ -21,7 +24,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "New Pattern Region",
             [],
             None,
-            "{track: MIDI or instrument track, at?: samples (the bar the selection starts in), bars?: 1..256 (1), template?: \"drums\"|\"melodic\"|\"empty\" (drums)} → {clip, start, end}",
+            "{track: MIDI or instrument track, at?: position (the bar the selection starts in), bars?: 1..256 (1), name?, template?: \"drums\"|\"melodic\"|\"empty\" (drums)} → {clip, start, end}",
             always,
             create
         ),
@@ -48,7 +51,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Set Pattern Steps",
             [],
             None,
-            "{clip, steps: [{row, step: 0-based, on?, velocity?: 0..127, gate?: 5..400 percent of the step, note?: -24..24 scale degrees, octave?: -4..4, repeat?: 1..8, chance?: 0..100, tie?, skip?, start_offset?: -50..50 percent of the step}]} → {changed}",
+            "{clip, steps: [{row, step: 0-based, on?, velocity?: 0..127, gate?: 5..400 percent of the step, note?: -24..24 scale degrees, octave?: -4..4, repeat?: 1..8, chance?: 0..100, tie?, skip?, start_offset?: -50..50 percent of the step}]} — a step is silent until it is `on`; its other values wait → {changed, off: how many of them are silent}",
             always,
             set_steps
         ),
@@ -66,7 +69,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Add Pattern Row",
             [],
             None,
-            "{clip, pitch?: 0..127 | controller?: 0..127|\"pitch_bend\"|\"pressure\" | from_clip?: a row for each pitch of that MIDI clip, name?, color?: [r,g,b], channel?: 0..15, index?} → {rows: [ids added]}",
+            "{clip, pitch?: 0..127 | controller?: 0..127|\"pitch_bend\"|\"pressure\" | automation?: a lane of the track as automation.set_point takes it (volume, pan, plugin:a:<parameter>, ...), whose steps' velocity 0..127 spans low?..high?; not played in a Clip Grid cell, and then there is a warning | from_clip?: a row for each pitch of that MIDI clip, name?, color?: [r,g,b], channel?: 0..15, index?} → {rows: [ids added]}",
             always,
             row_add
         ),
@@ -77,7 +80,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Set Pattern Row Properties",
             [],
             None,
-            "{clip, row, name?, color?: [r,g,b], mute?, solo?, length?: 1..256|null, rate?: as pattern.set|null, mode?: as pattern.set|null, seed?, octave?: -4..4, transpose?: -48..48 semitones, channel?, pitch?, controller?}; null gives the pattern's own",
+            "{clip, row, name?, color?: [r,g,b], mute?, solo?, length?: 1..256|null, rate?: as pattern.set|null, mode?: as pattern.set|null, seed?, octave?: -4..4, transpose?: -48..48 semitones, channel?, pitch?, controller?, automation?, low?, high?: the values of an automation row's steps at 0 and 127}; null gives the pattern's own",
             always,
             row_set
         ),
@@ -92,6 +95,24 @@ pub fn specs() -> Vec<CommandSpec> {
         ),
         cmd!("pattern.clear_row", "Clear Pattern Row", [], None, "{clip, row}", always, clear_row),
         cmd!("pattern.rotate_row", "Rotate Pattern Row", [], None, "{clip, row, by?: steps, negative to the left (1)}", always, rotate_row),
+        cmd!(
+            "pattern.fill_row",
+            "Fill Pattern Row",
+            [],
+            None,
+            "{clip, row, every?: light every Nth step, 1..64 (1), from?: first step (0)} — the other steps go out and keep their values → {lit}",
+            always,
+            rows::fill_row
+        ),
+        cmd!(
+            "pattern.record_step",
+            "Record Pattern Step",
+            [],
+            None,
+            "{clip, pitch: 0..127, velocity?: 1..127 (100), step?: the step to light | at?: samples on the timeline, taken to the nearest step, gate?: 5..400} — lights a step of the row that plays the pitch, adding the row when there is none → {row, step}",
+            always,
+            live::record_step
+        ),
         cmd!(noundo "pattern.save", "Save Pattern Template", [], None, "{clip, name} — keeps the pattern in the settings folder for later", always, save),
         cmd!("pattern.load", "Load Pattern Template", [], None, "{clip, name: as pattern.list shows it}", always, load),
         cmd!(query "pattern.list", "List Pattern Templates", [], None, "{} → {patterns: [{name, source: \"starter\"|\"user\"}]}", always, list),
@@ -320,8 +341,8 @@ pub(super) fn create(e: &mut Engine, p: &Value) -> Result<Value> {
         }
     };
     let s = e.session();
-    let at = match whole(p, CMD, "at", 0..=1 << 45)? {
-        Some(at) => at,
+    let at = match position_param(e, CMD, p, "at")? {
+        Some(at) => at.max(0),
         None => {
             // The bar the insertion point is in.
             let bar = soundcraft_time::GridValue::Note { value: soundcraft_time::NoteValue::Bar, dotted: false, triplet: false };
@@ -342,7 +363,7 @@ pub(super) fn create(e: &mut Engine, p: &Value) -> Result<Value> {
         }
         _ => {}
     }
-    let name = s.track(track).map(|t| t.name.clone()).unwrap_or_default();
+    let name = str_param(p, "name").map_or_else(|| s.track(track).map(|t| t.name.clone()).unwrap_or_default(), str::to_owned);
     let s = e.session_mut();
     let id = s.new_clip_id();
     let mut clip = Clip::midi(id, name, at, end.saturating_sub(at).max(1), Sequence::default());
@@ -350,6 +371,13 @@ pub(super) fn create(e: &mut Engine, p: &Value) -> Result<Value> {
     crate::edit::place_clip(s, track, clip);
     pattern::apply(s, id, &data);
     Ok(json!({"clip": id, "start": at, "end": end}))
+}
+
+/// What automation rows do in a cell of the Clip Grid.
+pub const IN_CELL: &str = "Automation rows don't play in a Clip Grid cell. Copy the cell to the tracks to hear this row";
+
+pub fn in_cell(e: &Engine, clip: ClipId) -> bool {
+    crate::grid::cell(e.session(), clip).is_some()
 }
 
 fn get(e: &mut Engine, p: &Value) -> Result<Value> {
@@ -362,6 +390,9 @@ fn get(e: &mut Engine, p: &Value) -> Result<Value> {
         m.insert("ticks".into(), json!(ticks));
         m.insert("offset".into(), json!(data.offset));
         m.insert("detached".into(), json!(data.detached));
+        if data.pattern.rows.iter().any(|r| r.target == Target::Automation) && in_cell(e, id) {
+            m.insert("warning".into(), json!(IN_CELL));
+        }
     }
     Ok(v)
 }
@@ -432,7 +463,7 @@ fn set_steps(e: &mut Engine, p: &Value) -> Result<Value> {
         return Err(bad(CMD, "too many steps in one call"));
     }
     edit(e, CMD, p, |_, d| {
-        let mut changed = 0;
+        let (mut changed, mut off) = (0, 0);
         for item in list {
             let o = item.as_object().ok_or_else(|| bad(CMD, "each of `steps` must be an object"))?;
             let i = step_index(o.get("step"), CMD)?;
@@ -441,8 +472,9 @@ fn set_steps(e: &mut Engine, p: &Value) -> Result<Value> {
             let was = row.step(i);
             row.edit_step(i, |s| changes.iter().for_each(|(p, v)| s.put(*p, *v)));
             changed += usize::from(row.step(i) != was);
+            off += usize::from(!row.step(i).on);
         }
-        Ok(json!({"changed": changed}))
+        Ok(json!({"changed": changed, "off": off}))
     })
 }
 
@@ -461,6 +493,9 @@ fn set_step_value(e: &mut Engine, p: &Value) -> Result<Value> {
 
 fn row_add(e: &mut Engine, p: &Value) -> Result<Value> {
     const CMD: &str = "pattern.row_add";
+    if let Some(lane) = rows::lane_param(e, p, CMD, None)? {
+        return rows::add_lane(e, p, CMD, lane);
+    }
     let target = target_param(p, CMD)?;
     let learned: Vec<Target> = match p.get("from_clip").and_then(Value::as_u64) {
         Some(from) => {
@@ -546,7 +581,13 @@ fn row_set(e: &mut Engine, p: &Value) -> Result<Value> {
     let transpose = whole(p, CMD, "transpose", -48..=48)?;
     let channel = whole(p, CMD, "channel", 0..=15)?;
     let target = target_param(p, CMD)?;
+    let old = read(e, CMD, clip_id(p, CMD)?)?.0.pattern.rows.into_iter().find(|r| p["row"] == r.id).and_then(|r| r.lane);
+    let lane = rows::lane_param(e, p, CMD, old.as_ref())?;
     edit(e, CMD, p, |_, d| {
+        if let Some(lane) = &lane {
+            let row = row_param(&mut d.pattern, p, CMD)?.id;
+            rows::check_free(&d.pattern, Some(row), lane, CMD)?;
+        }
         let r = row_param(&mut d.pattern, p, CMD)?;
         if let Some(n) = name.filter(|n| !n.is_empty()) {
             r.name = n;
@@ -567,7 +608,11 @@ fn row_set(e: &mut Engine, p: &Value) -> Result<Value> {
         r.octave = octave.map_or(r.octave, |v| v as i8);
         r.transpose = transpose.map_or(r.transpose, |v| v as i8);
         r.channel = channel.map_or(r.channel, |v| v as u8);
-        r.target = target.unwrap_or(r.target);
+        if let Some(t) = target {
+            (r.target, r.lane) = (t, None);
+        } else if let Some(lane) = lane {
+            (r.target, r.lane) = (Target::Automation, Some(lane));
+        }
         Ok(json!({}))
     })
 }
@@ -721,8 +766,13 @@ fn from_midi(e: &mut Engine, p: &Value) -> Result<Value> {
     }
     let span = clip_ticks(s, clip).1;
     let found = from_sequence(sequence, span, rate, &TRACK_COLORS).map_err(|m| bad(CMD, m))?;
-    let was: Vec<(i64, i64, u8, u8)> = sequence.notes.iter().map(|n| (n.start, n.length, n.pitch, n.velocity)).collect();
-    let data = PatternClip { pattern: found, offset: 0, detached: false };
+    let was: Vec<(i64, i64, u8, u8)> =
+        sequence.notes.iter().filter(|n| !soundcraft_midi::is_muted(n)).map(|n| (n.start, n.length, n.pitch, n.velocity)).collect();
+    let mut data = PatternClip { pattern: found, offset: 0, detached: false };
+    // The notes say nothing about automation: those rows of the pattern stay.
+    if let Some(old) = PatternClip::read(clip) {
+        rows::keep_lanes(&mut data.pattern, old.pattern);
+    }
     let mut now = data.pattern.generate(0, span).notes.iter().map(|n| (n.start, n.length, n.pitch, n.velocity)).collect::<Vec<_>>();
     let mut was_sorted = was;
     now.sort_unstable();

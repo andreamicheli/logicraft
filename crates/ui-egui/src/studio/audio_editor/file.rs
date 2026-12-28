@@ -77,8 +77,8 @@ fn selected(app: &SoundApp, whole: &Clip) -> Option<(Samples, Samples)> {
     (a < b).then_some((a, b))
 }
 
-/// A drag selects, from an edge of the selection it moves that edge. A click takes the selection away, a double-click
-/// selects the whole file.
+/// A drag selects, from an edge of the selection it moves that edge, and Shift-click moves the nearer one. A click takes
+/// the selection away, a double-click selects the whole file.
 fn drag(app: &mut SoundApp, ui: &Ui, v: &Shown<'_>, resp: &egui::Response) -> Option<(Samples, Samples)> {
     let key = resp.id.with("anchor");
     let now = selected(app, v.clip);
@@ -101,7 +101,8 @@ fn drag(app: &mut SoundApp, ui: &Ui, v: &Shown<'_>, resp: &egui::Response) -> Op
     }
     if resp.clicked() {
         resp.request_focus();
-        state(app).selection = None;
+        let to = resp.interact_pointer_pos().filter(|_| ui.input(|i| i.modifiers.shift)).map(|p| place(app, p.x));
+        state(app).selection = now.zip(to).map(|((a, b), to)| if (to - a).abs() < (to - b).abs() { (to.min(b), b) } else { (a, to.max(a)) });
     }
     if resp.double_clicked() {
         state(app).selection = Some((0, v.clip.length));
@@ -168,9 +169,21 @@ fn process(app: &mut SoundApp, clip: &Clip, op: &str) {
         "normalize" => p["db"] = json!(ed.peak_db),
         _ => {}
     }
+    let waiting = crate::rendering::newest(app);
     match app.run("file.process", p) {
-        Ok(v) => told(app, op, &v),
+        Ok(v) => match crate::rendering::newest(app).filter(|t| Some(*t) != waiting) {
+            // Its audio is made on another thread first.
+            Some(ticket) => state(app).processing = OPS.iter().find(|o| o.0 == op).map(|o| (ticket, o.0)),
+            None => told(app, op, &v),
+        },
         Err(e) => app.ui.say(crate::localization::error_text(&e)),
+    }
+}
+
+/// An edit that waited for its audio is made.
+pub(crate) fn made(app: &mut SoundApp, ticket: u64, v: &Value) {
+    if let Some((_, op)) = state(app).processing.take_if(|p| p.0 == ticket) {
+        told(app, op, v);
     }
 }
 
