@@ -401,3 +401,23 @@ fn global_tracks_add_and_move_sections_and_points_by_pointer_and_hide_by_row() {
     h.run_steps(3);
     assert_eq!(h.state().engine.session().markers.len(), markers + 1, "{:?}", h.state().ui.status);
 }
+
+#[test]
+fn new_tracks_and_bounce_in_place_are_answered_by_key() {
+    let (mut h, kick) = set_up();
+    let tracks = |h: &H| h.state().engine.session().tracks.len();
+    let was = tracks(&h);
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::N);
+    h.run_steps(3);
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    assert_eq!(tracks(&h), was + 1, "{:?}", h.state().ui.status);
+    let c = h.state().engine.session().track(kick).unwrap().clips()[0].id;
+    run(&mut h, "edit.select", json!({"tracks": [kick.0], "clips": [c.0]}));
+    h.key_press_modifiers(Modifiers::CTRL, Key::B);
+    h.run_steps(3);
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    assert_eq!(tracks(&h), was + 2, "{:?}", h.state().ui.status);
+    assert!(h.state().engine.session().find_clip(c).unwrap().1.muted, "the source is muted");
+}

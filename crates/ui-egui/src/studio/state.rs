@@ -179,6 +179,26 @@ impl Edge {
     }
 }
 
+/// A dialog's question on its way to the next frame.
+#[derive(Clone, Debug)]
+pub(crate) struct Asked(std::sync::Arc<dyn std::any::Any + Send + Sync>);
+
+impl Asked {
+    pub(super) fn new(what: impl std::any::Any + Send + Sync) -> Self {
+        Self(std::sync::Arc::new(what))
+    }
+
+    pub(super) fn get<T: 'static>(&self) -> Option<&T> {
+        self.0.downcast_ref()
+    }
+}
+
+impl PartialEq for Asked {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 /// The Studio layout's own state, saved with the interface settings and read by `ui.get`.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -258,6 +278,12 @@ pub struct StudioState {
     /// Repeat Multiple was asked for.
     #[serde(skip)]
     pub(super) repeat_asked: bool,
+    /// New Tracks was asked for.
+    #[serde(skip)]
+    pub(super) new_tracks_asked: bool,
+    /// What Bounce in Place or Export as Loop was asked with, for the next frame.
+    #[serde(skip)]
+    pub(super) bounce_asked: Option<Asked>,
     /// The height the focused track had before it was zoomed.
     #[serde(skip)]
     pub(super) unzoomed: Option<f32>,
@@ -308,6 +334,8 @@ impl Default for StudioState {
             typing: Default::default(),
             holding_solo: false,
             repeat_asked: false,
+            new_tracks_asked: false,
+            bounce_asked: None,
             unzoomed: None,
             picked: None,
             zooms: Vec::new(),

@@ -27,7 +27,10 @@ pub(crate) fn show(app: &mut SoundApp, ui: &mut Ui, track: &Track, head: Rect, s
     crate::track_reorder::begin(app, &bg, id, crate::track_reorder::View::Edit);
     // What its menu opens gives the focus back to the name, because the background can't take it.
     let name_id = ui.scope_id().with(("name", id.0));
-    bg.context_menu(|ui| track_context_menu(app, ui, id, name_id));
+    bg.context_menu(|ui| {
+        track_context_menu(app, ui, id, name_id);
+        super::track_menu::extras(app, ui, id);
+    });
     let p = ui.painter().clone();
     p.rect_filled(head.with_max_x(head.min.x + 4.0), 0.0, crate::theme::rgb(track.color));
     let number = app.engine.session().track_index(id).map_or(0, |i| i + 1);
@@ -126,7 +129,10 @@ fn name(app: &mut SoundApp, ui: &mut Ui, track: &Track, r: Rect, id: egui::Id, s
     } else if resp.clicked() {
         select(app, ui, track.id);
     }
-    resp.context_menu(|ui| track_context_menu(app, ui, track.id, resp.id));
+    resp.context_menu(|ui| {
+        track_context_menu(app, ui, track.id, resp.id);
+        super::track_menu::extras(app, ui, track.id);
+    });
     crate::track_reorder::begin(app, &resp, track.id, crate::track_reorder::View::Edit);
 }
 

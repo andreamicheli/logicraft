@@ -94,6 +94,7 @@ Curve, R Marquee, N Gain.
 | Command-Option-R | Repeat Multiple: copies or aliases; auto, bar or beat spacing | `studio.repeat_dialog` |
 | Command-Option-Left / Right | Start / end of the selected regions to the playhead | `region.set_edge` |
 | Command-T, Command-J | Split at the playhead, join | `studio.split`, `arrange.join` |
+| Control-B | Bounce in place: the selected regions or tracks to audio | `studio.bounce_in_place` |
 | Control-M, Shift-N | Mute, rename | `edit.mute_clips`, `clip.rename` |
 | Delete | Delete | `edit.clear` |
 
@@ -102,7 +103,7 @@ Curve, R Marquee, N Gain.
 | Key | What it does | Command |
 |---|---|---|
 | M, S, Control-R, Control-I | Mute, solo, record enable, input monitoring | `mix.mute`, `mix.solo`, `mix.record_arm`, `mix.input_monitor` |
-| Option-Command-N | New tracks, with a dialog | `track.new` |
+| Option-Command-N | New tracks, with a dialog: audio, software instrument, sampler or drum pattern, with input, output and a library patch | `studio.new_tracks_dialog` |
 | Option-Command-A / S / X | New audio / software instrument / MIDI track | `studio.new_audio_track`, `studio.new_instrument_track`, `studio.new_midi_track` |
 | Command-D, Option-Shift-Command-D | A track set up like this one, empty / with its content | `studio.duplicate_track`, `studio.duplicate_track_content` |
 | Shift-Return | Rename the track | `studio.rename_track` |

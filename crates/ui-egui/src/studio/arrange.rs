@@ -80,7 +80,7 @@ fn header_corner(app: &mut SoundApp, ui: &mut Ui, r: Rect) {
     ui.painter().rect_filled(r, 0.0, t.studio.menu_row);
     let at = |x: f32| Rect::from_center_size(pos2(x, r.center().y), vec2(24.0, 22.0));
     if flat_icon(ui, at(r.min.x + 20.0), Icon::Plus, crate::localization::text("New Tracks...")).clicked() {
-        let _ = crate::dialogs::open_or_refuse(app, "track.new");
+        let _ = app.run("studio.new_tracks_dialog", json!({}));
     }
     if flat_icon(ui, at(r.min.x + 48.0), Icon::Global, crate::localization::text(Pane::GlobalTracks.label())).clicked() {
         let _ = app.run("studio.toggle_pane", json!({"pane": Pane::GlobalTracks.id()}));
@@ -367,6 +367,8 @@ const FUNCTIONS: Items = &[
 
 /// The context menu of a region, for the selected regions.
 const REGION: Items = &[
+    ("Bounce in Place...", "studio.bounce_in_place", "{}"),
+    ("Export as Loop...", "studio.export_loop", "{}"),
     ("Set Start to Playhead", "region.set_edge", r#"{"edge": "start"}"#),
     ("Set End to Playhead", "region.set_edge", r#"{"edge": "end"}"#),
     ("Repeat Multiple...", "studio.repeat_dialog", "{}"),
