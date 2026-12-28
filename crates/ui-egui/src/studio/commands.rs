@@ -34,6 +34,7 @@ pub(crate) fn params_doc(id: &str) -> Option<&'static str> {
         "studio.warp_view" => "{value?: bool} — the tracks show the Warp switch, transients and markers; toggles without `value`. Reply: {value}",
         "studio.control_bar" => "{capture?: bool} — whether the control bar has a Capture Recording key; `{}` reads it. Reply: {capture}",
         "studio.new_stack" => "{kind?: summing|folder} — the dialog that makes a stack of the selected tracks",
+        "studio.add_plugin" => "{track?} — the plug-in search for the first free insert of the track, else of the selected one",
         "studio.solos" => "{} — clears every solo, or brings the cleared ones back. Reply: {soloed}",
         "studio.track_zoom" => "{height: points} — of every track shown",
         "studio.editor" => "{view?: \"piano_roll\"|\"step_grid\"|\"fretboard\"} — opens the editors on that view, or closes them when they show it",
@@ -78,6 +79,7 @@ pub(crate) fn run(app: &mut SoundApp, id: &str, p: &Value) -> Option<Result<Valu
         }
         "studio.new_stack" => super::stack_dialog::open(app, p),
         "studio.solos" => solos(app),
+        "studio.add_plugin" => add_plugin(app, p),
         "studio.track_zoom" => track_zoom(app, p),
         "studio.midifx_window" => midifx_window(app, p),
         "studio.mixer_filter" => mixer_filter(app, p),
@@ -291,4 +293,15 @@ fn solos(app: &mut SoundApp) -> Result<Value, String> {
     app.run("mix.clear_solos", json!({}))?;
     app.ui.studio.solos_before = soloed;
     Ok(json!({"soloed": 0}))
+}
+
+/// Asks for the plug-in search, aimed at the first free insert slot; the next frame opens it.
+fn add_plugin(app: &mut SoundApp, p: &Value) -> Result<Value, String> {
+    let s = app.engine.session();
+    let id = p.get("track").and_then(Value::as_u64).map(soundcraft_model::TrackId).or_else(|| s.edit.selected_tracks.first().copied());
+    let track = id.and_then(|id| s.track(id)).ok_or("select a track first")?;
+    let free = track.mixer.inserts.iter().position(Option::is_none).ok_or("the track has no free insert")?;
+    let (track, slot) = (track.id, free);
+    app.ui.studio.add_plugin = Some((track, slot));
+    Ok(json!({"track": track.0, "slot": slot}))
 }

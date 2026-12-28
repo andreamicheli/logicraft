@@ -70,6 +70,7 @@ const PLAN: &[(&str, &[Item])] = &[
             Own("Rename Track", "studio.rename_track"),
             Own("New Track Stack...", "studio.new_stack"),
             Own("Unpack Track Stack", "track.unpack_stack"),
+            Own("Search and Add Plug-in...", "studio.add_plugin"),
             Classic("Track > Delete"),
             Own("Delete Unused Tracks", "studio.delete_unused_tracks"),
             Rest("Track"),

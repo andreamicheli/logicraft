@@ -636,6 +636,10 @@ impl SoundApp {
         crate::studio::solo::frame(self, &ctx);
         crate::studio::stack_dialog::show(self, &ctx);
         crate::studio::pointer::mark(self, &ctx);
+        crate::studio::hardware::poll(self, &ctx);
+        if let Some((track, slot)) = self.ui.studio.add_plugin.take() {
+            crate::plugin_slot::SlotPanel::open_for_here(self, &ctx, track, slot);
+        }
         crate::studio::auto_select::keys(self, &ctx);
         shortcuts::handle(self, &ctx);
         self.sample_drop_targets.clear();

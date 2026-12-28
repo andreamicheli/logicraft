@@ -214,6 +214,9 @@ pub struct StudioState {
     /// The stack dialog was asked for, on the folder kind when true.
     #[serde(skip)]
     pub(super) stack_dialog: Option<bool>,
+    /// The plug-in search was asked for, for this insert.
+    #[serde(skip)]
+    pub(crate) add_plugin: Option<(soundcraft_model::TrackId, usize)>,
     /// The tracks that were soloed when the button above the headers cleared the solos.
     #[serde(skip)]
     pub(super) solos_before: Vec<soundcraft_model::TrackId>,
@@ -287,6 +290,7 @@ impl Default for StudioState {
             mixer_hidden: Vec::new(),
             capture_key: false,
             stack_dialog: None,
+            add_plugin: None,
             solos_before: Vec::new(),
             fx_open: Vec::new(),
             loop_volume: 0.0,

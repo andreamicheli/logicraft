@@ -91,6 +91,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Cmd+T", "studio.split"),
     ("Cmd+J", "arrange.join"),
     ("Ctrl+M", "edit.mute_clips"),
+    ("Cmd+Ctrl+P", "studio.add_plugin"),
     ("Shift+N", "clip.rename"),
     // Tracks.
     ("M", "mix.mute"),

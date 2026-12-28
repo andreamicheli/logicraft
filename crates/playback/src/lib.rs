@@ -29,6 +29,7 @@ pub fn loops(range: Range) -> bool {
 }
 
 mod asked;
+pub mod controls;
 pub mod devices;
 pub mod latency;
 mod load;

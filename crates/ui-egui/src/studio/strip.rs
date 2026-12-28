@@ -236,9 +236,8 @@ fn setting_button(app: &mut SoundApp, ui: &mut Ui, track: &Track, r: Rect) {
         };
         ask(app, ui, "track.load_preset", text("Load Setting…"));
         ask(app, ui, "track.save_preset", text("Save Setting…"));
-        if processes(track.kind) && ui.button(text("Bypass All Effects")).clicked() {
-            run(app, "track.bypass_inserts", json!({"tracks": [id.0]}));
-            ui.close();
+        if processes(track.kind) {
+            super::setting_menu::items(app, ui, id);
         }
     });
 }

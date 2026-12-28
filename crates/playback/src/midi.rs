@@ -156,6 +156,8 @@ pub struct MidiFeed {
     recorded: Ring,
     /// What is played while nothing records.
     pub(crate) rolling: Rolling,
+    /// Controller messages for the UI thread.
+    controls: crate::controls::Controls,
     /// When the feed was made. Not on the web: there is no MIDI input there, and no clock in std.
     #[cfg(not(target_arch = "wasm32"))]
     epoch: Instant,
@@ -207,6 +209,7 @@ impl Default for MidiFeed {
             writers: Mutex::new(0),
             recorded: Ring::new(RECORDED),
             rolling: Rolling::default(),
+            controls: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             epoch: Instant::now(),
             connected: AtomicUsize::new(0),
@@ -294,6 +297,9 @@ impl MidiFeed {
         }
         let data = |i: usize| bytes.get(i).copied().unwrap_or(0) & 0x7F;
         let e = pack(&LiveMidi { offset: 0, port, status, data1: data(1), data2: data(2) });
+        if open.is_none_or(|open| open.load(Ordering::Acquire)) {
+            self.controls.hear(status, data(1), data(2));
+        }
         {
             let mut owed = self.writers.lock().unwrap_or_else(PoisonError::into_inner);
             // Shut off under the same lock that `close_port` holds: a message is either in the
@@ -580,6 +586,16 @@ impl MidiFeed {
     /// UI thread: `p` was captured. It and what was played before it are forgotten.
     pub fn forget_performance(&self, p: &Performance) {
         self.rolling.clear(p);
+    }
+
+    /// Calls `wake` from the device thread whenever a controller message arrives.
+    pub fn on_control(&self, wake: impl Fn() + Send + Sync + 'static) {
+        self.controls.on_wake(Arc::new(wake));
+    }
+
+    /// UI thread: the oldest controller message not yet taken.
+    pub fn next_control(&self) -> Option<crate::controls::ControlHit> {
+        self.controls.next()
     }
 
     /// UI thread: move the recorded events so far to the end of `out`.
