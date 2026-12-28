@@ -406,6 +406,20 @@ pub(crate) fn fit(strip: &mut Strip, t: &Track, ch: usize, max_block: usize, mut
     made
 }
 
+/// The buses `of` tracks take a key from or, as auxes, read.
+pub(crate) fn key_buses(s: &Session, of: impl Fn(&Track) -> bool) -> HashSet<BusId> {
+    let mut out = HashSet::new();
+    for t in s.tracks.iter().filter(|t| of(t)) {
+        if routing::reads_bus(t)
+            && let Route::Bus(b) = &t.mixer.input
+        {
+            out.insert(*b);
+        }
+        out.extend(inserts(t).filter_map(|i| if let Some(KeySource::Bus(b)) = source_of(s, i) { Some(*b) } else { None }));
+    }
+    out
+}
+
 /// The tracks that must keep playing for the keys of `heard` to sound as in the whole mix: the sources, what writes a
 /// key bus, and what they in turn listen to.
 pub fn key_sources(s: &Session, heard: impl Fn(&Track) -> bool) -> HashSet<TrackId> {

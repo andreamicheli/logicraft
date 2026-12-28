@@ -491,6 +491,8 @@ fn load_preset(e: &mut Engine, p: &Value) -> Result<Value> {
             let keep =
                 (tr.mixer.input.clone(), tr.mixer.output.clone(), tr.mixer.vca, tr.mixer.record_arm, tr.mixer.input_monitor, tr.mixer.pan.clone());
             tr.mixer = mixer.clone();
+            // Side chain sources are tracks and buses of the session the preset was saved from.
+            super::sidechain::drop_session_keys(&mut tr.mixer);
             tr.mixer.input = keep.0;
             tr.mixer.output = keep.1;
             tr.mixer.vca = keep.2;

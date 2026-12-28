@@ -59,6 +59,7 @@ mod region_parameters;
 mod selection_repeat;
 mod session_inspect;
 mod session_transport;
+mod sidechain;
 mod split_into_mono;
 mod step_grid;
 mod sysex_import;

@@ -55,6 +55,7 @@ mod room_tone;
 pub(crate) mod sampler;
 mod sampler_instrument;
 mod setup_more;
+pub mod sidechain;
 mod steps;
 mod strip_silence;
 mod surround;
@@ -252,6 +253,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(extension::specs());
         v.extend(region::specs());
         v.extend(midifx::specs());
+        v.extend(sidechain::specs());
         v.extend(track_icon::specs());
         v.extend(controls::specs());
         v.extend(pattern::specs());
