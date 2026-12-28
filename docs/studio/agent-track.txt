@@ -1,0 +1,40 @@
+# One electronic track, made without a window:
+#
+#   mkdir night-drive && cd night-drive && mkdir loops
+#   soundcraft-cli script PATH/agent-track.txt --save night-drive.scraft
+#
+# It writes mix.wav and mix.mp3 (16 bars at 124 BPM) and a loop into ./loops, which also joins your
+# loop library. The ids below (clips, tracks, sections) are the ones a new project gives out, so run
+# it on nothing else. An agent that reads each reply (MCP) should take the ids from the replies.
+
+# Tracks, tempo and sections.
+project.new {"template":"electronic","name":"Night Drive"}
+# A four-on-the-floor beat in the drum pattern, looped over eight bars.
+pattern.load {"clip":2,"name":"Four on the Floor"}
+arrange.loop {"clips":[2],"until":"9|1|000"}
+# Chords, and a bass and pad written from them onto "Chord Bass" and "Chord Pad".
+chords.insert_progression {"name":"Minor: i VI III VII","bar":1,"bars":2}
+chords.write_parts {"bass_style":"offbeat"}
+# The beat as a loop in the library, brought back as audio and sliced into the sampler.
+loops.export_selection {"dir":"loops","name":"Beat","tags":["drums"],"clips":[2]}
+loops.insert {"path":"loops/Beat 124bpm drums.wav","bar":9}
+sampler.create_track {"path":"loops/Beat 124bpm drums.wav","name":"Chops","mode":"slice"}
+sampler.slice {"by":"equal","count":8}
+sampler.slices_to_region {"at":"9|1|000","bars":1}
+# A hook on the Lead track, its notes put on the grid.
+midi.new_clip {"track":4,"start":"1|1|000","length":"3|0|000","name":"Hook","notes":[{"pitch":72,"start_ticks":0,"length_ticks":480},{"pitch":75,"start_ticks":960,"length_ticks":480},{"pitch":79,"start_ticks":1920,"length_ticks":960}]}
+midi.notes_quantize {"clip":31,"indices":[0,1,2],"grid":"1/8"}
+# A filter that opens over the first eight bars (slot b: the patch has a delay in slot a).
+mix.insert {"track":4,"plugin":"auto_filter"}
+automation.set_point {"track":4,"param":"plugin:b:cutoff","at":"1|1|000","value":300}
+automation.set_point {"track":4,"param":"plugin:b:cutoff","at":"9|1|000","value":8000}
+# The bass ducks from the kick; the drums go through a stack.
+track.duck_from {"track":"Chord Bass","source":"Drums"}
+track.stack {"tracks":[1],"kind":"summing","name":"Drum Stack"}
+# The second section (where the loop and the slices are) moves to the front.
+arrangement.move {"id":10,"to":0}
+# Levels and a send.
+mix.new_bus {"name":"Verb"}
+mix.send {"track":4,"bus":"Verb","level_db":-12}
+mix.volume {"tracks":[3],"db":-6}
+file.bounce_mix {"path":"mix.wav","also_mp3":true,"replace":true}

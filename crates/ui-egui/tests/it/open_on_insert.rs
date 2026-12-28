@@ -87,6 +87,21 @@ fn picking_from_the_slot_panel_opens_it_too() {
     assert_eq!(h.state().ui.plugin_windows, vec![(id, 0)]);
 }
 
+/// In the slot panel, Enter in the search field takes a search with one match, and only then.
+#[test]
+fn enter_in_the_slot_search_takes_only_a_single_match() {
+    for (typed, inserts) in [("e", false), ("auto filter", true)] {
+        let mut h = harness(vox(), MainWindow::Mix);
+        h.get_by_label("Insert A for Vox").click();
+        h.run_steps(3);
+        h.event(egui::Event::Text(typed.into()));
+        h.run_steps(2);
+        h.key_press(Key::Enter);
+        h.run_steps(3);
+        assert_eq!(inserted(&h).is_some(), inserts, "Enter after typing {typed:?}");
+    }
+}
+
 /// A window opened from the slot panel leaves the panel's search in sight, also when it takes the place of a window that
 /// stood there before the panel opened.
 #[test]

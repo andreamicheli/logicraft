@@ -46,7 +46,10 @@ pub(super) fn open_loop(app: &mut SoundApp) -> Result<Value, String> {
     let first = s.edit.selected_clips.first().and_then(|c| s.find_clip(*c)).map(|(_, c)| c.name.clone());
     let name = first.ok_or_else(|| text("Select the regions to make a loop of").to_owned())?;
     let folders = app.engine.execute("loops.folders_list", &json!({})).map_err(|e| e.to_string())?;
-    let dir = folders.get("folders").and_then(|f| f.get(0)).and_then(|f| f.get("path")).and_then(Value::as_str).unwrap_or_default().to_owned();
+    let dir = folders.get("folders").and_then(|f| f.get(0)).and_then(|f| f.get("path")).and_then(Value::as_str);
+    // With no folder in the library yet, one of the app's own in the home folder.
+    let dir = dir
+        .map_or_else(|| std::path::Path::new(&crate::dialogs::default_dir()).join("SoundCraft Loops").to_string_lossy().into_owned(), str::to_owned);
     put(app, Ask::Loop { dir, name, tags: String::new(), effects: true });
     Ok(json!({}))
 }

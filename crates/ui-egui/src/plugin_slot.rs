@@ -418,6 +418,13 @@ fn contents(app: &mut SoundApp, ui: &mut Ui, t: &Tokens, asks: &mut Vec<Ask>) {
     let (down, enter, f, esc) =
         ui.input(|i| (i.key_pressed(Key::ArrowDown), i.key_pressed(Key::Enter), i.key_pressed(Key::F), i.key_pressed(Key::Escape)));
     let mut want = None;
+    // Enter in the search field, which gives up the focus for it, takes a search's only match.
+    if search.lost_focus()
+        && enter
+        && let [(i, preset)] = &order[..]
+    {
+        asks.push(Ask::Insert(*i, preset.clone()));
+    }
     if search.has_focus() && down && !order.is_empty() {
         want = Some(selected_at.unwrap_or(0));
         asks.push(Ask::Select(order[want.unwrap_or(0)].0, order[want.unwrap_or(0)].1.clone()));

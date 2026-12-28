@@ -1380,6 +1380,8 @@ impl Engine {
         s.edit.set_flag(STARTED, true);
         s.edit.set_flag(soundcraft_model::SNAP_SMART, true);
         s.edit.edit_mode = soundcraft_model::EditMode::Grid;
+        // Positions read in bars and beats, as the ruler and the control bar show them.
+        s.edit.main_counter = soundcraft_time::TimeFormat::BarsBeats;
         arrange::DragMode::NoOverlap.set(s);
         self.saved = Arc::clone(&self.doc);
         self.revision = self.revision.wrapping_add(1);

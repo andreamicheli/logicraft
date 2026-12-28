@@ -553,3 +553,12 @@ fn new_from_template_asks_before_dropping_unsaved_changes() {
     assert_eq!(h.state().engine.session().tracks.len(), was, "nothing is dropped yet");
     assert!(h.query_by_label("Cancel").is_some(), "{:?}", h.state().ui.status);
 }
+
+#[test]
+fn record_arms_the_selected_track_when_none_is_armed() {
+    let (mut h, kick) = set_up();
+    run(&mut h, "edit.select", json!({"tracks": [kick.0]}));
+    h.key_press(Key::R);
+    h.run_steps(3);
+    assert!(h.state().engine.session().track(kick).unwrap().mixer.record_arm, "{:?}", h.state().ui.status);
+}

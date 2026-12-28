@@ -171,6 +171,20 @@ mod tests {
         assert!(path.ends_with("Thump 104bpm drums dark.wav"), "{path}");
         let found = e.execute("loops.search", &json!({"text": "Thump"})).unwrap();
         assert_eq!((found["total"].as_u64(), found["items"][0]["tempo"].as_f64()), (Some(1), Some(104.0)));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_loop_of_one_bar_is_one_bar_long() {
+        // At 124 BPM a bar is not a whole number of samples.
+        let mut e = crate::Engine::default();
+        e.execute("project.new", &json!({"template": "electronic"})).unwrap();
+        let (track, clip) = (e.session().tracks[0].id, e.session().tracks[0].clips()[0].id);
+        e.execute("edit.select", &json!({"tracks": [track.0], "clips": [clip.0]})).unwrap();
+        let dir = std::env::temp_dir().join(format!("soundcraft-one-bar-{}", std::process::id()));
+        e.execute("loops.export_selection", &json!({"dir": dir, "name": "One"})).unwrap();
+        let found = e.execute("loops.search", &json!({"text": "One 124"})).unwrap();
+        assert_eq!(found["items"][0]["beats"].as_f64(), Some(4.0), "{found}");
         std::fs::remove_dir_all(dir).ok();
     }
 }
