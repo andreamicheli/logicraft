@@ -180,6 +180,7 @@ fn folder_menu(app: &mut SoundApp, ui: &mut Ui, inst: &Instance, folder: &Folder
     ui.separator();
     item(app, ui, "Flatten", "take.flatten", json!({"clip": clip}));
     item(app, ui, "Flatten and Merge", "take.flatten_merge", json!({"clip": clip}));
+    item(app, ui, "Send Comp to New Track", "take.to_track", json!({"clip": clip}));
     item(app, ui, "Unpack Takes to New Tracks", "take.unpack", json!({"clip": clip}));
     ui.separator();
     preferences(app, ui);
@@ -213,6 +214,27 @@ fn preferences(app: &mut SoundApp, ui: &mut Ui) {
             run(app, "take.preferences", json!({"crossfade_ms": ms}));
         }
     });
+}
+
+/// Opens the take lanes of the folders among the selected regions, or else on the selected tracks; when all of
+/// them are open, closes them.
+pub(super) fn toggle_selected(app: &mut SoundApp) -> Result<Value, String> {
+    let s = app.engine.session();
+    let mut found: Vec<Instance> = s.edit.selected_clips.iter().filter_map(|c| takes::instance_of(s, *c)).collect();
+    if found.is_empty() {
+        found = s.edit.selected_tracks.iter().flat_map(|t| takes::instances(s, *t)).collect();
+    }
+    found.sort_by_key(|i| i.folder);
+    found.dedup_by_key(|i| i.folder);
+    if found.is_empty() {
+        return Err(crate::localization::text("Select a take folder first").to_owned());
+    }
+    let value = found.iter().any(|i| !open(s, i));
+    let clips: Vec<u64> = found.iter().filter_map(|i| i.parts.first().map(|c| c.0)).collect();
+    for clip in clips {
+        app.run("take.open", json!({"clip": clip, "value": value}))?;
+    }
+    Ok(json!({"open": value}))
 }
 
 /// The folder items of the region menu.
@@ -261,6 +283,7 @@ fn take_menu(app: &mut SoundApp, ui: &mut Ui, inst: &Instance, take: &Take) {
         run(app, "comp.set", json!({"clip": clip, "take": take.id, "from": selection.start, "to": selection.end}));
         ui.close();
     }
+    item(app, ui, "Send Take to New Track", "take.to_track", json!({"clip": clip, "take": take.id}));
     item(app, ui, if take.muted { "Unmute Take" } else { "Mute Take" }, "take.mute", json!({"clip": clip, "take": take.id}));
     item(app, ui, "Delete Take", "take.delete", json!({"clip": clip, "take": take.id}));
     if let Some(name) = name_field(ui, Id::unique(("take_name", inst.folder, take.id)), "Rename take", &take.name) {

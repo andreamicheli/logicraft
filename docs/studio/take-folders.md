@@ -18,7 +18,8 @@ A headless engine keeps the playlist behaviour unless `take.preferences` says ot
 ## In the tracks area
 
 The folder's first region carries a triangle, which opens the take lanes under the track, and a
-menu showing the number of takes.
+menu showing the number of takes. A double-click on the folder, or Control-F or Option-F on the selected folders (or
+those of the selected tracks), opens and closes the take lanes.
 
 | Do this on a take lane | Result |
 | --- | --- |
@@ -33,7 +34,8 @@ take moves its material and dragging its ends trims it, leaving the comp's joins
 
 The folder menu also saves the comp under a name and chooses, renames, duplicates and deletes saved
 comps; **Flatten** leaves the comp as ordinary regions; **Flatten and Merge** renders it into one;
-**Unpack Takes to New Tracks** puts each take on its own track. **Pack Into Take Folder** in the
+**Unpack Takes to New Tracks** puts each take on its own track. **Send Comp to New Track**, and **Send Take to New
+Track** in a take's menu, copy one of them to a track of its own and leave the folder as it is (`take.to_track`). **Pack Into Take Folder** in the
 region menu turns overlapping selected regions of one track into takes.
 
 Moving, copying, deleting and splitting treat the folder as one region. A split makes two folders

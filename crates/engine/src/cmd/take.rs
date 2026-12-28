@@ -2,10 +2,10 @@
 //! (`clip`). Positions are on the timeline.
 
 use super::{CommandSpec, always, bad, position_param, str_param};
-use crate::takes::{self, Folder, Instance, SavedComp, Segment};
+use crate::takes::{self, Folder, Instance, SavedComp, Segment, Take};
 use crate::{Engine, Result, cmd};
 use serde_json::{Value, json};
-use soundcraft_model::{Clip, ClipContent, ClipId, TrackId};
+use soundcraft_model::{Clip, ClipContent, ClipId, Session, TrackId};
 use soundcraft_time::{Range, Samples};
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -42,6 +42,15 @@ pub fn specs() -> Vec<CommandSpec> {
             "{clip}: the comp becomes one region (audio is rendered to a new file)",
             always,
             flatten_merge
+        ),
+        cmd!(
+            "take.to_track",
+            "Send to New Track",
+            [],
+            None,
+            "{clip, take?}: a copy of that take, or without `take` of the comp as it plays, on a new track → {track}",
+            always,
+            to_track
         ),
         cmd!("take.unpack", "Unpack Takes to New Tracks", [], None, "{clip} → {tracks}", always, unpack),
         cmd!(
@@ -453,33 +462,59 @@ fn flatten_merge(e: &mut Engine, p: &Value) -> Result<Value> {
 fn unpack(e: &mut Engine, p: &Value) -> Result<Value> {
     const C: &str = "take.unpack";
     let (inst, folder) = target(e, C, p)?;
-    let s = e.session_mut();
-    let mut at = s.tracks.iter().position(|t| t.id == inst.track).ok_or_else(|| bad(C, "the track is gone"))?;
-    let source = s.tracks.get(at).cloned().ok_or_else(|| bad(C, "the track is gone"))?;
     let mut made = Vec::new();
-    for take in &folder.takes {
-        let clips: Vec<Clip> = take
-            .clips
-            .iter()
-            .map(|c| {
-                let mut clip = c.clip.clone();
-                clip.id = s.new_clip_id();
-                clip.start = inst.origin.saturating_add(c.rel).max(0);
-                clip
-            })
-            .collect();
-        let mut track = source.clone();
-        track.id = TrackId(s.alloc());
-        track.name = takes::take_track_name(s, &source.name);
-        track.playlists = vec![soundcraft_model::Playlist { name: track.name.clone(), clips }];
-        track.active_playlist = 0;
-        track.automation.clear();
-        track.mixer.record_arm = false;
-        made.push(track.id);
-        at += 1;
-        s.tracks.insert(at.min(s.tracks.len()), track);
+    for (n, take) in folder.takes.iter().enumerate() {
+        made.push(new_take_track(e.session_mut(), C, &inst, n, take_clips(&inst, take))?);
     }
     Ok(json!({"tracks": made}))
+}
+
+fn to_track(e: &mut Engine, p: &Value) -> Result<Value> {
+    const C: &str = "take.to_track";
+    let (inst, folder) = target(e, C, p)?;
+    let clips = if p.get("take").is_some() {
+        let id = take_id(C, p, &folder)?;
+        folder.take(id).map(|t| take_clips(&inst, t)).unwrap_or_default()
+    } else {
+        // The track's own regions of the folder are the comp.
+        let track = e.session().track(inst.track).ok_or_else(|| bad(C, "the track is gone"))?;
+        let mut comp: Vec<Clip> = track.clips().iter().filter(|c| inst.parts.contains(&c.id)).cloned().collect();
+        for c in &mut comp {
+            c.extensions.remove(takes::PART_KEY);
+        }
+        comp
+    };
+    Ok(json!({"track": new_take_track(e.session_mut(), C, &inst, 0, clips)?}))
+}
+
+/// The regions of `take` where the folder stands.
+fn take_clips(inst: &Instance, take: &Take) -> Vec<Clip> {
+    take.clips
+        .iter()
+        .map(|c| {
+            let mut clip = c.clip.clone();
+            clip.start = inst.origin.saturating_add(c.rel).max(0);
+            clip
+        })
+        .collect()
+}
+
+/// A track like the folder's, `below` places under it, that holds copies of `clips`.
+fn new_take_track(s: &mut Session, cmd: &str, inst: &Instance, below: usize, mut clips: Vec<Clip>) -> Result<TrackId> {
+    let at = s.tracks.iter().position(|t| t.id == inst.track).ok_or_else(|| bad(cmd, "the track is gone"))?;
+    let mut track = s.tracks.get(at).cloned().ok_or_else(|| bad(cmd, "the track is gone"))?;
+    for clip in &mut clips {
+        clip.id = s.new_clip_id();
+    }
+    track.id = TrackId(s.alloc());
+    track.name = takes::take_track_name(s, &track.name);
+    track.playlists = vec![soundcraft_model::Playlist { name: track.name.clone(), clips }];
+    track.active_playlist = 0;
+    track.automation.clear();
+    track.mixer.record_arm = false;
+    let id = track.id;
+    s.tracks.insert((at + 1 + below).min(s.tracks.len()), track);
+    Ok(id)
 }
 
 fn pack(e: &mut Engine, p: &Value) -> Result<Value> {

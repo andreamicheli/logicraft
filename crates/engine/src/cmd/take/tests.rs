@@ -275,3 +275,23 @@ fn repeating_a_comped_folder_copies_it_whole() {
     assert_eq!(heard(&e, t, &[15_000, 63_000, 80_000, 109_000, 111_000]), [0.2, 0.2, 0.6, 0.2, 0.0]);
     let _ = std::fs::remove_dir_all(d);
 }
+
+#[test]
+fn a_comp_and_a_take_each_go_to_a_new_track_and_leave_the_folder() {
+    let d = dir("send");
+    let (mut e, t) = session();
+    record(&mut e, t, 0, take_file(&d, "one", 0.2, 48_000));
+    record(&mut e, t, 0, take_file(&d, "two", 0.6, 48_000));
+    let c = clip(&mut e);
+    e.execute("comp.set", &json!({"clip": c, "take": 1, "from": 0, "to": 24_000})).unwrap();
+    let c = clip(&mut e);
+    let at = [12_000, 36_000];
+    let comp = heard(&e, t, &at);
+    let sent = e.execute("take.to_track", &json!({"clip": c})).unwrap()["track"].as_u64().unwrap();
+    assert_eq!(heard(&e, TrackId(sent), &at), comp);
+    let sent = e.execute("take.to_track", &json!({"clip": c, "take": 1})).unwrap()["track"].as_u64().unwrap();
+    assert_eq!(heard(&e, TrackId(sent), &at), [comp[0], comp[0]]);
+    assert_eq!(heard(&e, t, &at), comp);
+    folder(&mut e);
+    let _ = std::fs::remove_dir_all(d);
+}

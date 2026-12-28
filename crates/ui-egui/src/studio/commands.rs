@@ -28,6 +28,7 @@ pub(crate) fn params_doc(id: &str) -> Option<&'static str> {
             "selection or four bars when there is no range yet. Reply: {on, start, end}"
         ),
         "studio.repeat_dialog" => "{} — asks how often to repeat the selected regions, as copies or aliases, and how far apart",
+        "studio.toggle_takes" => "{} — opens or closes the take lanes of the selected folders. Reply: {open}",
         "studio.zoom_focused_track" => "{} — the selected tracks tall, or back to the height they had",
         "studio.global_row" => "{row: arrangement|markers|tempo|meter|key, visible?: bool, height?: points} — one global track",
         "studio.new_marker" => "{name?} — a marker at the playhead",
@@ -87,6 +88,7 @@ pub(crate) fn run(app: &mut SoundApp, id: &str, p: &Value) -> Option<Result<Valu
             params["at"] = json!(app.position());
             app.run("markers.add", params)
         }
+        "studio.toggle_takes" => super::takes::toggle_selected(app),
         "studio.zoom_focused_track" => super::lane_menu::zoom_focused(app),
         "studio.repeat_dialog" => super::repeat::open(app),
         "studio.tool_menu" => {

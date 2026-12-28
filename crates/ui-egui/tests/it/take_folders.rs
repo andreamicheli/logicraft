@@ -136,3 +136,29 @@ fn swiping_take_lanes_comps_and_the_edges_drag() {
     assert_eq!(hand.comp(), [(0, 1, 2), (1, 3, 1), (3, 4, 2)]);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_double_click_and_control_f_open_and_close_a_take_folder() {
+    let dir = std::env::temp_dir().join(format!("sc-ui-takes-open-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut hand = Hand::new(&dir);
+    let shown = |hand: &Hand| {
+        let s = hand.h.state().engine.session();
+        s.edit.flag(&takes::open_flag(takes::instances(s, hand.track)[0].folder))
+    };
+    let app = hand.h.state();
+    let tl = rect(app.edit_layout.timeline);
+    let row = rect(app.edit_layout.rows.iter().find(|(id, _)| *id == hand.track.0).unwrap().1);
+    let at = pos2(x_of(app.engine.session(), tl, 2 * RATE), row.center().y);
+    hand.h.hover_at(at);
+    hand.h.run_steps(2);
+    for _ in 0..2 {
+        hand.button(at, true);
+        hand.button(at, false);
+    }
+    assert!(shown(&hand), "a double-click opens the folder");
+    hand.h.key_press_modifiers(Modifiers { ctrl: true, ..Modifiers::NONE }, egui::Key::F);
+    hand.h.run_steps(3);
+    assert!(!shown(&hand), "Control-F closes it again");
+    let _ = std::fs::remove_dir_all(&dir);
+}

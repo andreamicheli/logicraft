@@ -19,6 +19,8 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Cmd+Alt+Left", "studio.start_to_playhead"),
     ("Cmd+Alt+Right", "studio.end_to_playhead"),
     ("Cmd+Alt+R", "studio.repeat_dialog"),
+    ("Ctrl+F", "studio.toggle_takes"),
+    ("Alt+F", "studio.toggle_takes"),
     ("Ctrl+Z", "studio.zoom_focused_track"),
     ("Ctrl+B", "studio.bounce_in_place"),
     ("R", "transport.record"),

@@ -585,6 +585,11 @@ fn clicked(app: &mut SoundApp, here: &At<'_>, double: bool) {
     let regions = |c: ClipId| targets(&s, track, c);
     match (here.tool, clip) {
         (ArrangeTool::Solo, _) => {}
+        // On a take folder a double-click opens and closes its take lanes.
+        (ArrangeTool::Pointer | ArrangeTool::Pencil, Some(c)) if double && soundcraft_engine::takes::instance_of(&s, c).is_some() => {
+            select(app, &whole(track, c));
+            act(app, "take.open", json!({"clip": c.0}));
+        }
         (ArrangeTool::Pointer | ArrangeTool::Pencil, Some(c)) if double => {
             select(app, &whole(track, c));
             act(app, "studio.toggle_pane", json!({"pane": "editors", "value": true}));

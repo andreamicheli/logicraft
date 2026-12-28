@@ -39,6 +39,7 @@ pub const UI_COMMANDS: &[(&str, &str, &str, Option<&str>)] = &[
     ("studio.new_tracks_dialog", "New Tracks...", "", None),
     ("studio.global_row", "Show or Size a Global Track", "", None),
     ("studio.new_marker", "New Marker at Playhead", "", None),
+    ("studio.toggle_takes", "Show or Hide the Selected Take Folders", "", None),
     ("studio.zoom_focused_track", "Zoom Focused Track", "", None),
     ("studio.repeat_dialog", "Repeat Multiple...", "", None),
     ("studio.tool_menu", "Studio Tool Menu", "", None),

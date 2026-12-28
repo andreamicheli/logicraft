@@ -58,6 +58,7 @@ brackets is reached like this:
 | Command-Left / Right | Zoom out / in along the time | `view.zoom_out`, `view.zoom_in` |
 | Command-Up / Down | Tracks lower / taller | `studio.tracks_lower`, `studio.tracks_taller` |
 | Z | Fit the selection, or everything; again: back | `studio.zoom_fit` |
+| Control-F, Option-F | Open or close the take lanes of the selected take folders | `studio.toggle_takes` |
 | Control-Z | The selected tracks tall; again: as they were | `studio.zoom_focused_track` |
 | Command-G | Snap on or off | `studio.snap` |
 | Q | Quantize the selected MIDI regions with the grid last used | `region.quantize` |
