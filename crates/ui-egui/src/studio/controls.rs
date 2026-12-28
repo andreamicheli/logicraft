@@ -107,7 +107,7 @@ pub(super) fn level_slider(ui: &mut Ui, r: Rect, id: egui::Id, db: f32, level: f
         focus_ring(p, r);
     }
     let resp = resp.on_hover_text(&said);
-    if resp.double_clicked() {
+    if resp.double_clicked() || (resp.clicked() && ui.input(|i| i.modifiers.alt)) {
         return Some(Level::Set(0.0));
     }
     if resp.dragged()

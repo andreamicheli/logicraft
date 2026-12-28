@@ -61,7 +61,8 @@ middle, and frequencies are spread by ratio.
 - One row for each lane in a pattern. A row for a control the track hasn't got (after the region moved to another track,
   or its plug-in was removed) is struck through and writes nothing. Moving a plug-in to another slot takes its rows along.
 - With the track's automation mode off the lane is written but not played; the row says so.
-- A pattern in a cell of the [Clip Grid](clip-grid.md) plays its notes and controllers there, not its automation rows.
+- A pattern in a cell of the [Clip Grid](clip-grid.md) plays its notes and controllers there, not its
+  automation rows: they are struck through and say so, and `pattern.row_add` and `pattern.get` answer with a `warning`.
 
 ## Recording steps
 

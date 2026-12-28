@@ -246,7 +246,7 @@ fn closing_the_session_or_quitting_drops_its_autosave() {
             next.run(end, json!({})).unwrap_err();
             assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1, "{end} was refused");
         }
-        next.run(end, json!({"replace": true})).unwrap();
+        next.run(end, if end == "app.quit" { json!({}) } else { json!({"replace": true}) }).unwrap();
         next.close_autosave();
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0, "{end}");
     }
@@ -390,7 +390,7 @@ fn work_recovered_by_a_command_in_the_window_can_be_recovered_again() {
         let left = leftovers(&root);
         let opened = app.run("session.recovery.open", json!({"dir": left[0].dir})).unwrap();
         assert!(opened["removed"] == true && app.engine.is_dirty(), "{opened}");
-        app.run(end, json!({"replace": true})).unwrap();
+        app.run(end, if end == "app.quit" { json!({}) } else { json!({"replace": true}) }).unwrap();
         app.close_autosave();
         drop(app);
         assert_eq!(leftovers(&root).len(), 1, "{end}");

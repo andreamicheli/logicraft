@@ -189,14 +189,14 @@ pub(super) fn add_source_audio(s: &mut Session, name: &str, audio: Arc<SourceAud
 }
 
 /// The files [`add_rendered`] wrote for the commands running on a thread.
-struct Rendered {
+struct Written {
     /// How many commands are running, one inside the other.
     running: usize,
     files: Vec<PathBuf>,
 }
 
 thread_local! {
-    static RENDERED: std::cell::RefCell<Rendered> = const { std::cell::RefCell::new(Rendered { running: 0, files: Vec::new() }) };
+    static RENDERED: std::cell::RefCell<Written> = const { std::cell::RefCell::new(Written { running: 0, files: Vec::new() }) };
 }
 
 /// Begins a command, and gives the mark to end it with ([`end_rendered`]).
@@ -229,41 +229,103 @@ pub(crate) fn end_rendered(mark: usize, failed: bool) {
 /// neither the session nor Undo holds it in memory. Shorter audio, a session never saved, and
 /// audio that can't be written there keep it in memory, for the next save to write.
 pub(crate) fn add_rendered(s: &mut Session, folder: Option<&RenderFolder>, name: &str, buf: AudioBuffer) -> SourceId {
-    #[cfg(not(target_arch = "wasm32"))]
-    if let Some(folder) = folder
-        && (buf.frames() as u64).saturating_mul(buf.num_channels() as u64) >= super::session::stream_min_samples()
-    {
+    let samples = (buf.frames() as u64).saturating_mul(buf.num_channels() as u64);
+    let place = folder.and_then(|f| RenderPlace::new(s, f, name, samples));
+    Rendered::store(place.as_ref(), buf).add(s, name)
+}
+
+/// The file audio rendered for the session is to be written to. It needs nothing of the session any more, so any thread
+/// can write it.
+#[derive(Clone)]
+pub(crate) struct RenderPlace {
+    files: LargeImport,
+    name: String,
+    /// File names, in lower case, that are not free.
+    taken: Arc<HashSet<String>>,
+}
+
+impl PartialEq for RenderPlace {
+    fn eq(&self, o: &RenderPlace) -> bool {
+        self.files.dir == o.files.dir && self.name == o.name
+    }
+}
+
+impl RenderPlace {
+    /// `None` for audio of so few `samples`, in all channels, that it is kept in memory, and where no file may be written.
+    pub(crate) fn new(s: &Session, folder: &RenderFolder, name: &str, samples: u64) -> Option<RenderPlace> {
+        if cfg!(target_arch = "wasm32") || samples < super::session::stream_min_samples() {
+            return None;
+        }
+        // The roots an agent is held to are those of this thread.
+        let dir = std::path::absolute(&folder.files.dir).ok()?;
+        let may = crate::file_access::check_write(&dir).and_then(|_| crate::file_access::check_read(&dir));
+        if let Err(why) = may {
+            log::warn!("{name} stays in memory until the session is saved: {why}");
+            return None;
+        }
         // A name the session already uses is not taken even when its file is missing: that clip
         // would come back playing this audio.
-        let used = file_names(s.sources.iter().map(|src| src.path.as_str()));
         // (most of these documents have the same sources)
-        let kept: HashSet<&str> = folder.kept.iter().flat_map(|s| s.sources.iter().map(|src| src.path.as_str())).collect();
-        let kept = file_names(kept);
-        let taken = |file: &str| {
-            let file = file.to_lowercase();
-            used.contains(&file) || kept.contains(&file)
-        };
-        match store_rendered(&folder.files, name, &buf, &taken) {
-            Ok((path, audio)) => {
-                drop(buf);
-                RENDERED.with_borrow_mut(|r| {
-                    if r.running > 0 {
-                        r.files.push(PathBuf::from(&path));
+        let used: HashSet<&str> = folder.kept.iter().map(|s| &**s).chain([s]).flat_map(|s| s.sources.iter().map(|src| src.path.as_str())).collect();
+        Some(RenderPlace { files: LargeImport { dir, ..folder.files.clone() }, name: name.to_owned(), taken: Arc::new(file_names(used)) })
+    }
+}
+
+/// Audio rendered for the session and ready to be one of its sources: in memory, or in a file that goes away again when
+/// this is dropped without [`Self::add`].
+pub(crate) struct Rendered {
+    audio: Arc<SourceAudio>,
+    #[cfg(not(target_arch = "wasm32"))]
+    file: Option<(String, Unfinished)>,
+}
+
+impl Rendered {
+    /// Slow for long audio, and works on any thread.
+    pub(crate) fn store(place: Option<&RenderPlace>, buf: AudioBuffer) -> Rendered {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Some(place) = place {
+                match store_rendered(&place.files, &place.name, &buf, &|file| place.taken.contains(&file.to_lowercase())) {
+                    Ok((path, audio)) => {
+                        let file = Unfinished(Some(PathBuf::from(&path)));
+                        return Rendered { audio, file: Some((path, file)) };
                     }
-                });
-                let id = add_source_audio(s, name, audio, Some(&path), FileFormat::Wav);
-                if let Some(src) = s.sources.last_mut() {
-                    src.unsaved = false;
+                    Err(err) => log::warn!("{} stays in memory until the session is saved: {err}", place.name),
                 }
-                return id;
             }
-            Err(err) => log::warn!("{name} stays in memory until the session is saved: {err}"),
+            Rendered { audio: Arc::new(SourceAudio::new(buf)), file: None }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            // (there are no files there)
+            let _ = place.map(|p| (&p.files, &p.name, &p.taken));
+            Rendered { audio: Arc::new(SourceAudio::new(buf)) }
         }
     }
-    #[cfg(target_arch = "wasm32")]
-    // (there are no files there)
-    let _ = folder.map(|f| (&f.files, &f.kept));
-    add_source(s, name, buf, None, FileFormat::Wav)
+
+    pub(crate) fn frames(&self) -> usize {
+        soundcraft_mix::source_frames(&self.audio)
+    }
+
+    /// Registers it as a new source of `s`.
+    pub(crate) fn add(self, s: &mut Session, name: &str) -> SourceId {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some((path, mut file)) = self.file {
+            // From here on the command that adds it answers for the file.
+            file.0 = None;
+            RENDERED.with_borrow_mut(|r| {
+                if r.running > 0 {
+                    r.files.push(PathBuf::from(&path));
+                }
+            });
+            let id = add_source_audio(s, name, self.audio, Some(&path), FileFormat::Wav);
+            if let Some(src) = s.sources.last_mut() {
+                src.unsaved = false;
+            }
+            return id;
+        }
+        add_source_audio(s, name, self.audio, None, FileFormat::Wav)
+    }
 }
 
 /// Where a render of the session goes ([`add_rendered`]).
@@ -983,13 +1045,14 @@ impl WavSink {
     }
 
     /// [`WavSink::push`] for audio of any length, a bounded chunk at a time, so the resampler
-    /// never copies (or makes) more than a chunk of it. Stops between chunks once `cancel` is set.
+    /// never copies (or makes) more than a chunk of it. Stops between chunks once `cancel` is set or the work is
+    /// stopped ([`soundcraft_dsp::watch`]).
     fn push_chunked(&mut self, audio: &[Vec<f32>], cancel: &std::sync::atomic::AtomicBool) -> std::result::Result<(), String> {
         // (smaller in tests, so a short file spills in several)
         const CHUNK: usize = if cfg!(test) { 1 << 10 } else { 1 << 16 };
         let frames = audio.iter().map(Vec::len).min().unwrap_or(0);
         for at in (0..frames).step_by(CHUNK) {
-            if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            if cancel.load(std::sync::atomic::Ordering::Relaxed) || soundcraft_dsp::watch::stopped() {
                 return Err(CANCELLED.into());
             }
             let end = (at + CHUNK).min(frames);

@@ -208,8 +208,8 @@ fn history_keeps_an_unchanged_note_and_drops_a_changed_note_without_reordering()
     let (mut h, clip) = midi_history_harness();
     click_note(&mut h, 58, 0);
     assert!(h.state_mut().run("edit.redo", json!({})).is_err());
-    // An explicit target reaches the no-op handler even when Redo is disabled.
-    assert_eq!(h.state_mut().run("edit.redo", json!({"clip":clip.0})).unwrap()["redone"], false);
+    // Any parameter, though it says nothing, reaches the no-op handler even when Redo is disabled.
+    assert_eq!(h.state_mut().run("edit.redo", json!({"clip": null})).unwrap()["redone"], false);
     assert_eq!(selected_notes(h.state(), clip), [(58, 0)]);
     let color = h.state().engine.session().track_by_name("Keys").unwrap().color;
     let changed = color.map(|component| 255 - component);

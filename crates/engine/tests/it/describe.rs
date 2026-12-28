@@ -21,7 +21,11 @@ fn a_session_is_described_by_its_sections_tracks_and_harmony() {
     run(&mut e, "markers.add", json!({"name": "Hook", "at": "5|1|000"}));
     run(&mut e, "track.new", json!({"kind": "instrument", "name": "Low", "instrument": "subtractive_synth"}));
     run(&mut e, "track.new", json!({"kind": "instrument", "name": "Snare Top"}));
-    run(&mut e, "midi.new_clip", json!({"track": "Low", "start": 0, "end": "9|1|000", "notes": [{"pitch": 33, "length_ticks": 3840}, {"pitch": 40}]}));
+    run(
+        &mut e,
+        "midi.new_clip",
+        json!({"track": "Low", "start": 0, "end": "9|1|000", "notes": [{"pitch": 33, "length_ticks": 3840}, {"pitch": 40}]}),
+    );
     run(&mut e, "midi.new_clip", json!({"track": "Snare Top", "start": "5|1|000", "end": "9|1|000", "notes": [{"pitch": 61}]}));
     let was = e.session_arc();
     let all = run(&mut e, "session.describe", json!({}));

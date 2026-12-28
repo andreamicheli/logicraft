@@ -290,7 +290,7 @@ fn regions_and_files_become_takes_without_recording() {
     assert_eq!(made["takes"].as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect::<Vec<_>>(), ["First", "Second"]);
     assert_eq!(heard(&e, t, &[5_000, 20_000, 40_000]), [0.0, 0.6, 0.2], "the last take plays where it is");
     assert!(e.session().tracks[1].clips().is_empty(), "the region went into the folder");
-    e.execute("comp.set", &json!({"clip": made["clip"], "take": 1})).unwrap();
+    e.execute("comp.set", &json!({"clip": made["clip"], "take": "First"})).unwrap();
     assert_eq!(heard(&e, t, &[20_000, 40_000]), [0.2, 0.2]);
     // One more goes into the folder that is there.
     let more = e.execute("take.add", &json!({"takes": [{"path": files[1]}], "track": "Vox", "at": 10_000})).unwrap();
@@ -302,5 +302,9 @@ fn regions_and_files_become_takes_without_recording() {
     // One alone over nothing is no folder.
     assert!(e.execute("take.add", &json!({"takes": [{"path": files[1]}], "track": "Vox", "at": 200_000})).is_err());
     assert_eq!(e.session().tracks, was.tracks);
+    // A sample more, as rounded bars have, is no stretch of its own.
+    let even = json!([{"path": files[1]}, {"path": take_file(&d, "longer", 0.4, 24_001)}, {"path": files[1]}]);
+    let made = e.execute("take.add", &json!({"takes": even, "track": "Vox", "at": 200_000})).unwrap();
+    assert_eq!(made["comp"]["segments"].as_array().map(Vec::len), Some(1), "{made}");
     let _ = std::fs::remove_dir_all(d);
 }

@@ -108,3 +108,13 @@ fn an_automation_row_shows_the_values_it_writes() {
     let cell = h.get_by_label("Volume, step 1");
     assert_eq!(cell.value().as_deref(), Some("-10.0 dB"));
 }
+
+#[test]
+fn an_automation_row_of_a_grid_cell_says_it_does_not_play() {
+    let (mut h, _) = open();
+    let cell = h.state_mut().run("grid.cell_new", json!({"track": "Lead", "scene": 1, "kind": "pattern"})).unwrap()["clip"].clone();
+    h.state_mut().run("pattern.row_add", json!({"clip": cell, "automation": "volume"})).unwrap();
+    h.state_mut().run("edit.select", json!({"clips": [cell]})).unwrap();
+    h.run_steps(4);
+    assert!(h.query_by_label_contains("Row Volume. Automation rows don't play in a Clip Grid cell").is_some());
+}

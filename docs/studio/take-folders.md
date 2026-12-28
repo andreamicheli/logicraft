@@ -34,7 +34,9 @@ take moves its material and dragging its ends trims it, leaving the comp's joins
 The folder menu also saves the comp under a name and chooses, renames, duplicates and deletes saved
 comps; **Flatten** leaves the comp as ordinary regions; **Flatten and Merge** renders it into one;
 **Unpack Takes to New Tracks** puts each take on its own track. **Pack Into Take Folder** in the
-region menu turns overlapping selected regions of one track into takes.
+region menu turns overlapping selected regions of one track into takes. **Stack as Takes** moves the
+selected regions, wherever they are, on top of the first, each as a take; `take.add` does that by
+command, with audio and MIDI files too.
 
 Moving, copying, deleting and splitting treat the folder as one region. A split makes two folders
 that are comped separately.

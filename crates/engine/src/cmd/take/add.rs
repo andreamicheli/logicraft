@@ -47,6 +47,9 @@ pub(super) fn add(e: &mut Engine, p: &Value) -> Result<Value> {
     if !keep {
         edit::remove_clips(e.session_mut(), &moved, false);
     }
+    // Regions of as many bars can be a sample apart, by where they were: no take is to stick out by that.
+    let longest = clips.iter().map(|c| c.range().len()).max().unwrap_or(0);
+    let even = clips.iter().map(|c| c.range().len()).filter(|n| longest - n <= 2).min().unwrap_or(longest);
     let mut length = 0;
     let mut added = Vec::new();
     for mut clip in clips {
@@ -55,6 +58,9 @@ pub(super) fn add(e: &mut Engine, p: &Value) -> Result<Value> {
         }
         grid::renew(e.session_mut(), &mut clip);
         clip.start = start;
+        if clip.range().len() > even {
+            clip.trim_end_to(start.saturating_add(even));
+        }
         length = length.max(clip.range().len());
         added.push(vec![clip]);
     }

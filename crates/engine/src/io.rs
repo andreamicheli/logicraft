@@ -34,8 +34,12 @@ mod strip;
 
 use bundle::BundleLimits;
 pub use bundle::{BUNDLE_EXTENSION, open_session_bytes, session_bundle};
-pub(crate) use import::RenderFolder;
 use import::soundtrack_name;
+/// Adds audio that is at the session's rate to the session, as a source a save writes.
+pub(crate) fn add_audio(s: &mut Session, name: &str, buf: AudioBuffer) -> SourceId {
+    import::add_source_audio(s, name, std::sync::Arc::new(soundcraft_model::SourceAudio::new(buf)), None, FileFormat::Wav)
+}
+
 pub use import::{
     DecodedImport, ImportTo, LargeImport, PreparedMovie, add_source, decode_import, decode_import_into, frames_on_disk, import_audio_bytes,
     load_sampler_bytes, prepare_movie, relink_videos,
@@ -43,6 +47,7 @@ pub use import::{
 #[cfg(test)]
 pub(crate) use import::{ImportLimit, WHOLE_READS};
 pub(crate) use import::{MAX_IMPORT_SAMPLES, Placed, at_rate, new_track_format, place_buffer, place_decoded, stamp_at_rate};
+pub(crate) use import::{RenderFolder, RenderPlace, Rendered};
 #[cfg(any(unix, windows))]
 pub use import::{decode_into, decode_link};
 pub use midi::{export_midi, import_midi_bytes};

@@ -61,9 +61,40 @@ fn made_from(s: &Session, t: &Track) -> Value {
     let mut extensions = t.extensions.clone();
     extensions.remove(soundcraft_model::FREEZE_EXTENSION);
     let m = &t.mixer;
-    let tempo = t.instrument.is_some().then_some(&s.tempo);
+    // Warp renders its regions anew after a change of tempo, and an instrument plays by it.
+    let warped = t.clips().iter().any(|c| c.extensions.contains_key(crate::warp::KEY));
+    let tempo = (t.instrument.is_some() || warped).then_some(&s.tempo);
+    // Clip Effects, the MIDI offset and the MIDI real-time properties are kept beside the clips.
+    let settings: Vec<_> = s.edit.values.iter().filter(|(key, _)| plays_into(key, t)).collect();
+    // Cells of the Clip Grid are not in the render, so none may come to a frozen track.
+    let cells: Vec<_> = soundcraft_mix::cells(t).map(|(c, _)| c.id).collect();
     let render = t.freeze().is_some_and(|f| s.source(f.source).is_some());
-    json!([clips, curves, extensions, t.instrument, m.inserts, m.trim_db, m.phase_invert, m.record_arm, m.input_monitor, t.format, tempo, render])
+    json!([
+        clips,
+        cells,
+        settings,
+        curves,
+        extensions,
+        t.instrument,
+        m.inserts,
+        m.trim_db,
+        m.phase_invert,
+        m.record_arm,
+        m.input_monitor,
+        t.format,
+        tempo,
+        render
+    ])
+}
+
+/// Whether the edit value called `key` is a setting of the sound of `t`.
+fn plays_into(key: &str, t: &Track) -> bool {
+    let ends = |rest: &str, id: u64| rest.split('.').any(|part| part.parse() == Ok(id));
+    if let Some(rest) = key.strip_prefix("clip_fx.") {
+        return t.clips().iter().any(|c| ends(rest, c.id.0));
+    }
+    let of_track = key.strip_prefix("midi.offset.").or_else(|| key.strip_prefix("rtp."));
+    of_track.is_some_and(|rest| rest.split('.').next().and_then(|id| id.parse().ok()) == Some(t.id.0))
 }
 
 /// Refuses a change to what a track that stays frozen was rendered from.
@@ -124,5 +155,36 @@ mod tests {
         e.execute("edit.undo", &json!({})).unwrap();
         assert!(e.session().track(t).unwrap().freeze().is_none());
         assert!(close(&live, &bounce(&e)));
+    }
+
+    fn refused(e: &mut Engine, id: &str, params: Value) {
+        let held = e.session_arc();
+        let message = e.execute(id, &params).unwrap_err().to_string();
+        assert!(message.contains("is frozen. Unfreeze it first."), "{id}: {message}");
+        assert_eq!(e.session(), &*held, "{id} changed something");
+    }
+
+    /// The edits that reach a track's sound without touching its plugins.
+    #[test]
+    fn edits_kept_beside_the_regions_are_refused_on_a_frozen_track_too() {
+        let mut e = crate::demo::demo_engine();
+        let track = |e: &Engine, name: &str| e.session().track_by_name(name).unwrap().id;
+        let (bass, keys) = (track(&e, "Bass"), track(&e, "Keys"));
+        e.execute("warp.track", &json!({"tracks": [bass.0], "on": true})).unwrap();
+        let clip = |e: &Engine, t| e.session().track(t).unwrap().clips()[0].id.0;
+        let (audio, midi) = (clip(&e, bass), clip(&e, keys));
+        e.execute("track.freeze", &json!({"tracks": [bass.0, keys.0], "value": true})).unwrap();
+
+        // Warp would render the region anew at another tempo.
+        refused(&mut e, "event.tempo", json!({"bpm": 90.0}));
+        refused(&mut e, "clip.effects_set", json!({"clips": [audio], "params": {"gain": 6.0}}));
+        refused(&mut e, "region.set_params", json!({"clips": [midi], "transpose": 5}));
+        refused(&mut e, "grid.cell_new", json!({"track": keys.0, "scene": 1}));
+
+        // And a track with cells doesn't freeze: they would fall silent.
+        let pad = track(&e, "Lead");
+        e.execute("grid.cell_new", &json!({"track": pad.0, "scene": 1})).unwrap();
+        let message = e.execute("track.freeze", &json!({"tracks": [pad.0], "value": true})).unwrap_err().to_string();
+        assert!(message.contains("Clip Grid"), "{message}");
     }
 }

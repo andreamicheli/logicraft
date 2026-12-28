@@ -28,6 +28,8 @@ pub enum PatchKind {
     Instrument,
     Audio,
     Aux,
+    /// A summing stack with its tracks.
+    Stack,
 }
 
 impl PatchKind {
@@ -36,6 +38,7 @@ impl PatchKind {
             Self::Instrument => "instrument",
             Self::Audio => "audio",
             Self::Aux => "aux",
+            Self::Stack => "stack",
         }
     }
 
@@ -43,6 +46,8 @@ impl PatchKind {
     /// that carries audio; an instrument needs an instrument track.
     pub fn fits(self, kind: TrackKind) -> bool {
         match self {
+            // A stack is always loaded as tracks of its own.
+            Self::Stack => false,
             Self::Instrument => kind == TrackKind::Instrument,
             Self::Audio | Self::Aux => matches!(kind, TrackKind::Audio | TrackKind::Aux | TrackKind::Instrument | TrackKind::Master),
         }
@@ -59,6 +64,9 @@ pub struct PatchPlugin {
     /// The saved state of a third-party plugin, base64.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
+    /// The audio it plays, a file of the library's audio folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -95,6 +103,14 @@ pub struct Patch {
     /// The track's own Quick Controls, when it has any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub controls: Option<Value>,
+    /// A Sampler's zones and slices, and which library file each of their sources is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sampler: Option<Value>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub zone_audio: BTreeMap<String, String>,
+    /// The tracks of a stack.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<Patch>,
 }
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -117,7 +133,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "List Patch Settings",
             [],
             None,
-            "{name} — all that a patch sets, without loading it → {name, category, kind, instrument: null or a plugin's parameters as in mix.plugin_params, with the patch's values, midi_effects: as in midifx.get, inserts: [{slot, bypass, ..those of the plugin}], sends: [{bus, level_db, pan, pre_fader}], knobs: as in controls.get, notes: what is not available here}",
+            "{name} — all that a patch sets, without loading it → {name, category, kind, instrument: null or a plugin's parameters as in mix.plugin_params, with the patch's values, midi_effects: as in midifx.get, inserts: [{slot, bypass, ..those of the plugin}], sends: [{bus, level_db, pan, pre_fader}], knobs: as in controls.get, tracks: of a stack, each in the same form, notes: what is not available here}",
             always,
             params
         ),
@@ -140,7 +156,16 @@ pub fn specs() -> Vec<CommandSpec> {
             save
         ),
         cmd!("patch.rename", "Rename Patch", [], None, "{name, to?, category?} — renames or re-files a user patch", always, rename),
-        cmd!("patch.delete", "Delete Patch", [], None, "{name} — deletes a user patch's file", always, delete),
+        cmd!("patch.delete", "Delete Patch", [], None, "{name} — deletes a user patch's file, and audio no other patch plays", always, delete),
+        cmd!(
+            "patch.favorite",
+            "Favorite Patch",
+            [],
+            None,
+            "{name, value?: bool (default: switches)} → {name, favorite} — kept in the settings folder",
+            always,
+            favorite
+        ),
     ]
 }
 
@@ -194,7 +219,11 @@ fn find(e: &Engine, cmd: &str, name: &str) -> Result<(Patch, Option<PathBuf>)> {
 fn list(e: &mut Engine, p: &Value) -> Result<Value> {
     let query = str_param(p, "query").unwrap_or_default().trim().to_lowercase();
     let category = str_param(p, "category");
-    let entry = |patch: &Patch, source: &str| json!({"name": patch.name, "category": patch.category, "kind": patch.kind.name(), "source": source});
+    let favorites = favorites(e);
+    let entry = |patch: &Patch, source: &str| {
+        let favorite = favorites.iter().any(|f| f.eq_ignore_ascii_case(&patch.name));
+        json!({"name": patch.name, "category": patch.category, "kind": patch.kind.name(), "source": source, "favorite": favorite})
+    };
     let wanted = |patch: &Patch| {
         category.is_none_or(|c| patch.category.eq_ignore_ascii_case(c))
             && (patch.name.to_lowercase().contains(&query) || patch.category.to_lowercase().contains(&query))
@@ -243,6 +272,13 @@ pub(super) fn try_patch(e: &Engine, cmd: &str, name: &str) -> Result<((Engine, T
         PatchKind::Instrument => TrackKind::Instrument,
         PatchKind::Audio => TrackKind::Audio,
         PatchKind::Aux => TrackKind::Aux,
+        PatchKind::Stack => {
+            let mut tried = Engine::new(s);
+            let made = load_stack(&mut tried, &patch)?;
+            let track = made["track"].as_u64().map(TrackId).ok_or_else(|| bad(cmd, "no stack was made"))?;
+            let notes = made["notes"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
+            return Ok(((tried, track), patch, notes));
+        }
     };
     let track = s.add_track(kind, ChannelFormat::Stereo, None);
     let mut tried = Engine::new(s);
@@ -254,9 +290,24 @@ pub(super) fn try_patch(e: &Engine, cmd: &str, name: &str) -> Result<((Engine, T
 fn params(e: &mut Engine, p: &Value) -> Result<Value> {
     const CMD: &str = "patch.params";
     let ((mut tried, track), patch, notes) = try_patch(e, CMD, name_of(p, CMD)?)?;
+    let mut all = params_on(&mut tried, track, &patch)?;
+    if patch.kind == PatchKind::Stack {
+        // The members' tracks are in the order of the patch.
+        let ids: Vec<TrackId> = tried.session().tracks.iter().map(|t| t.id).filter(|id| *id != track).collect();
+        let members = patch.members.iter().filter(|m| m.kind != PatchKind::Stack);
+        let members = ids.into_iter().zip(members).map(|(id, member)| params_on(&mut tried, id, member));
+        all["tracks"] = json!(members.collect::<Result<Vec<_>>>()?);
+    }
+    all["notes"] = json!(notes);
+    Ok(all)
+}
+
+/// What `patch` set on `track`.
+fn params_on(tried: &mut Engine, track: TrackId, patch: &Patch) -> Result<Value> {
     let knobs = tried.execute("controls.get", &json!({"track": track}))?;
-    let effects = tried.execute("midifx.get", &json!({"track": track}))?;
-    let t = tried.session().track(track).ok_or_else(|| bad(CMD, "no track"))?;
+    // Only a track that plays notes has them.
+    let effects = if patch.kind == PatchKind::Instrument { tried.execute("midifx.get", &json!({"track": track}))? } else { json!({"effects": []}) };
+    let t = tried.session().track(track).ok_or_else(|| bad("patch.params", "no track"))?;
     let inserts = t.mixer.inserts.iter().enumerate().filter_map(|(slot, x)| {
         let x = x.as_ref()?;
         let mut all = super::plugin_params::all_of(x)?;
@@ -273,7 +324,6 @@ fn params(e: &mut Engine, p: &Value) -> Result<Value> {
         "inserts": inserts.collect::<Vec<_>>(),
         "sends": sends.collect::<Vec<_>>(),
         "knobs": knobs["knobs"],
-        "notes": notes,
     }))
 }
 
@@ -295,6 +345,7 @@ fn load(e: &mut Engine, p: &Value) -> Result<Value> {
                 PatchKind::Instrument => (TrackKind::Instrument, ChannelFormat::Stereo),
                 PatchKind::Audio => (TrackKind::Audio, ChannelFormat::Mono),
                 PatchKind::Aux => (TrackKind::Aux, ChannelFormat::Stereo),
+                PatchKind::Stack => return load_stack(e, &patch),
             };
             let s = e.session_mut();
             let id = s.add_track(kind, format, Some(&patch.name));
@@ -325,6 +376,7 @@ fn insert_of(x: &PatchPlugin, notes: &mut Vec<String>) -> Option<Insert> {
     }
     insert.bypass = x.bypass;
     insert.state.clone_from(&x.state);
+    // Its audio is brought in by `patch_audio::restore`.
     Some(insert)
 }
 
@@ -337,6 +389,7 @@ fn apply(e: &mut Engine, t: TrackId, patch: &Patch, notes: &mut Vec<String>) -> 
     if patch.kind == PatchKind::Instrument {
         tr.instrument = instrument;
         tr.extensions.remove(soundcraft_mix::MIDI_FX_KEY);
+        tr.extensions.remove(soundcraft_model::SAMPLER_KEY);
     }
     let slots = tr.mixer.inserts.len().max(inserts.len());
     tr.mixer.inserts = inserts;
@@ -354,6 +407,8 @@ fn apply(e: &mut Engine, t: TrackId, patch: &Patch, notes: &mut Vec<String>) -> 
         Some(icon) => _ = tr.extensions.insert(TRACK_ICON_KEY.into(), json!(icon)),
         None => _ = tr.extensions.remove(TRACK_ICON_KEY),
     }
+    let dir = e.settings_dir.as_ref().map(|d| d.join(FOLDER));
+    super::patch_audio::restore(e.session_mut(), t, dir.as_deref(), patch, notes);
     if patch.kind == PatchKind::Instrument {
         for fx in &patch.midi_effects {
             let mut add = fx.clone();
@@ -404,22 +459,20 @@ fn send_of(s: &mut Session, x: &PatchSend, from: TrackId, notes: &mut Vec<String
 }
 
 fn plugin_of(x: &Insert) -> PatchPlugin {
-    PatchPlugin { plugin: x.plugin.clone(), params: x.params.clone(), bypass: x.bypass, state: x.state.clone() }
+    PatchPlugin { plugin: x.plugin.clone(), params: x.params.clone(), bypass: x.bypass, state: x.state.clone(), sample: None }
 }
 
 /// The sound of track `t` as a patch.
-fn capture(s: &Session, t: TrackId, name: &str, category: &str, notes: &mut Vec<String>) -> Result<Patch> {
+fn capture(s: &Session, t: TrackId, name: &str, category: &str) -> Result<Patch> {
     const CMD: &str = "patch.save";
     let tr = s.track(t).ok_or_else(|| bad(CMD, "no such track"))?;
     let kind = match tr.kind {
         TrackKind::Instrument => PatchKind::Instrument,
         TrackKind::Audio => PatchKind::Audio,
         TrackKind::Aux | TrackKind::Master => PatchKind::Aux,
+        TrackKind::Folder if !soundcraft_mix::is_folder_stack(tr) => PatchKind::Stack,
         _ => return Err(bad(CMD, format!("`{}` has no sound of its own to save", tr.name))),
     };
-    if tr.instrument.iter().chain(tr.mixer.inserts.iter().flatten()).any(|i| i.sample.is_some()) {
-        notes.push("audio played by a plug-in belongs to this session and is not in the patch".into());
-    }
     let mut inserts: Vec<Option<PatchPlugin>> = tr.mixer.inserts.iter().map(|x| x.as_ref().map(plugin_of)).collect();
     while inserts.last().is_some_and(Option::is_none) {
         inserts.pop();
@@ -443,7 +496,62 @@ fn capture(s: &Session, t: TrackId, name: &str, category: &str, notes: &mut Vec<
         inserts,
         sends: sends.collect(),
         controls: tr.extensions.get(CONTROLS_KEY).cloned(),
+        sampler: None,
+        zone_audio: BTreeMap::new(),
+        members: Vec::new(),
     })
+}
+
+/// The stack of track `t` as a patch: its own strip, and each track directly in it that has a sound.
+fn capture_stack(e: &Engine, t: TrackId, name: &str, category: &str, dir: &std::path::Path, notes: &mut Vec<String>) -> Result<Patch> {
+    let s = e.session();
+    let mut patch = capture(s, t, name, category)?;
+    super::patch_audio::capture(s, t, dir, &mut patch, notes)?;
+    if patch.kind != PatchKind::Stack {
+        return Ok(patch);
+    }
+    for member in s.tracks.iter().filter(|x| x.folder == Some(t)) {
+        let Ok(mut held) = capture(s, member.id, &member.name, category) else {
+            notes.push(format!("`{}` has no sound of its own and is not in the patch", member.name));
+            continue;
+        };
+        if held.kind == PatchKind::Stack {
+            notes.push(format!("`{}` is a stack inside the stack and is not in the patch", member.name));
+            continue;
+        }
+        super::patch_audio::capture(s, member.id, dir, &mut held, notes)?;
+        patch.members.push(held);
+    }
+    if patch.members.is_empty() {
+        return Err(bad("patch.save", "the stack has no tracks with a sound to save"));
+    }
+    Ok(patch)
+}
+
+/// Makes a stack patch's tracks, stacks them and gives the stack its own strip.
+fn load_stack(e: &mut Engine, patch: &Patch) -> Result<Value> {
+    const CMD: &str = "patch.load";
+    let mut notes = Vec::new();
+    let mut members = Vec::new();
+    for member in patch.members.iter().take(MAX_MEMBERS) {
+        let (kind, format) = match member.kind {
+            PatchKind::Instrument => (TrackKind::Instrument, ChannelFormat::Stereo),
+            PatchKind::Audio => (TrackKind::Audio, ChannelFormat::Mono),
+            PatchKind::Aux => (TrackKind::Aux, ChannelFormat::Stereo),
+            PatchKind::Stack => continue,
+        };
+        let id = e.session_mut().add_track(kind, format, Some(&member.name));
+        apply(e, id, member, &mut notes)?;
+        members.push(id.0);
+    }
+    if members.is_empty() {
+        return Err(bad(CMD, "the stack patch has no tracks"));
+    }
+    let made = super::track::move_to_folder(e, &json!({"tracks": members, "name": patch.name}))?;
+    let folder = made["folder"].as_u64().map(TrackId).ok_or_else(|| bad(CMD, "no stack was made"))?;
+    apply(e, folder, patch, &mut notes)?;
+    e.session_mut().edit.selected_tracks = vec![folder];
+    Ok(json!({"track": folder, "notes": notes}))
 }
 
 fn category_of<'a>(p: &'a Value, cmd: &str) -> Result<Option<&'a str>> {
@@ -481,8 +589,10 @@ fn save(e: &mut Engine, p: &Value) -> Result<Value> {
     let existing = user_patches(e).into_iter().find(|(x, _)| x.name.eq_ignore_ascii_case(name)).map(|(_, f)| f);
     free(e, CMD, name, existing.as_ref().filter(|_| overwrite))?;
     let mut notes = Vec::new();
-    let patch = capture(e.session(), t, name, category, &mut notes)?;
+    // Refused before anything is made for a track that has no sound.
+    capture(e.session(), t, name, category)?;
     io::make_dir(&dir)?;
+    let patch = capture_stack(e, t, name, category, &dir, &mut notes)?;
     let file = match existing {
         Some(f) => f,
         None => dir.join(format!("{name}.json")),
@@ -529,7 +639,38 @@ fn delete(e: &mut Engine, p: &Value) -> Result<Value> {
     const CMD: &str = "patch.delete";
     let (patch, file) = own(e, CMD, name_of(p, CMD)?)?;
     io::remove_file(&file)?;
+    if let Ok(dir) = folder(e, CMD) {
+        let left: Vec<Patch> = user_patches(e).into_iter().map(|(p, _)| p).collect();
+        super::patch_audio::sweep(&dir, &left);
+    }
     Ok(json!({"deleted": patch.name}))
+}
+
+/// The names marked as favorites.
+const FAVORITES: &str = "favorites.json";
+const MAX_MEMBERS: usize = 64;
+
+fn favorites(e: &Engine) -> Vec<String> {
+    let Some(file) = e.settings_dir.as_ref().map(|d| d.join(FOLDER).join(FAVORITES)) else { return Vec::new() };
+    let bytes = io::read_file_capped(&file, MAX_BYTES).unwrap_or_default();
+    serde_json::from_slice(&bytes).unwrap_or_default()
+}
+
+fn favorite(e: &mut Engine, p: &Value) -> Result<Value> {
+    const CMD: &str = "patch.favorite";
+    let (patch, _) = find(e, CMD, name_of(p, CMD)?)?;
+    let dir = folder(e, CMD)?;
+    let mut names = favorites(e);
+    let was = names.iter().any(|n| n.eq_ignore_ascii_case(&patch.name));
+    let on = p.get("value").and_then(Value::as_bool).unwrap_or(!was);
+    names.retain(|n| !n.eq_ignore_ascii_case(&patch.name));
+    if on {
+        names.push(patch.name.clone());
+    }
+    io::make_dir(&dir)?;
+    let bytes = serde_json::to_vec_pretty(&names).map_err(|err| bad(CMD, err.to_string()))?;
+    io::write_file_replacing(&dir.join(FAVORITES).to_string_lossy(), &bytes)?;
+    Ok(json!({"name": patch.name, "favorite": on}))
 }
 
 #[cfg(test)]

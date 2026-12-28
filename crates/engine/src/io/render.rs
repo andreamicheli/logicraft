@@ -357,6 +357,12 @@ pub fn freeze_track(e: &mut Engine, t: TrackId) -> Result<()> {
     if !sounds || tr.inactive {
         return Err(refuse(format!("`{}` can't be frozen: only active audio and instrument tracks can", tr.name)));
     }
+    if soundcraft_mix::cells(tr).next().is_some() {
+        return Err(refuse(format!(
+            "`{}` has Clip Grid cells, which a frozen track can't play. Clear them, or move them to the tracks first",
+            tr.name
+        )));
+    }
     if tr.mixer.record_arm || tr.mixer.input_monitor {
         return Err(refuse(format!("`{}` is record-enabled or monitoring its input; turn that off to freeze it", tr.name)));
     }
@@ -370,7 +376,7 @@ pub fn freeze_track(e: &mut Engine, t: TrackId) -> Result<()> {
     let range = Range::new(0, last);
     refuse_missing_audio(s, ID_FREEZE, t, range)?;
     let samples = tr.mixer.inserts.iter().flatten().filter(|i| i.active && !i.bypass).chain(&tr.instrument).filter_map(|i| i.sample);
-    if samples.into_iter().any(|sample| s.pool.get(sample).is_none()) {
+    if samples.chain(soundcraft_model::sampler_sources(tr)).any(|sample| s.pool.get(sample).is_none()) {
         return Err(refuse(format!("a sample is unavailable for a plug-in on `{}`", tr.name)));
     }
     let mut slots = Vec::new();

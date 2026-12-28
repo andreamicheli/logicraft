@@ -31,7 +31,7 @@ pub fn specs() -> Vec<CommandSpec> {
             |s, t, v| set_grouped(s, t, "mute", |tr| tr.mixer.mute = v),
             |tr| tr.mixer.mute
         )),
-        cmd!("mix.solo", "Solo", [], Some("Shift+S"), "{tracks?, value?: bool, exclusive?: bool}", has_selection, solo),
+        cmd!("mix.solo", "Solo", [], Some("Shift+S"), "{tracks?, value?: bool, exclusive?: bool, follow_groups?: true}", has_selection, solo),
         cmd!("mix.solo_safe", "Solo Safe", [], None, "{tracks?, value?: bool}", has_selection, |e, p| toggle(
             e,
             p,
@@ -755,6 +755,7 @@ fn pan(e: &mut Engine, p: &Value) -> Result<Value> {
 fn solo(e: &mut Engine, p: &Value) -> Result<Value> {
     let tracks = tracks_required(e, "mix.solo", p)?;
     let exclusive = bool_or(p, "exclusive", e.session().edit.solo_mode.contains("xor"));
+    let follow_groups = p.get("follow_groups").is_none() || super::flag_param(p, "mix.solo", "follow_groups")?;
     let s = e.session_mut();
     let v = p.get("value").and_then(Value::as_bool).unwrap_or_else(|| !tracks.iter().all(|t| s.track(*t).is_some_and(|tr| tr.mixer.solo)));
     if exclusive && v {
@@ -763,7 +764,11 @@ fn solo(e: &mut Engine, p: &Value) -> Result<Value> {
         }
     }
     for t in &tracks {
-        set_grouped(s, *t, "solo", |tr| tr.mixer.solo = v);
+        if follow_groups {
+            set_grouped(s, *t, "solo", |tr| tr.mixer.solo = v);
+        } else if let Some(tr) = s.track_mut(*t) {
+            tr.mixer.solo = v;
+        }
     }
     Ok(json!({"value": v}))
 }

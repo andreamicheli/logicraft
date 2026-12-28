@@ -122,6 +122,8 @@ pub(crate) fn record_input_click(app: &mut SoundApp, track: TrackId, mods: Modif
     };
     // A refusal is on the status line already.
     let _ = match tracks {
+        // Groups have no say in Record Safe.
+        Some(tracks) if cmd == "mix.record_safe" => app.run(cmd, json!({"tracks": tracks, "value": !lit})),
         Some(tracks) => app.run(cmd, json!({"tracks": tracks, "value": !lit, "follow_groups": false})),
         None => app.run(cmd, json!({"track": track.0})),
     };

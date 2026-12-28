@@ -136,11 +136,11 @@ fn section(s: &Session, x: &Section) -> Value {
     })
 }
 
-/// The pitch classes the regions' notes use, the longest heard first. Drums are none.
+/// The pitch classes the regions' notes use, the longest heard first. Drums and slices have none.
 fn pitch_classes(s: &Session) -> Vec<&'static str> {
     const NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
     let mut heard = [0_i64; 12];
-    for t in s.tracks.iter().filter(|t| role(t).0 != Some("drums")) {
+    for t in s.tracks.iter().filter(|t| role(t).0 != Some("drums") && !slices(t)) {
         for c in t.clips().iter().filter(|c| !c.muted) {
             let ClipContent::Midi { sequence } = &c.content else { continue };
             for n in &sequence.notes {
@@ -165,8 +165,9 @@ fn track(s: &Session, t: &Track) -> Value {
     let mut bars = std::collections::BTreeSet::new();
     let mut notes: Option<(usize, u8, u8)> = None;
     for c in &clips {
-        let last = s.tempo.samples_to_ticks(c.end().saturating_sub(1), s.sample_rate);
-        let first = s.tempo.samples_to_ticks(c.start, s.sample_rate);
+        // A region that starts on a bar can start a sample before it, as samples are whole.
+        let first = s.tempo.samples_to_ticks(c.start.saturating_add(2), s.sample_rate);
+        let last = s.tempo.samples_to_ticks(c.end().saturating_sub(2), s.sample_rate).max(first);
         bars.extend(s.tempo.bar_beat_at_tick(first).bar..=s.tempo.bar_beat_at_tick(last).bar);
         if let ClipContent::Midi { sequence } = &c.content {
             for n in &sequence.notes {
@@ -206,6 +207,11 @@ fn lane(p: &AutoParam) -> String {
     soundcraft_model::auto_param_label(p)
 }
 
+/// Whether the track's notes choose slices of a sample, and so aren't pitches.
+fn slices(t: &Track) -> bool {
+    t.instrument.as_ref().is_some_and(|i| i.plugin == "sampler") && !soundcraft_model::SamplerProgram::of(&t.extensions).slices.is_empty()
+}
+
 /// What a track is there for, as far as its name, icon, instrument, notes or kind tell, and which of them did.
 fn role(t: &Track) -> (Option<&'static str>, Option<&'static str>) {
     const WORDS: [(&str, &[&str]); 9] = [
@@ -242,7 +248,7 @@ fn role(t: &Track) -> (Option<&'static str>, Option<&'static str>) {
         ClipContent::Midi { sequence } => sequence.notes.iter().map(|n| n.pitch).max(),
         _ => None,
     });
-    if highest.max().is_some_and(|pitch| pitch < 52) {
+    if !slices(t) && highest.max().is_some_and(|pitch| pitch < 52) {
         return (Some("bass"), Some("notes"));
     }
     match t.kind {

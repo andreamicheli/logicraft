@@ -1,5 +1,5 @@
-//! The Automation Select tool: a rubber band picks points of one line, and they are moved,
-//! nudged or deleted together. Every edit is one `arrange.automation`.
+//! Picked automation points: the Automation Select tool's rubber band picks points of one line, or the Pointer's with
+//! Shift, and they are moved, nudged or deleted together. Every edit is one `arrange.automation`.
 
 use super::automation::{Change, Edit, Grab, Line};
 use super::tools::ArrangeTool;
@@ -7,6 +7,7 @@ use crate::SoundApp;
 use crate::edit_window::{auto_y, lane_range, x_of};
 use crate::theme::Tokens;
 use egui::{Key, Modifiers, Painter, Pos2, Rect, Stroke, pos2};
+use serde_json::json;
 use soundcraft_model::{AutomationPoint, Session, Track};
 use soundcraft_time::{MAX_POSITION, Samples};
 
@@ -31,9 +32,30 @@ fn picked_on(app: &SoundApp, line: &Line) -> Vec<Samples> {
     app.ui.studio.picked.as_ref().filter(|p| p.on(line)).map_or_else(Vec::new, |p| p.at.clone())
 }
 
-fn pick(app: &mut SoundApp, line: &Line, mut at: Vec<Samples>) {
+/// Whether some points of `line` are picked.
+pub(super) fn any_on(app: &SoundApp, line: &Line) -> bool {
+    !picked_on(app, line).is_empty()
+}
+
+/// Whether a press on `grab` with the Pointer is for picking, as all of them are with the Automation Select tool: with
+/// Shift, or on a point that is picked.
+pub(super) fn takes(app: &SoundApp, tool: ArrangeTool, line: &Line, grab: &Grab, add: bool) -> bool {
+    let on_picked = |at: &Samples| picked_on(app, line).contains(at);
+    tool == ArrangeTool::AutomationSelect || tool == ArrangeTool::Pointer && (add || matches!(grab, Grab::Point(at) if on_picked(at)))
+}
+
+/// The points that were moved together are still the picked ones, where they are now.
+pub(super) fn landed(app: &mut SoundApp, line: &Line, to: Vec<Samples>) {
+    pick(app, line, to);
+}
+
+pub(super) fn pick(app: &mut SoundApp, line: &Line, mut at: Vec<Samples>) {
     at.sort_unstable();
     at.dedup();
+    // Points and regions are not selected together, so Delete always means one of them.
+    if !at.is_empty() && !app.engine.session().edit.selected_clips.is_empty() {
+        let _ = app.run("edit.select", json!({"tracks": [line.track.0], "clips": []}));
+    }
     app.ui.studio.picked = (!at.is_empty()).then(|| Picked { line: line.clone(), at });
 }
 
@@ -59,7 +81,7 @@ pub(super) fn begin(app: &mut SoundApp, line: &Line, grab: &Grab, add: bool) -> 
                 pick(app, line, at.clone());
             }
             at.sort_unstable();
-            Edit::Picked { from: at, grabbed: *point, slid: false }
+            Edit::Picked { to: at.clone(), from: at, grabbed: *point, slid: false }
         }
         _ => Edit::Band { kept: if add { at } else { Vec::new() } },
     }
@@ -138,10 +160,41 @@ fn commit(app: &mut SoundApp, line: &Line, change: &Change) -> bool {
     }
 }
 
-/// The keys of the tool: Delete removes the picked points, Up and Down move them (Shift by more),
-/// Escape lets them go, and Command-A picks every point of the selected track's line.
+/// Whether the keys go to the picked points. With the Pointer they do while no region is selected and nothing else has them.
+fn has_keys(app: &SoundApp, ctx: &egui::Context, s: &Session) -> bool {
+    match app.ui.studio.tool {
+        ArrangeTool::AutomationSelect => true,
+        ArrangeTool::Pointer => {
+            let shown = |p: &Picked| {
+                let main = s.track(p.line.track).and_then(crate::edit_window::shown_automation);
+                let extra = || soundcraft_engine::arrange::open_lanes(s, p.line.track).contains(&crate::edit_window::automation_id(&p.line.param));
+                main.is_some_and(|m| m == p.line.param || extra())
+            };
+            app.ui.studio.picked.as_ref().is_some_and(shown)
+                && s.edit.selected_clips.is_empty()
+                && !super::piano_roll::pressed_last(app)
+                && ctx.memory(|m| m.focused()).is_none_or(|id| id == crate::framework::session_view_id(true))
+        }
+        _ => false,
+    }
+}
+
+/// Delete the picked points in one step.
+pub(super) fn delete(app: &mut SoundApp) {
+    let s = app.engine.session_arc();
+    let Some(picked) = app.ui.studio.picked.clone() else { return };
+    let (Some(&start), Some(&end)) = (picked.at.first(), picked.at.last()) else { return };
+    let stay = points(&s, &picked.line).iter().filter(|p| (start..=end).contains(&p.at) && !picked.at.contains(&p.at));
+    let change = Change { start, end, points: stay.map(|p| (p.at, p.value)).collect() };
+    if commit(app, &picked.line, &change) {
+        app.ui.studio.picked = None;
+    }
+}
+
+/// The keys of the picked points: Delete removes the picked points, Up and Down move them (Shift by more),
+/// Escape lets them go, and with the tool Command-A picks every point of the selected track's line.
 pub(crate) fn keys(app: &mut SoundApp, ctx: &egui::Context) {
-    if !crate::studio::on(app) || app.ui.studio.tool != ArrangeTool::AutomationSelect || ctx.text_edit_focused() {
+    if !crate::studio::on(app) || ctx.text_edit_focused() {
         return;
     }
     if app.dialogs.open.is_some() {
@@ -149,7 +202,10 @@ pub(crate) fn keys(app: &mut SoundApp, ctx: &egui::Context) {
     }
     let pressed = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
     let s = app.engine.session_arc();
-    if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::A)) {
+    if !has_keys(app, ctx, &s) {
+        return;
+    }
+    if app.ui.studio.tool == ArrangeTool::AutomationSelect && ctx.input(|i| i.modifiers.command && i.key_pressed(Key::A)) {
         let line = s.edit.selected_tracks.iter().find_map(|t| {
             let track = s.track(*t)?;
             Some(Line { track: track.id, param: crate::edit_window::shown_automation(track)? })
@@ -164,14 +220,13 @@ pub(crate) fn keys(app: &mut SoundApp, ctx: &egui::Context) {
     let Some(mut picked) = app.ui.studio.picked.clone() else { return };
     // Points edited away elsewhere are no longer picked.
     picked.at.retain(|at| points(&s, &picked.line).iter().any(|p| p.at == *at));
-    let (Some(&first), Some(&last)) = (picked.at.first(), picked.at.last()) else { return };
+    if picked.at.is_empty() {
+        return;
+    }
     let Some(track) = s.track(picked.line.track) else { return };
     if pressed(Modifiers::NONE, Key::Delete) || pressed(Modifiers::NONE, Key::Backspace) {
-        let stay = points(&s, &picked.line).iter().filter(|p| (first..=last).contains(&p.at) && !picked.at.contains(&p.at));
-        let change = Change { start: first, end: last, points: stay.map(|p| (p.at, p.value)).collect() };
-        if commit(app, &picked.line, &change) {
-            app.ui.studio.picked = None;
-        }
+        app.ui.studio.picked = Some(picked);
+        delete(app);
     } else if crate::framework::take_escape(ctx) {
         app.ui.studio.picked = None;
     } else {
@@ -189,7 +244,7 @@ pub(crate) fn keys(app: &mut SoundApp, ctx: &egui::Context) {
 
 /// Ring the picked points of `line`, drawn in `area`.
 pub(super) fn draw(app: &SoundApp, painter: &Painter, s: &Session, line: &Line, area: Rect, tl: Rect) {
-    if app.ui.studio.tool != ArrangeTool::AutomationSelect {
+    if !matches!(app.ui.studio.tool, ArrangeTool::AutomationSelect | ArrangeTool::Pointer) {
         return;
     }
     let (Some(picked), Some(track)) = (app.ui.studio.picked.as_ref().filter(|p| p.on(line)), s.track(line.track)) else { return };

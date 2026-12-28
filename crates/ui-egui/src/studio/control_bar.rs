@@ -4,7 +4,7 @@
 use super::controls::{Face, Level, key, level_slider};
 use super::icons::Icon;
 use super::state::{Bottom, Pane, Right};
-use super::{cycle, keys};
+use super::{cycle, keys, transport_extras as extras};
 use crate::SoundApp;
 use crate::theme::Tokens;
 use egui::{Align2, Color32, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
@@ -52,7 +52,9 @@ impl Run<'_> {
     fn show(self, app: &mut SoundApp, ui: &mut Ui, r: Rect) {
         let chord = keys::chord_of(self.command, &self.params);
         let name = crate::localization::text(self.name);
-        if key(ui, r, &self.face, self.on, self.lit, name, chord.as_deref()).clicked()
+        let resp = key(ui, r, &self.face, self.on, self.lit, name, chord.as_deref());
+        extras::settings(app, ui, &resp, self.command);
+        if resp.clicked()
             && let Err(e) = app.run(self.command, self.params)
         {
             app.ui.say(e);
@@ -72,6 +74,16 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
     let c = t.studio;
     let bar = ui.max_rect();
     crate::widgets::vgradient(ui.painter(), bar, c.bar[0], c.bar[1]);
+    let background = ui.interact(bar, ui.scope_id().with("studio_bar"), Sense::click());
+    extras::menu(ui, &background, |ui| {
+        let mut capture = app.ui.studio.capture_key;
+        if ui.checkbox(&mut capture, crate::localization::text("Capture Recording Button")).changed() {
+            if let Err(e) = app.run("studio.control_bar", json!({"capture": capture})) {
+                app.ui.say(e);
+            }
+            ui.close();
+        }
+    });
     ui.painter().hline(bar.x_range(), bar.max.y - 0.5, Stroke::new(1.0, t.border));
     let y = bar.center().y;
     for (i, (pane, icon)) in LEFT.into_iter().enumerate() {
@@ -84,7 +96,9 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
     }
     // The transport, the display and the two click keys go round the window's middle while there is room, then between
     // the ends. The master volume, then the display's last cells, give way in a narrow window.
-    let (keys_w, clicks_w) = (width(6), width(2));
+    let capture = app.ui.studio.capture_key;
+    let transport_keys = 6 + usize::from(capture);
+    let (keys_w, clicks_w) = (width(transport_keys), width(2));
     let fixed = keys_w + clicks_w + 24.0;
     let volume_w = 128.0;
     let volume = right_x - left_end >= fixed + DISPLAY_LEAST + volume_w + 48.0;
@@ -115,23 +129,20 @@ fn transport(app: &mut SoundApp, ui: &mut Ui, x: f32, y: f32) {
     let c = Tokens::current().studio;
     let (playing, recording) = (app.is_playing(), app.engine.transport.recording);
     let cycle = cycle::active(app.engine.session()).is_some();
-    let step = |bars: i64| json!({"bars": bars});
-    let all = [
-        Run { face: Face::Shared("rewind"), name: "Rewind", command: "studio.step", params: step(-1), on: false, lit: c.play_on },
-        Run { face: Face::Shared("ffwd"), name: "Forward", command: "studio.step", params: step(1), on: false, lit: c.play_on },
-        // A stop while stopped goes back to the start.
-        Run {
-            face: Face::Shared("stop"),
-            name: "Stop",
-            command: if playing || recording { "transport.stop" } else { "transport.rtz" },
-            params: json!({}),
-            on: false,
-            lit: c.play_on,
-        },
+    let ((back, back_by), (on, on_by)) = (extras::step(ui, -1), extras::step(ui, 1));
+    let (stop, stop_params) = extras::stop(app);
+    let mut all = vec![
+        Run { face: Face::Shared("rewind"), name: "Rewind", command: back, params: back_by, on: false, lit: c.play_on },
+        Run { face: Face::Shared("ffwd"), name: "Forward", command: on, params: on_by, on: false, lit: c.play_on },
+        Run { face: Face::Shared("stop"), name: "Stop", command: stop, params: stop_params, on: false, lit: c.play_on },
         Run { face: Face::Shared("play"), name: "Play", command: "transport.toggle", params: json!({}), on: playing, lit: c.play_on },
         Run { face: Face::Shared("record"), name: "Record", command: "transport.record", params: json!({}), on: recording, lit: c.record_on },
         Run { face: Face::Icon(Icon::Cycle), name: "Cycle", command: "studio.cycle", params: json!({}), on: cycle, lit: c.cycle_on },
     ];
+    if app.ui.studio.capture_key {
+        let face = Face::Icon(Icon::Capture);
+        all.push(Run { face, name: "Capture Recording", command: "event.retrospective_record", params: json!({}), on: false, lit: c.record_on });
+    }
     for (i, run) in all.into_iter().enumerate() {
         run.show(app, ui, row(x, y, i));
     }
@@ -196,8 +207,10 @@ fn show_display(app: &mut SoundApp, ui: &mut Ui, r: Rect) {
             tick = parts[3]
         ),
     };
-    let place = ui.interact(Rect::from_min_max(r.min, pos2(r.min.x + POSITION_W, r.max.y)), ui.scope_id().with("studio_position"), Sense::hover());
-    place.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &said));
+    let place = Rect::from_min_max(r.min, pos2(r.min.x + POSITION_W, r.max.y));
+    // Where the beat, division and tick digits start.
+    let edges = [r.min.x + 70.0, r.min.x + 102.0, r.min.x + 134.0];
+    extras::position(app, ui, place, edges, &said);
     let rule = |x: f32| p.vline(x, r.y_range().shrink(6.0), Stroke::new(1.0, c.display_rule));
     rule(r.min.x + POSITION_W);
     let tempo = Rect::from_min_size(pos2(r.min.x + POSITION_W, r.min.y), vec2(TEMPO_W, r.height()));

@@ -4,11 +4,11 @@
 use super::automation::Line;
 use super::controls::flat_icon;
 use super::icons::Icon;
-use super::track_header::{menu_box, value_text};
+use super::track_header::menu_box;
 use crate::SoundApp;
-use crate::edit_window::{automation_id, draw_automation_line, param_label, shown_automation, value_at};
+use crate::edit_window::{automation_id, draw_automation_line, param_label, shown_automation};
 use crate::theme::Tokens;
-use egui::{Align2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
 use serde_json::json;
 use soundcraft_engine::arrange::open_lanes;
 use soundcraft_model::{INSTRUMENT_AUTO_SLOT, Session, Track, parse_auto_param};
@@ -57,7 +57,6 @@ pub(crate) fn show(app: &mut SoundApp, ui: &mut Ui, s: &Session, track: &Track, 
 }
 
 fn header(app: &mut SoundApp, ui: &mut Ui, track: &Track, id: &str, param: &soundcraft_model::AutoParam, r: Rect) {
-    let t = Tokens::current();
     ui.painter().rect_filled(r.with_max_x(r.min.x + 4.0), 0.0, crate::theme::rgb(track.color));
     let y = r.center().y;
     let shown = param_label(track, param);
@@ -72,10 +71,9 @@ fn header(app: &mut SoundApp, ui: &mut Ui, track: &Track, id: &str, param: &soun
     if flat_icon(ui, button(right - 29.0), Icon::Plus, crate::localization::text("One more automation lane")).clicked() {
         open_next(app, track);
     }
-    let value = value_text(param, value_at(track, param, app.position()));
-    let well = Rect::from_min_max(pos2(right - 96.0, y - 10.0), pos2(right - 42.0, y + 10.0));
-    ui.painter().rect(well, 3.0, t.slot_bg, Stroke::new(1.0, t.border), StrokeKind::Inside);
-    ui.painter().text(well.center(), Align2::CENTER_CENTER, value, crate::theme::regular(11.0), t.text);
+    let fields = super::automation_fields::width(right - 42.0 - left - 62.0);
+    let well = Rect::from_min_max(pos2(right - 42.0 - fields, y - 10.0), pos2(right - 42.0, y + 10.0));
+    super::automation_fields::show(app, ui, track, param, well);
     let choice = Rect::from_min_max(pos2(left, y - 10.0), pos2(well.min.x - 4.0, y + 10.0));
     if choice.width() > 30.0 {
         let key = egui::Id::unique(("studio_lane_param", track_id, id.to_owned()));
@@ -88,7 +86,7 @@ fn header(app: &mut SoundApp, ui: &mut Ui, track: &Track, id: &str, param: &soun
     }
 }
 
-/// The triangle that opens a lane under the track, or closes them all.
+/// The triangle that opens a lane under the track, or closes them all. Option opens one for everything automated.
 pub(super) fn disclosure(app: &mut SoundApp, ui: &mut Ui, track: &Track, r: Rect) {
     let t = Tokens::current();
     let open = params(app.engine.session(), track);
@@ -103,7 +101,9 @@ pub(super) fn disclosure(app: &mut SoundApp, ui: &mut Ui, track: &Track, r: Rect
     };
     ui.painter().add(Shape::convex_polygon(points, if resp.hovered() { t.text } else { t.text_dim }, Stroke::NONE));
     crate::widgets::show_focus(ui.painter(), r, &resp);
-    if resp.clicked() {
+    if resp.clicked() && ui.input(|i| i.modifiers.alt) {
+        open_automated(app, track);
+    } else if resp.clicked() {
         if open.is_empty() {
             open_next(app, track);
         } else {
@@ -112,7 +112,21 @@ pub(super) fn disclosure(app: &mut SoundApp, ui: &mut Ui, track: &Track, r: Rect
             }
         }
     }
-    resp.on_hover_text(name);
+    resp.on_hover_text(crate::localized_format!("{name}. With Option: all that have automation", name = name));
+}
+
+/// Open a lane for every parameter with automation, or close them all when they are open.
+fn open_automated(app: &mut SoundApp, track: &Track) {
+    let open = params(app.engine.session(), track);
+    let used = track.automation.iter().filter(|l| !l.points.is_empty()).map(|l| automation_id(&l.param));
+    let used: Vec<String> = used.filter(|id| *id != track.view && parse_auto_param(id).is_some()).collect();
+    let to_open: Vec<&String> = used.iter().filter(|id| !open.contains(id)).collect();
+    let (ids, value) = if to_open.is_empty() { (open.iter().collect(), false) } else { (to_open, true) };
+    for id in ids {
+        if let Err(e) = app.run("arrange.automation_lane", json!({"track": track.id.0, "param": id, "open": value})) {
+            app.ui.say(crate::localization::error_text(&e));
+        }
+    }
 }
 
 /// Open a lane for the next parameter that has automation and isn't shown, or else the next of volume, pan and mute.
