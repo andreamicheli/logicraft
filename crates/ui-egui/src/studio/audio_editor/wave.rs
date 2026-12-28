@@ -1,4 +1,5 @@
-//! The region's waveform: its edges trim it, the knobs at its top make the fades, a click moves the playhead.
+//! The region's waveform: its edges trim it, the knobs at its top make the fades, a drag inside a fade bends it, and a click
+//! moves the playhead. What a drag does is what the tracks area does: the same grid, drag mode and commands.
 
 use super::{Shown, near, on_zero};
 use crate::SoundApp;
@@ -6,7 +7,7 @@ use crate::studio::warp::run;
 use crate::theme::Tokens;
 use egui::{Color32, CursorIcon, Pos2, Sense, Shape, Stroke, Ui, pos2};
 use serde_json::json;
-use soundcraft_model::{Clip, ClipContent, Fade, FadeShape};
+use soundcraft_model::{Clip, ClipContent, Fade};
 use soundcraft_time::Samples;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -15,7 +16,12 @@ enum Grab {
     End,
     FadeIn,
     FadeOut,
+    /// Inside a fade, with how bent it was: the fade in or the fade out.
+    Curve(bool, f32),
 }
+
+/// What a drag holds, and how high it began.
+type Held = Option<(Grab, f32)>;
 
 const KNOB: f32 = 5.0;
 
@@ -32,33 +38,40 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, v: &Shown<'_>) {
     let key = id.with("grab");
     let origin = ui.input(|i| i.pointer.press_origin());
     if resp.drag_started_by(egui::PointerButton::Primary) {
-        ui.data_mut(|d| d.insert_temp(key, origin.and_then(|p| under(v, p))));
+        ui.data_mut(|d| d.insert_temp(key, origin.and_then(|p| Some((under(v, p)?, p.y)))));
     }
-    let mut grab = ui.data(|d| d.get_temp::<Option<Grab>>(key)).flatten();
+    let mut grab = ui.data(|d| d.get_temp::<Held>(key)).flatten();
     if grab.is_some() && crate::framework::take_escape(ui.ctx()) {
-        ui.data_mut(|d| d.insert_temp(key, None::<Grab>));
+        ui.data_mut(|d| d.insert_temp(key, None::<(Grab, f32)>));
         grab = None;
     }
-    if let (Some(g), Some(p)) = (grab, resp.interact_pointer_pos()) {
-        let to = on_zero(app, v.clip, v.at(p.x));
-        pull(&mut clip, g, to);
+    if let (Some((g, from)), Some(p)) = (grab, resp.interact_pointer_pos()) {
+        // Fades are free of the grid, as the Fade tool's are.
+        let at = if matches!(g, Grab::Start | Grab::End) && !app.ui.studio.editor.audio.zero_crossings {
+            crate::studio::arrange::snapped(app, ui, v.at(p.x))
+        } else {
+            on_zero(app, v.clip, v.at(p.x))
+        };
+        pull(&mut clip, g, at, from - p.y);
+        crate::studio::gestures::help_tag(ui.ctx(), p, &says(v, &clip, g));
         if resp.drag_stopped() {
-            ui.data_mut(|d| d.insert_temp(key, None::<Grab>));
+            ui.data_mut(|d| d.insert_temp(key, None::<(Grab, f32)>));
             commit(app, v.clip, g, &clip);
         }
     }
 
     ghost(app, ui, v, &clip);
     super::waveform(app, ui, v, &clip, false);
-    let hover = grab.or_else(|| resp.hover_pos().and_then(|p| under(v, p)));
+    let hover = grab.map(|g| g.0).or_else(|| resp.hover_pos().and_then(|p| under(v, p)));
     fades(ui, v, &clip, hover);
     edges(ui, v, &clip, hover);
     if let Some(g) = hover {
-        ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+        ui.ctx().set_cursor_icon(if matches!(g, Grab::Curve(..)) { CursorIcon::ResizeVertical } else { CursorIcon::ResizeHorizontal });
         let tip = match g {
             Grab::Start | Grab::End => "Drag to trim the region",
-            Grab::FadeIn => "Drag to make a fade in",
-            Grab::FadeOut => "Drag to make a fade out",
+            Grab::FadeIn => "Drag to make a fade in; Option-click removes it",
+            Grab::FadeOut => "Drag to make a fade out; Option-click removes it",
+            Grab::Curve(..) => "Drag up or down to bend the fade; Option-click removes it",
         };
         if grab.is_none() {
             resp.clone().on_hover_text_at_pointer(crate::localization::text(tip));
@@ -68,7 +81,15 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, v: &Shown<'_>) {
         && let Some(p) = resp.interact_pointer_pos()
     {
         resp.request_focus();
-        run(app, "studio.locate", &json!({"at": v.at(p.x).max(0)}));
+        let side = match under(v, p) {
+            Some(Grab::FadeIn | Grab::Curve(true, _)) => Some("in"),
+            Some(Grab::FadeOut | Grab::Curve(false, _)) => Some("out"),
+            _ => None,
+        };
+        match side.filter(|_| ui.input(|i| i.modifiers.alt)) {
+            Some(side) => run(app, "arrange.fade", &json!({"clips": [v.clip.id.0], "side": side, "length": 0})),
+            None => run(app, "studio.locate", &json!({"at": v.at(p.x).max(0)})),
+        }
     }
     crate::widgets::show_focus(ui.painter(), v.body, &resp);
 }
@@ -86,19 +107,43 @@ fn under(v: &Shown<'_>, p: Pos2) -> Option<Grab> {
         Some(Grab::Start)
     } else if near(p, to) {
         Some(Grab::End)
+    } else if c.fade_in.len > 0 && (from..fade_in).contains(&p.x) {
+        Some(Grab::Curve(true, c.fade_in.curvature))
+    } else if c.fade_out.len > 0 && (fade_out..to).contains(&p.x) {
+        Some(Grab::Curve(false, c.fade_out.curvature))
     } else {
         None
     }
 }
 
-/// What `clip` is when `g` is dragged to `to`.
-fn pull(clip: &mut Clip, g: Grab, to: Samples) {
-    let length = clip.length;
-    let fade = |old: Fade, len: Samples, other: Samples| {
-        let shape = if old.len > 0 { old.shape } else { FadeShape::SCurve };
-        Fade { len: len.clamp(0, (length - other).max(0)), shape, ..old }
-    };
+/// What the tag beside the pointer says, as in the tracks area.
+fn says(v: &Shown<'_>, clip: &Clip, g: Grab) -> String {
+    use crate::studio::gestures::{length, ms};
+    let fade = |len| crate::localized_format!("Fade {length}", length = crate::localized_format!("{ms} ms", ms = ms(v.view, len)));
     match g {
+        Grab::Start | Grab::End => crate::localized_format!(
+            "Position {position}\nLength {length}",
+            position = v.view.format_position(clip.start, soundcraft_time::TimeFormat::BarsBeats),
+            length = length(v.view, clip.start, clip.end())
+        ),
+        Grab::FadeIn => fade(clip.fade_in.len),
+        Grab::FadeOut => fade(clip.fade_out.len),
+        Grab::Curve(first, _) => {
+            let bent = if first { clip.fade_in } else { clip.fade_out }.curvature;
+            crate::localized_format!("Curve {value}", value = format!("{:+.0}", bent * 100.0))
+        }
+    }
+}
+
+/// What `clip` is when `g` is dragged to `to` and `up`.
+fn pull(clip: &mut Clip, g: Grab, to: Samples, up: f32) {
+    let length = clip.length;
+    let fade = |old: Fade, len: Samples, other: Samples| Fade { len: len.clamp(0, (length - other).max(0)), ..old };
+    match g {
+        Grab::Curve(first, was) => {
+            let fade = if first { &mut clip.fade_in } else { &mut clip.fade_out };
+            fade.curvature = (was + up / 60.0).clamp(-1.0, 1.0);
+        }
         Grab::Start => {
             let ClipContent::Audio { offset, .. } = &mut clip.content else { return };
             let stretch = if clip.stretch > 0.0 { clip.stretch } else { 1.0 };
@@ -117,12 +162,16 @@ fn pull(clip: &mut Clip, g: Grab, to: Samples) {
 fn commit(app: &mut SoundApp, was: &Clip, g: Grab, now: &Clip) {
     let id = was.id.0;
     match g {
-        Grab::Start if now.start != was.start => run(app, "edit.trim_clip", &json!({"clip": id, "start": now.start})),
-        Grab::End if now.end() != was.end() => run(app, "edit.trim_clip", &json!({"clip": id, "end": now.end()})),
-        Grab::FadeIn => set_fade(app, was, true, now.fade_in),
-        Grab::FadeOut => set_fade(app, was, false, now.fade_out),
+        Grab::Start if now.start != was.start => run(app, "arrange.resize", &json!({"clip": id, "edge": "start", "to": now.start})),
+        Grab::End if now.end() != was.end() => run(app, "arrange.resize", &json!({"clip": id, "edge": "end", "to": now.end()})),
+        Grab::FadeIn | Grab::Curve(true, _) if now.fade_in != was.fade_in => fade(app, id, "in", now.fade_in),
+        Grab::FadeOut | Grab::Curve(false, _) if now.fade_out != was.fade_out => fade(app, id, "out", now.fade_out),
         _ => {}
     }
+}
+
+fn fade(app: &mut SoundApp, clip: u64, side: &str, fade: Fade) {
+    run(app, "arrange.fade", &json!({"clips": [clip], "side": side, "length": fade.len, "curvature": fade.curvature}));
 }
 
 /// Makes, changes or, at no length, removes one of the region's fades.

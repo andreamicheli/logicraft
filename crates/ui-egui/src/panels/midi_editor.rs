@@ -26,7 +26,7 @@ const REFERENCE_CONTRAST: f64 = 3.0;
 
 mod clip_edges;
 mod note_actions;
-mod properties;
+pub(crate) mod properties;
 mod range;
 
 #[derive(Debug, Clone, Default)]

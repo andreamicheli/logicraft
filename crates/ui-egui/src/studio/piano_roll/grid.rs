@@ -1,7 +1,7 @@
 //! The ruler, the keyboard, the note grid and what the pointer does on them.
 
 use super::regions::{self, Other};
-use super::view::{Rows, View, is_black, velocity_colour};
+use super::view::{Part, Rows, View, is_black, velocity_colour};
 use super::{Drag, Edited, edited, gestures, note_command, snap_step, snap_to, step_input};
 use crate::SoundApp;
 use crate::studio::editors::{RollTool, Snap, ZOOM_X, ZOOM_Y};
@@ -300,6 +300,10 @@ fn as_dragged(v: &View, base: i64, n: &Note, selected: bool, drag: Option<&Drag>
                 n.pitch = (i64::from(n.pitch) + semitones).clamp(0, 127) as u8;
             }
             Some(Drag::Resize { ticks, .. }) => n.length = (n.length + ticks).max(1),
+            Some(Drag::ResizeStart { ticks, .. }) => {
+                n.start += ticks;
+                n.length = (n.length - ticks).max(1);
+            }
             Some(Drag::Velocity { add } | Drag::Stems { add, .. }) => {
                 n.velocity = (i64::from(n.velocity) + add).clamp(1, 127) as u8;
             }
@@ -427,7 +431,13 @@ fn pointer(app: &mut SoundApp, ui: &Ui, v: &View, resp: &egui::Response, clip: &
     let fine = mac && mods.ctrl;
     // The readout under the pointer.
     app.ui.studio.editor.run.pointer = resp.hover_pos().or(resp.interact_pointer_pos()).map(|p| (v.pitch(p.y), v.tick(p.x).max(0)));
-    let tool = if mods.command { app.ui.studio.editor.command_tool } else { app.ui.studio.editor.tool };
+    let tool = if mods.mac_cmd && mods.ctrl {
+        RollTool::Velocity
+    } else if mods.command {
+        app.ui.studio.editor.command_tool
+    } else {
+        app.ui.studio.editor.tool
+    };
     let press_id = resp.id.with("press");
     // A tap quicker than a frame is pressed and clicked in the same one.
     if pressed
@@ -466,10 +476,10 @@ fn pointer(app: &mut SoundApp, ui: &Ui, v: &View, resp: &egui::Response, clip: &
     {
         let edge = v.hit(&clip.notes, o).map(|h| h.1);
         let drag = match (press.note, tool) {
-            (Some(i), RollTool::Pointer | RollTool::Pencil) => Some(if edge == Some(true) {
-                Drag::Resize { grabbed: i, ticks: 0 }
-            } else {
-                Drag::Move { grabbed: i, ticks: 0, semitones: 0, copy: mods.alt }
+            (Some(i), RollTool::Pointer | RollTool::Pencil) => Some(match edge {
+                Some(Part::End) => Drag::Resize { grabbed: i, ticks: 0 },
+                Some(Part::Start) => Drag::ResizeStart { grabbed: i, ticks: 0 },
+                _ => Drag::Move { grabbed: i, ticks: 0, semitones: 0, copy: mods.alt },
             }),
             (Some(_), RollTool::Velocity) => Some(Drag::Velocity { add: 0 }),
             (note, RollTool::Eraser) => Some(Drag::Erase { marked: note.map(|i| (clip.id.0, i)).into_iter().collect() }),
@@ -538,6 +548,17 @@ fn pointer(app: &mut SoundApp, ui: &Ui, v: &View, resp: &egui::Response, clip: &
                     *ticks = (end - n.start - n.length).max(least - shortest);
                 }
             }
+            Drag::ResizeStart { grabbed, ticks } => {
+                if let Some(n) = clip.notes.get(*grabbed) {
+                    let start = n.start + raw;
+                    let start = if free { start } else { snap_to(&s.tempo, v.base + start, by, false) - v.base };
+                    let chosen = gestures::chosen(app);
+                    let shortest = chosen.iter().map(|(_, n)| n.length).min().unwrap_or(n.length);
+                    let first = chosen.iter().map(|(_, n)| n.start).min().unwrap_or(0);
+                    let least = if free { 1 } else { by.min(shortest) };
+                    *ticks = (start - n.start).min(shortest - least).max(-first);
+                }
+            }
             Drag::Velocity { add } => *add = (o.y - p.y).round() as i64,
             Drag::Create { start, length, .. } => {
                 let end = v.tick(p.x) - v.base;
@@ -566,6 +587,7 @@ fn pointer(app: &mut SoundApp, ui: &Ui, v: &View, resp: &egui::Response, clip: &
         resp.surrender_focus();
         click(app, ui, resp, clip, press, &snapping);
     }
+    super::note_menu::show(app, v, resp, clip);
     cursor(app, ui, v, resp, clip, tool);
 }
 
@@ -721,6 +743,14 @@ fn commit(app: &mut SoundApp, v: &View, clip: &Edited, drag: Drag) {
                 }
             }
         }
+        Drag::ResizeStart { ticks, grabbed } => {
+            if ticks != 0 {
+                regions::command(app, "midi.notes_set", json!({"start_add": ticks}));
+                if let Some(n) = clip.notes.get(grabbed) {
+                    app.ui.studio.editor.run.length = Some((n.length - ticks).max(1));
+                }
+            }
+        }
         Drag::Velocity { add } | Drag::Stems { add, .. } => {
             if add != 0 {
                 regions::command(app, "midi.notes_velocity", json!({"add": add}));
@@ -748,7 +778,7 @@ fn commit(app: &mut SoundApp, v: &View, clip: &Edited, drag: Drag) {
 }
 
 fn cursor(app: &SoundApp, ui: &Ui, v: &View, resp: &egui::Response, clip: &Edited, tool: RollTool) {
-    let resizing = matches!(app.ui.studio.editor.run.drag, Some((_, _, Drag::Resize { .. })));
+    let resizing = matches!(app.ui.studio.editor.run.drag, Some((_, _, Drag::Resize { .. } | Drag::ResizeStart { .. })));
     let Some(p) = resp.hover_pos() else {
         if resizing {
             ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
@@ -757,7 +787,7 @@ fn cursor(app: &SoundApp, ui: &Ui, v: &View, resp: &egui::Response, clip: &Edite
     };
     let hit = v.hit(&clip.notes, p);
     ui.ctx().set_cursor_icon(match (tool, hit) {
-        (RollTool::Pointer | RollTool::Pencil, Some((_, true))) => CursorIcon::ResizeHorizontal,
+        (RollTool::Pointer | RollTool::Pencil, Some((_, Part::Start | Part::End))) => CursorIcon::ResizeHorizontal,
         _ if resizing => CursorIcon::ResizeHorizontal,
         (RollTool::Pointer, Some(_)) => CursorIcon::Grab,
         (RollTool::Pencil | RollTool::Brush | RollTool::Scissors | RollTool::Glue, _) => CursorIcon::Crosshair,

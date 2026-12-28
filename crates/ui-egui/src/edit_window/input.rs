@@ -165,11 +165,19 @@ fn lane_menu_and_drops(app: &mut SoundApp, ui: &mut Ui, track: &Track, lane: Rec
         {
             let _ = app.run("edit.select", json!({"clips": [c.0]}));
         }
-        ui.ctx().data_mut(|d| d.insert_temp(menu_clip_id, clip));
+        // On an automation line of the Studio layout the menu is the line's.
+        let line = resp.interact_pointer_pos().and_then(|p| crate::studio::gestures::menu_on_line(app, track, lane, tl, p));
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(menu_clip_id, clip);
+            d.insert_temp(menu_clip_id, line);
+        });
     }
     // The clip may have been removed or moved since the right-click; only use it if it still exists.
     let menu_clip = ui.ctx().data(|d| d.get_temp::<Option<ClipId>>(menu_clip_id)).flatten().filter(|c| track.clips().iter().any(|x| x.id == *c));
-    resp.context_menu(|ui| clip_context_menu(app, ui, menu_clip));
+    resp.context_menu(|ui| match ui.data(|d| d.get_temp::<Option<crate::studio::automation::MenuAt>>(menu_clip_id)).flatten() {
+        Some(on) => crate::studio::automation::menu(app, ui, &on),
+        None => clip_context_menu(app, ui, menu_clip),
+    });
     // Audio files dropped from the Clip List.
     if egui::DragAndDrop::has_payload_of_type::<crate::DragSource>(ui.ctx())
         && let Some(src) = resp.dnd_release_payload::<crate::DragSource>()

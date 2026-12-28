@@ -14,6 +14,7 @@ mod arrange;
 mod audio_midi;
 mod audiosuite;
 mod auto_rename;
+mod automation_delete;
 pub(crate) mod clap;
 mod clip;
 mod clip_list;
@@ -216,6 +217,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(edit_more::specs());
         v.extend(folder_block::specs());
         v.extend(arrange::specs());
+        v.extend(automation_delete::specs());
         v.extend(view::specs());
         v.extend(track::specs());
         v.extend(freeze::specs());

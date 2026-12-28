@@ -92,19 +92,35 @@ impl View {
         Rect::from_min_max(pos2(x, y + 0.5), pos2(end, y + self.row - 0.5))
     }
 
-    /// The topmost note under `p`, and whether `p` is on its right edge.
-    pub(super) fn hit(&self, notes: &[Note], p: egui::Pos2) -> Option<(usize, bool)> {
+    /// The topmost note under `p`, and which part of it `p` is on.
+    pub(super) fn hit(&self, notes: &[Note], p: egui::Pos2) -> Option<(usize, Part)> {
         self.hit_from(self.base, notes, p)
     }
 
     /// [`Self::hit`] in the region starting at `base`.
-    pub(super) fn hit_from(&self, base: i64, notes: &[Note], p: egui::Pos2) -> Option<(usize, bool)> {
+    pub(super) fn hit_from(&self, base: i64, notes: &[Note], p: egui::Pos2) -> Option<(usize, Part)> {
         notes.iter().enumerate().rev().find_map(|(i, n)| {
             let r = self.note(base, n.start, n.length, n.pitch);
             let edge = (r.width() / 3.0).min(7.0);
-            r.contains(p).then_some((i, p.x >= r.max.x - edge))
+            // A short note keeps most of its room to be moved by.
+            let part = if p.x >= r.max.x - edge {
+                Part::End
+            } else if r.width() >= 14.0 && p.x < r.min.x + edge.min(5.0) {
+                Part::Start
+            } else {
+                Part::Body
+            };
+            r.contains(p).then_some((i, part))
         })
     }
+}
+
+/// Where on a note the pointer is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Part {
+    Start,
+    Body,
+    End,
 }
 
 fn mix(a: Color32, b: Color32, k: f32) -> Color32 {

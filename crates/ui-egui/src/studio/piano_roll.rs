@@ -6,6 +6,7 @@ mod chrome;
 mod gestures;
 mod grid;
 mod lane;
+mod note_menu;
 mod regions;
 pub(super) mod step_input;
 mod view;
@@ -47,7 +48,9 @@ pub(super) enum Drag {
     Move { grabbed: usize, ticks: i64, semitones: i64, copy: bool },
     /// Their ends follow the pointer.
     Resize { grabbed: usize, ticks: i64 },
-    /// The velocity tool: all of them go up or down.
+    /// Their starts do, and their ends stay.
+    ResizeStart { grabbed: usize, ticks: i64 },
+    /// The velocity tool, or Control and Command with any other: all of them go up or down.
     Velocity { add: i64 },
     /// The pencil: a note being drawn out.
     Create { pitch: u8, start: i64, length: i64 },
@@ -118,6 +121,11 @@ fn showing(app: &SoundApp) -> bool {
 }
 
 /// Whether the roll is in hand: it has the pointer, or the last press was in it.
+/// The last press was in the roll, so the keys are its.
+pub(super) fn pressed_last(app: &SoundApp) -> bool {
+    showing(app) && app.ui.studio.editor.run.in_hand
+}
+
 fn in_hand(app: &SoundApp) -> bool {
     let run = &app.ui.studio.editor.run;
     let hovered = app.docking_context.as_ref().and_then(|c| c.pointer_hover_pos().zip(run.area)).is_some_and(|(p, r)| r.contains(p));

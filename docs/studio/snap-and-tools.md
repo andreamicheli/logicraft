@@ -25,6 +25,27 @@ returns to where it was (or carries on, if it was already playing). Sends and bu
 region. The mixer's solo buttons and the Undo history are not touched. Without a pointer:
 Solo Region in the region menu (`transport.solo_region`), ended by Stop.
 
+## Automation in the tracks
+
+| With the Pointer | What it does |
+|---|---|
+| Click on the line | Adds a point |
+| Click a point | Picks it; Shift adds it or takes it away |
+| Shift-drag | A box that picks the points in it |
+| Drag a point | Moves it, or all picked ones when it is picked |
+| Double-click or Option-click a point | Deletes it |
+| Control-click a point (Mac), or its right-click menu | Its value in a field, delete, pick all points |
+
+Picked points take Delete, Up, Down and Escape as with the tool below, while no region is selected. The Eraser deletes the
+points it crosses. In the track header, drag or type the value at the playhead, or **Trim**, which moves the whole line up
+or down; each is one undo step. Trim needs a wide enough header. Option-click on the header's triangle opens a lane for
+everything automated on the track, and closes them again.
+
+*Mix › Delete Automation* has the visible or all automation, of the selected tracks or of all: `automation.delete_visible`,
+`automation.delete_lanes`, `automation.delete_visible_everywhere`, `automation.delete_everywhere`. Visible means the line in
+the track's own lane and the lanes open under it. Regions take their automation along when moved or copied while *Edit ›
+Move Automation with Regions* in the tracks' menu is on.
+
 ## Automation Select tool
 
 With automation shown, drag a box over points to pick them (Shift adds), click a point to pick it,
