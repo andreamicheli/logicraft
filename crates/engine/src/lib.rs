@@ -303,6 +303,8 @@ pub struct Clipboard {
     pub source_rate: Option<u32>,
     /// The movies of the copied video clips, as the session they came from held them.
     pub videos: Vec<soundcraft_model::VideoSource>,
+    /// A copied cell of the Clip Grid as it was; `tracks` has one round of it.
+    pub cell: Option<(Clip, soundcraft_mix::Cell)>,
 }
 
 /// A source of a copied clip: its entry in the session and its audio, if it was loaded.

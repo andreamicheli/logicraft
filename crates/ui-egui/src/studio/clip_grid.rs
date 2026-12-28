@@ -57,17 +57,12 @@ pub struct GridState {
     /// The cursor's cell takes the keyboard when it is drawn next.
     #[serde(skip)]
     take_focus: bool,
-    #[serde(skip)]
-    copied: Option<ClipId>,
-    /// The paste moves it.
-    #[serde(skip)]
-    cut: bool,
     /// The cell being dragged.
     #[serde(skip)]
     dragged: Option<ClipId>,
-    /// The cell that plays while it is held.
+    /// The cells that were pressed, while one of them plays only as long as it is held.
     #[serde(skip)]
-    held: Option<ClipId>,
+    held: Vec<ClipId>,
     /// The scene whose name is being typed.
     #[serde(skip)]
     renaming: Option<(u64, String)>,
@@ -88,10 +83,8 @@ impl Default for GridState {
             cursor: None,
             keyboard: None,
             take_focus: false,
-            copied: None,
-            cut: false,
             dragged: None,
-            held: None,
+            held: Vec::new(),
             renaming: None,
             learning: None,
         }

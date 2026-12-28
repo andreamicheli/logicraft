@@ -27,6 +27,7 @@ pub mod extension;
 mod file;
 pub mod folder_block;
 mod grid;
+mod grid_clip;
 mod grid_pads;
 mod health;
 pub(crate) mod impulse;
@@ -268,6 +269,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(tune::specs());
         v.extend(warp::specs());
         v.extend(grid::specs());
+        v.extend(grid_clip::specs());
         v.extend(grid_pads::specs());
         #[cfg(test)]
         v.extend(panic_probe::specs());

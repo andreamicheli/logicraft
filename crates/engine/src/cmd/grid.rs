@@ -97,7 +97,7 @@ pub fn specs() -> Vec<CommandSpec> {
             to_tracks
         ),
         cmd!(live "grid.launch", "Start Cell", [], None, "{cell | track and scene, quantize?: the cell's own} — starts playback when stopped", always, launch),
-        cmd!(live "grid.trigger", "Trigger Cell", [], None, "{cell, down?: true (false lets it go)} — as its play mode says", always, trigger),
+        cmd!(live "grid.trigger", "Trigger Cell", [], None, "{cell/cells, down?: true (false lets them go)} — as the play mode of each says → {cell: the first, starts, stops: whether any does}", always, trigger),
         cmd!(
             live "grid.launch_scene",
             "Start Scene",
@@ -170,7 +170,7 @@ pub(super) fn scene_param(s: &Session, cmd: &str, p: &Value) -> Result<Option<u6
     found.map(|x| Some(x.id)).ok_or_else(|| bad(cmd, format!("no scene {v}")))
 }
 
-fn scene_required(s: &Session, cmd: &str, p: &Value) -> Result<u64> {
+pub(super) fn scene_required(s: &Session, cmd: &str, p: &Value) -> Result<u64> {
     scene_param(s, cmd, p)?.ok_or_else(|| bad(cmd, "`scene` required"))
 }
 
@@ -179,7 +179,7 @@ fn id_param(p: &Value) -> Option<ClipId> {
 }
 
 /// The cell `p` names by its id, or by its track and scene.
-fn cell_param(e: &Engine, cmd: &str, p: &Value) -> Result<ClipId> {
+pub(super) fn cell_param(e: &Engine, cmd: &str, p: &Value) -> Result<ClipId> {
     let s = e.session();
     if let Some(id) = id_param(p) {
         return cell(s, id).map(|(_, c, _)| c.id).ok_or_else(|| bad(cmd, format!("no cell {}", id.0)));
@@ -628,24 +628,34 @@ fn launch(e: &mut Engine, p: &Value) -> Result<Value> {
 
 fn trigger(e: &mut Engine, p: &Value) -> Result<Value> {
     const CMD: &str = "grid.trigger";
-    let id = cell_param(e, CMD, p)?;
+    let ids = cells_param(e, CMD, p)?;
     let down = p.get("down").and_then(Value::as_bool).unwrap_or(true);
-    let (track, _, settings) = cell(e.session(), id).ok_or_else(|| bad(CMD, "no cell there"))?;
+    let (mut asks, mut starts) = (Vec::new(), 0);
+    for id in &ids {
+        let found = triggered(e, CMD, p, *id, down)?;
+        starts += usize::from(matches!(found, Some(GridAsk::Launch { .. })));
+        asks.extend(found);
+    }
+    ask(e, CMD, &asks)?;
+    Ok(json!({"cell": ids.first(), "starts": starts > 0, "stops": asks.len() > starts}))
+}
+
+/// What pressing a cell, or letting it go, asks for.
+fn triggered(e: &Engine, cmd: &str, p: &Value, id: ClipId, down: bool) -> Result<Option<GridAsk>> {
+    let (track, _, settings) = cell(e.session(), id).ok_or_else(|| bad(cmd, "no cell there"))?;
     let state = e.grid_feed().track(track).unwrap_or_default();
     // A cell that waits for Play starts it.
     let waits = state.queued == Some(id) && e.transport.playing;
     let plays = state.playing == Some(id) && state.queued.is_none() && !state.stopping;
-    let quantize = when(e, CMD, p)?;
+    let quantize = when(e, cmd, p)?;
     let start = GridAsk::Launch { track, cell: id, quantize };
     let end = if waits && state.playing.is_none() { GridAsk::Cancel { track } } else { GridAsk::Stop { track, quantize } };
-    let ask_for = match (settings.mode, down) {
+    Ok(match (settings.mode, down) {
         (PlayMode::StartStop, true) if waits || plays => Some(end),
         (PlayMode::Momentary, false) if waits || state.playing == Some(id) => Some(end),
         (_, true) => Some(start),
         (_, false) => None,
-    };
-    ask(e, CMD, ask_for.as_slice())?;
-    Ok(json!({"cell": id, "starts": ask_for == Some(start), "stops": ask_for == Some(end)}))
+    })
 }
 
 fn launch_scene(e: &mut Engine, p: &Value) -> Result<Value> {
