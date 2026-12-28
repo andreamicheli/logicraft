@@ -218,3 +218,30 @@ fn the_solo_key_brings_back_what_it_cleared_and_the_stack_dialog_stacks_the_sele
     assert!(stack.is_some());
     assert_eq!(s.track_by_name("Snare").unwrap().folder, stack);
 }
+
+#[test]
+fn mute_on_one_of_several_selected_strips_mutes_them_all() {
+    let mut h = harness(vec2(1440.0, 900.0));
+    run(&mut h, "studio.toggle_pane", json!({"pane": "mixer", "value": true}));
+    run(&mut h, "edit.select", json!({"tracks": ["Kick", "Snare"]}));
+    // The inspector shows a strip of the selection too: the mixer's comes last.
+    h.query_all_by_label("Mute for Kick").last().unwrap().click();
+    h.run_steps(3);
+    let s = h.state().engine.session();
+    let muted = |name: &str| s.track_by_name(name).unwrap().mixer.mute;
+    assert!(muted("Kick") && muted("Snare") && !muted("Bass"));
+}
+
+#[test]
+fn an_empty_send_makes_an_auxiliary_that_returns_it() {
+    let mut h = harness(vec2(1440.0, 900.0));
+    run(&mut h, "studio.toggle_pane", json!({"pane": "mixer", "value": true}));
+    run(&mut h, "edit.select", json!({"tracks": ["Kick"]}));
+    h.query_all_by_label("a, Send A for Kick").last().unwrap().click();
+    h.run_steps(3);
+    click(&mut h, "Create New Auxiliary");
+    let s = h.state().engine.session();
+    let target = s.track_by_name("Kick").unwrap().mixer.sends.first().cloned().flatten().map(|send| send.target);
+    assert!(target.is_some());
+    assert!(s.tracks.iter().any(|t| t.kind == soundcraft_model::TrackKind::Aux && Some(&t.mixer.input) == target.as_ref()));
+}

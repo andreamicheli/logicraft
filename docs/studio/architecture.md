@@ -98,6 +98,11 @@ inserts and instruments (from a plugin window or Quick Controls), one undo step 
 - **A menu item**: a row in `menus::PLAN`.
 - **A colour**: a field in `StudioColours`, in both palettes; read it from `Tokens::current().studio`.
 
+## Mixer
+
+In the mixer pane a fader move or a Mute or Solo click on one of several selected strips does the same to the others
+(`studio/multi.rs`). An empty send's menu has "Create New Auxiliary".
+
 ## Control bar extras
 
 `studio/transport_extras.rs`: a right-click (or Menu, Shift+F10) on Metronome, Count-In, Record and Cycle shows their

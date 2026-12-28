@@ -27,6 +27,7 @@ pub(crate) mod loop_browser;
 pub(crate) mod menus;
 mod midifx_ui;
 mod mixer;
+mod multi;
 mod piano_roll;
 mod quick_controls;
 mod region_inspector;
