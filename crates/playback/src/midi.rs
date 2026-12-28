@@ -43,6 +43,10 @@ use std::time::Instant;
 /// Events waiting for the audio thread. A callback takes them all, so this covers one callback.
 /// More than that marks the port as having lost events (see the module text).
 pub(crate) const INCOMING: usize = 1024;
+/// Played events waiting for an editor that listens ([`MidiFeed::listen`]).
+const HEARD: usize = 1024;
+/// The name of the port the computer keyboard plays through.
+pub const TYPING_PORT: &str = "Computer Keyboard";
 /// Recorded events waiting for the UI thread, which collects every frame.
 const RECORDED: usize = 16_384;
 
@@ -158,6 +162,9 @@ pub struct MidiFeed {
     /// a full queue is not written into the queue yet.
     writers: Mutex<u64>,
     recorded: Ring,
+    /// What is played, for an editor that enters notes from it, while `listening`.
+    heard: Ring,
+    listening: AtomicBool,
     /// What is played while nothing records.
     pub(crate) rolling: Rolling,
     /// The notes the app acts on.
@@ -212,6 +219,8 @@ impl Default for MidiFeed {
             incoming: Ring::new(INCOMING),
             writers: Mutex::new(0),
             recorded: Ring::new(RECORDED),
+            heard: Ring::new(HEARD),
+            listening: AtomicBool::new(false),
             rolling: Rolling::default(),
             pads: crate::pads::Pads::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -333,6 +342,10 @@ impl MidiFeed {
                 }
                 self.port_lost_at(port, now);
                 *owed |= midi_port_bit(port);
+            }
+            if !pad && self.listening.load(Ordering::Relaxed) {
+                // An editor that does not keep up misses notes; nothing sounds or is recorded from here.
+                self.heard.push(now, e);
             }
             pad
         };
@@ -612,6 +625,18 @@ impl MidiFeed {
         self.rolling.clear(p);
     }
 
+    /// UI thread: keep what is played for [`Self::take_heard`], or stop doing so.
+    pub fn listen(&self, on: bool) {
+        if self.listening.swap(on, Ordering::Relaxed) != on {
+            while self.heard.pop().is_some() {}
+        }
+    }
+
+    /// UI thread: the next message played since [`Self::listen`] was switched on.
+    pub fn take_heard(&self) -> Option<LiveMidi> {
+        self.heard.pop().map(|(_, e)| unpack(e))
+    }
+
     /// UI thread: move the recorded events so far to the end of `out`.
     pub fn take_recorded(&self, out: &mut Vec<RecordedMidi>) {
         while let Some((at, e)) = self.recorded.pop() {
@@ -681,6 +706,8 @@ pub struct MidiInputs {
     missing: Vec<String>,
     /// What changed since [`MidiInputs::take_news`] was last called.
     news: PortNews,
+    /// The computer keyboard's port, while it plays.
+    typing: Option<u8>,
 }
 
 impl MidiInputs {
@@ -696,6 +723,7 @@ impl MidiInputs {
             followed: Vec::new(),
             missing: Vec::new(),
             news: PortNews::default(),
+            typing: None,
         };
         m.rescan();
         m
@@ -716,6 +744,7 @@ impl MidiInputs {
             followed: Vec::new(),
             missing: Vec::new(),
             news: PortNews::default(),
+            typing: None,
         };
         m.rescan();
         m
@@ -797,8 +826,34 @@ impl MidiInputs {
         for gone in closed_ports(&before, &self.ports) {
             self.feed.port_lost(self.feed.ports().assign(gone));
         }
-        self.feed.set_connected(self.ports.iter().filter(|p| p.open).count());
+        self.count_open();
         before != self.ports
+    }
+
+    fn count_open(&self) {
+        self.feed.set_connected(self.ports.iter().filter(|p| p.open).count() + usize::from(self.typing.is_some()));
+    }
+
+    /// Open or close the port the computer keyboard plays through. It counts as a connected input and is not
+    /// one of [`Self::ports`], which are devices. Closing it releases what it holds.
+    pub fn set_typing(&mut self, on: bool) {
+        if on == self.typing.is_some() {
+            return;
+        }
+        let port = self.feed.ports().assign(TYPING_PORT);
+        self.typing = on.then_some(port);
+        if !on {
+            self.feed.port_lost(port);
+        }
+        self.count_open();
+    }
+
+    /// A key of the computer keyboard: a MIDI message, as a device's. False while the port is closed.
+    pub fn type_message(&self, bytes: &[u8]) -> bool {
+        if let Some(port) = self.typing {
+            self.feed.receive(port, bytes);
+        }
+        self.typing.is_some()
     }
 
     /// The devices that went away or came back since the last call (for the status line), and

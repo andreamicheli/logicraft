@@ -140,10 +140,10 @@ where things are.
   Feet+Frames and Samples; tempo and meter maps with a tempo editor; linear, parabolic and
   S-curve tempo ramps; key signatures and detected chords; Beat Analysis and Identify Beat;
   pitch-preserving Elastic Audio warping.
-- **Audio files:** WAV/BWF/RF64, AIFF/AIFC and FLAC in and out; MP3, Ogg Vorbis, AAC, ALAC, CAF
+- **Audio files:** WAV/BWF/RF64, AIFF/AIFC and FLAC in and out; MP3 in, and out for bounces and stems; Ogg Vorbis, AAC, ALAC, CAF
   and the audio of MP4/MOV movies in. Any sample rate and bit depth.
 - **Bounce:** mix or stems to WAV, AIFF or FLAC at 16/24/32-bit float with optional dither and
-  normalisation, reporting peak, true peak and integrated loudness (LUFS).
+  normalisation, or to MP3, alone or beside one of them, reporting peak, true peak and integrated loudness (LUFS).
 - **Fast:** a parallel mix engine, copy-on-write undo, and a UI that holds 120 frames per second
   with seventy-odd tracks playing.
 
@@ -278,6 +278,7 @@ about egui, so the interface could be swapped for another one.
 |---|---|
 | `soundcraft-time` | Compatibility re-export of `craft-time`'s SoundCraft sample-index API |
 | `soundcraft-midi` | Standard MIDI Files and MIDI operations |
+| `soundcraft-mp3` | MP3 encoder, with info for gapless playback and ID3 tags |
 | `soundcraft-dsp` | Plugins, offline processing, meters, loudness, FFT |
 | `soundcraft-model` | Compatibility re-export of `craft-scraft-format`'s schema, validation and JSON API |
 | `soundcraft-mix` | The mix engine (realtime and offline share it) |

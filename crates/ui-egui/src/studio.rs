@@ -6,10 +6,11 @@
 
 pub(crate) mod actions;
 pub(crate) mod arrange;
-mod audio_editor;
+pub(crate) mod audio_editor;
 pub(crate) mod auto_select;
 mod automation;
 mod bottom;
+mod chord_track;
 pub(crate) mod clip_grid;
 pub(crate) mod commands;
 mod control_bar;
@@ -21,6 +22,7 @@ pub(crate) mod gestures;
 mod icons;
 mod inspector;
 pub mod keys;
+pub(crate) mod lane_menu;
 pub(crate) mod lanes;
 mod library;
 pub(crate) mod loop_browser;
@@ -31,6 +33,7 @@ mod piano_roll;
 mod quick_controls;
 mod region_inspector;
 pub(crate) mod regions;
+pub(crate) mod repeat;
 mod right;
 pub(crate) mod solo;
 mod state;
@@ -42,6 +45,7 @@ mod strip;
 pub(crate) mod takes;
 mod track_icons;
 mod track_inspector;
+pub(crate) mod typing;
 mod value;
 pub(crate) mod warp;
 pub(crate) use step_sequencer::has_keyboard as step_sequencer_has_keyboard;
@@ -75,6 +79,7 @@ pub(crate) fn on(app: &SoundApp) -> bool {
 pub(crate) fn follow(app: &mut SoundApp) {
     // Recording over a region in this layout stacks takes in a folder.
     app.engine.prefers_take_folders = on(app);
+    app.engine.pastes_at_playhead = on(app);
     if !on(app) {
         return;
     }
@@ -137,6 +142,7 @@ pub(crate) fn show(app: &mut SoundApp, ui: &mut Ui) {
     }
     crate::edit_window::status_bar(app, ui);
     midifx_ui::windows(app, ui.ctx());
+    typing::show(app, ui.ctx());
     let full = ui.available_rect_before_wrap();
     ui.painter().rect_filled(full, 0.0, t.border);
     let p = Places::of(app, full);

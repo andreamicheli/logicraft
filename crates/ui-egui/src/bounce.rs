@@ -7,6 +7,13 @@ use serde_json::Value;
 use soundcraft_engine::file_access;
 use soundcraft_engine::io::{BOUNCE_STEMS_ID, Bounce, Bounced, StemBounce};
 
+/// The files a bounce with `params` writes.
+fn destinations(params: &Value) -> Vec<std::path::PathBuf> {
+    let Some(path) = params.get("path").and_then(Value::as_str).map(std::path::PathBuf::from) else { return Vec::new() };
+    let mp3 = (params.get("also_mp3") == Some(&Value::Bool(true))).then(|| soundcraft_engine::io::mp3_beside(&path));
+    [Some(path), mp3].into_iter().flatten().collect()
+}
+
 /// Starts the bounce `file.bounce_mix` runs for `params`; [`step`] renders it. False when something
 /// else has to finish first, so the Bounce dialog can stay open with its settings.
 pub fn start(app: &mut SoundApp, params: &Value) -> bool {
@@ -29,7 +36,7 @@ pub fn start(app: &mut SoundApp, params: &Value) -> bool {
     }
     // Imports and Media Folder searches can run beside a bounce, which holds their results back until
     // it ends. A file an import is still to read, or may be writing, can't be bounced over.
-    if params.get("path").and_then(Value::as_str).is_some_and(|path| app.imports.uses(std::path::Path::new(path))) {
+    if destinations(params).iter().any(|path| app.imports.uses(path)) {
         app.ui.say(crate::localization::text("An import is using that file: wait for it to finish, or cancel it").to_owned());
         return false;
     }
@@ -253,7 +260,9 @@ pub(crate) fn defer_close(app: &mut SoundApp) -> bool {
 
 /// Is a desktop publication writing `path`? Another writer onto any other file doesn't meet it.
 pub(crate) fn publishing_to(app: &SoundApp, path: &std::path::Path) -> bool {
-    app.bounce.as_ref().is_some_and(|job| job.is_publishing() && soundcraft_engine::io::same_bounce_file(job.path(), path))
+    app.bounce.as_ref().is_some_and(|job| {
+        job.is_publishing() && std::iter::once(job.path()).chain(job.mp3_path()).any(|file| soundcraft_engine::io::same_bounce_file(file, path))
+    })
 }
 
 /// Apply the same publication hold to programmatic commands and menu invocations. Stopping

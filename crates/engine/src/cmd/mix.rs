@@ -2073,6 +2073,7 @@ fn insert_move(e: &mut Engine, p: &Value) -> Result<Value> {
             {
                 tr.view = format!("plugin:{}:{param}", char::from(b'a' + moved(slot)));
             }
+            crate::pattern::lanes::slots_moved(tr, moved);
         }
     }
     e.swap_auditions(t, from, to);
@@ -2150,6 +2151,9 @@ fn insert_transfer(e: &mut Engine, p: &Value) -> Result<Value> {
         *sl = Some(ins);
     }
     let widened = widen_mono_aux(tr, wide);
+    if t == to_t && !copy {
+        crate::pattern::lanes::slots_moved(tr, |k| if k == from8 { to8 } else { k });
+    }
     tr.automation.retain(|l| !is_slot(l, to8));
     for mut l in lanes {
         if let AutoParam::Plugin { slot, .. } = &mut l.param {

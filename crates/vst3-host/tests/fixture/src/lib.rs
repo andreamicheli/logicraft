@@ -67,6 +67,7 @@ const ECHO_CID: TUID = uid(0x5C0A1D07, 0x11112222, 0x33334444, 0x55556666);
 const MONO_IN_CID: TUID = uid(0x5C0A1D08, 0x11112222, 0x33334444, 0x55556666);
 const ANY_LAYOUT_CID: TUID = uid(0x5C0A1D09, 0x11112222, 0x33334444, 0x55556666);
 const CC_SYNTH_CID: TUID = uid(0x5C0A1D0A, 0x11112222, 0x33334444, 0x55556666);
+const KEYED_CID: TUID = uid(0x5C0A1D0B, 0x11112222, 0x33334444, 0x55556666);
 
 fn copy_c8(src: &str, dst: &mut [c_char]) {
     for (d, s) in dst.iter_mut().zip(src.bytes().chain(std::iter::once(0))) {
@@ -1487,6 +1488,113 @@ impl IAudioProcessorTrait for Echo {
     }
 }
 
+// ---- keyed ---------------------------------------------------------------------------------
+
+/// Two stereo input buses, the second its side chain: the output is their sum, once the host has
+/// activated the side chain.
+struct Keyed {
+    side_chain_on: AtomicBool,
+    _live: Live,
+}
+
+impl Class for Keyed {
+    type Interfaces = (IComponent, IAudioProcessor);
+}
+
+impl IPluginBaseTrait for Keyed {
+    unsafe fn initialize(&self, _context: *mut FUnknown) -> tresult {
+        kResultOk
+    }
+    unsafe fn terminate(&self) -> tresult {
+        kResultOk
+    }
+}
+
+impl IComponentTrait for Keyed {
+    unsafe fn getControllerClassId(&self, _class_id: *mut TUID) -> tresult {
+        kNotImplemented
+    }
+    unsafe fn setIoMode(&self, _mode: IoMode) -> tresult {
+        kResultOk
+    }
+    unsafe fn getBusCount(&self, media: MediaType, dir: BusDirection) -> i32 {
+        match (media == MediaTypes_::kAudio as MediaType, dir == BusDirections_::kInput as BusDirection) {
+            (true, true) => 2,
+            (true, false) => 1,
+            _ => 0,
+        }
+    }
+    unsafe fn getBusInfo(&self, media: MediaType, dir: BusDirection, index: i32, bus: *mut BusInfo) -> tresult {
+        if media != MediaTypes_::kAudio as MediaType || !(0..2).contains(&index) {
+            return kInvalidArgument;
+        }
+        audio_bus(bus, dir, if index == 0 { "Main" } else { "Side Chain" });
+        kResultOk
+    }
+    unsafe fn getRoutingInfo(&self, _i: *mut RoutingInfo, _o: *mut RoutingInfo) -> tresult {
+        kNotImplemented
+    }
+    unsafe fn activateBus(&self, _m: MediaType, d: BusDirection, i: i32, s: TBool) -> tresult {
+        if d == BusDirections_::kInput as BusDirection && i == 1 {
+            self.side_chain_on.store(s != 0, Ordering::Relaxed);
+        }
+        kResultOk
+    }
+    unsafe fn setActive(&self, _state: TBool) -> tresult {
+        kResultOk
+    }
+    unsafe fn setState(&self, _state: *mut IBStream) -> tresult {
+        kResultOk
+    }
+    unsafe fn getState(&self, _state: *mut IBStream) -> tresult {
+        kResultOk
+    }
+}
+
+impl IAudioProcessorTrait for Keyed {
+    unsafe fn setBusArrangements(&self, _inputs: *mut SpeakerArrangement, n_in: i32, _outputs: *mut SpeakerArrangement, n_out: i32) -> tresult {
+        if n_in == 2 && n_out == 1 { kResultTrue } else { kResultFalse }
+    }
+    unsafe fn getBusArrangement(&self, _dir: BusDirection, _index: i32, arr: *mut SpeakerArrangement) -> tresult {
+        // SAFETY: the host passes a pointer to one writable arrangement.
+        unsafe { *arr = SpeakerArr::kStereo };
+        kResultOk
+    }
+    unsafe fn canProcessSampleSize(&self, size: i32) -> tresult {
+        if size == SymbolicSampleSizes_::kSample32 as i32 { kResultOk } else { kNotImplemented }
+    }
+    unsafe fn getLatencySamples(&self) -> u32 {
+        0
+    }
+    unsafe fn setupProcessing(&self, _setup: *mut ProcessSetup) -> tresult {
+        kResultOk
+    }
+    unsafe fn setProcessing(&self, _state: TBool) -> tresult {
+        kResultOk
+    }
+    unsafe fn process(&self, data: *mut ProcessData) -> tresult {
+        // SAFETY: the host passes a valid `ProcessData` that outlives this call.
+        let d = unsafe { &*data };
+        if d.numInputs != 2 || d.numOutputs != 1 {
+            return kResultOk;
+        }
+        let frames = d.numSamples.max(0) as usize;
+        // SAFETY: `inputs` points at two `AudioBusBuffers` and `outputs` at one, whose channel
+        // tables hold `numChannels` buffers of at least `numSamples` floats, valid for this call.
+        let (main, key, outs) = unsafe { (channels(&*d.inputs, frames), channels(&*d.inputs.add(1), frames), channels(&*d.outputs, frames)) };
+        let on = self.side_chain_on.load(Ordering::Relaxed);
+        for ((o, m), k) in outs.into_iter().zip(main).zip(key) {
+            for ((y, a), b) in o.iter_mut().zip(m.iter()).zip(k.iter()) {
+                *y = a + if on { *b } else { 0.0 };
+            }
+        }
+        kResultOk
+    }
+    unsafe fn getTailSamples(&self) -> u32 {
+        0
+    }
+}
+
 // ---- factory -------------------------------------------------------------------------------
 
 struct Factory {
@@ -1497,7 +1605,7 @@ impl Class for Factory {
     type Interfaces = (IPluginFactory2,);
 }
 
-const CLASSES: [(TUID, &str, &str, &str); 11] = [
+const CLASSES: [(TUID, &str, &str, &str); 12] = [
     (GAIN_CID, "Audio Module Class", "Fixture Gain", "Fx"),
     (GAIN_CTRL_CID, "Component Controller Class", "Fixture Gain", ""),
     (SYNTH_CID, "Audio Module Class", "Fixture Synth", "Instrument|Synth"),
@@ -1509,6 +1617,7 @@ const CLASSES: [(TUID, &str, &str, &str); 11] = [
     (MONO_IN_CID, "Audio Module Class", "Fixture Mono In", "Fx"),
     (ANY_LAYOUT_CID, "Audio Module Class", "Fixture Any Layout", "Fx"),
     (CC_SYNTH_CID, "Audio Module Class", "Fixture CC Synth", "Instrument|Synth"),
+    (KEYED_CID, "Audio Module Class", "Fixture Keyed", "Fx"),
 ];
 
 impl IPluginFactoryTrait for Factory {
@@ -1575,6 +1684,8 @@ impl IPluginFactoryTrait for Factory {
                 _live: Live::new(&OBJECTS),
             })
             .to_com_ptr::<FUnknown>()
+        } else if cid == KEYED_CID {
+            ComWrapper::new(Keyed { side_chain_on: AtomicBool::new(false), _live: Live::new(&OBJECTS) }).to_com_ptr::<FUnknown>()
         } else if cid == CC_SYNTH_CID {
             ComWrapper::new(CcSynth {
                 controllers: std::sync::Mutex::new([[0.0; CC_PER_CHANNEL as usize]; 16]),

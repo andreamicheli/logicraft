@@ -96,12 +96,21 @@ pub fn track(e: &Engine, t: TrackId) -> Option<Value> {
     e.session().track(t).map(|t| track_json(e, t, true))
 }
 
+/// A note as the commands report it: `muted` is there only when it is.
+pub(crate) fn note(n: &soundcraft_midi::Note) -> Value {
+    let mut v = json!(soundcraft_midi::with_mute(*n, false));
+    if soundcraft_midi::is_muted(n) {
+        v["muted"] = json!(true);
+    }
+    v
+}
+
 pub fn clip(e: &Engine, id: ClipId) -> Option<Value> {
     e.session().find_clip(id).map(|(t, c)| {
         let mut v = clip_json(e, c);
         v["track"] = json!(t);
         if let ClipContent::Midi { sequence } = &c.content {
-            v["note_list"] = json!(sequence.notes);
+            v["note_list"] = json!(sequence.notes.iter().map(note).collect::<Vec<_>>());
         }
         v
     })

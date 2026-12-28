@@ -96,7 +96,7 @@ fn stretched(s: &mut Session, f: &SamplerFollow, ratio: f64, stock: &mut Stock) 
     }
     let audio = super::follow::audio_of(s, f.source)?;
     if transients(s, f.source.0).is_none() {
-        let task = Task::Transients { audio: Arc::clone(&audio), rate: s.sample_rate };
+        let task = Task::Transients { audio: Arc::clone(&audio), rate: s.sample_rate, sensitivity: 0.5 };
         if let Made::Transients(found) = stock.get(task)? {
             set_transients(s, f.source.0, Some(found));
         }

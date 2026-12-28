@@ -47,6 +47,11 @@ enum Kind {
     Ride,
 }
 
+/// Whether the drum synth has a sound on `note`.
+pub fn has_key(note: u8) -> bool {
+    kind_for(note).is_some()
+}
+
 fn kind_for(note: u8) -> Option<Kind> {
     Some(match note {
         35 | 36 => Kind::Kick,

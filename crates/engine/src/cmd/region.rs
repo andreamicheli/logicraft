@@ -6,6 +6,7 @@ use crate::live_loop as looped;
 use crate::{Engine, Result, cmd};
 use serde_json::{Map, Value, json};
 use soundcraft_mix::{REGION_PARAMS_KEY, RegionParams, Shape};
+use soundcraft_model::chords::Follow;
 use soundcraft_model::{Clip, ClipContent, ClipId, Session, TrackId};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -50,7 +51,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Set Region Parameters",
             [],
             None,
-            "MIDI regions; the notes stay as they are. Audio regions with Warp on take grid, swing and strength, which move their transients. {clip?/clips?, grid?: \"off\"|\"1/1\"..\"1/64\", \"t\" for triplets, or ticks, swing?: 0..100, strength?: 0..100, transpose?: semitones, velocity?: -127..127, dynamics?: percent, gate?: percent, delay?: ticks}; null resets one — {regions}",
+            "MIDI regions; the notes stay as they are. Audio regions with Warp on take grid, swing and strength, which move their transients. {clip?/clips?, grid?: \"off\"|\"1/1\"..\"1/64\", \"t\" for triplets, or ticks, swing?: 0..100, strength?: 0..100, transpose?: semitones, velocity?: -127..127, dynamics?: percent, gate?: percent, delay?: ticks, follow?: \"off\"|\"chords\"|\"bass\"|\"scale\" (the chord track)}; null resets one — {regions}",
             always,
             set
         ),
@@ -191,13 +192,18 @@ fn patch(p: &Value) -> Result<Vec<(&'static str, i64)>> {
         let mut defaults = RegionParams::default();
         let n = match value {
             Value::Null => defaults.slot(name).copied(),
+            Value::String(follow) if name == "follow" => Follow::NAMES.iter().position(|n| n == follow).map(|i| i as i64),
             Value::String(grid) if name == "grid" => GRIDS.iter().find(|(g, _)| g == grid).map(|(_, ticks)| *ticks),
             // JSON from some callers has 12.0 for 12.
             v => v.as_i64().or_else(|| v.as_f64().filter(|f| f.fract() == 0.0 && f.abs() < 1e9).map(|f| f as i64)),
         };
         let n = n.filter(|n| (min..=max).contains(n)).ok_or_else(|| {
             let names: Vec<&str> = GRIDS.iter().map(|(g, _)| *g).collect();
-            let or = if name == "grid" { format!(", or one of {}", names.join(", ")) } else { String::new() };
+            let or = match name {
+                "grid" => format!(", or one of {}", names.join(", ")),
+                "follow" => format!(", or one of {}", Follow::NAMES.join(", ")),
+                _ => String::new(),
+            };
             bad(SET, format!("`{name}` must be a whole number from {min} to {max}{or}"))
         })?;
         patch.push((name, n));

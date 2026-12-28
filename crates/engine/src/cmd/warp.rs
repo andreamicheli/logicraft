@@ -229,13 +229,21 @@ fn detect(e: &mut Engine, p: &Value) -> Result<Value> {
     sources.sort_unstable();
     sources.dedup();
     let mut found = Vec::new();
+    let mut waits = false;
     for source in sources {
-        let list = {
+        let made = {
             let s = e.session();
             let audio = s.pool.get(SourceId(source)).ok_or_else(|| bad(DETECT, "the audio file is missing"))?;
-            warp::detect(audio, s.sample_rate, sensitivity).map_err(|why| bad(DETECT, &why))?
+            let task = warp::Task::Transients { audio: std::sync::Arc::clone(audio), rate: s.sample_rate, sensitivity };
+            e.slow(task).map_err(|why| bad(DETECT, &why))?
         };
-        found.push((source, list));
+        match made {
+            Some(warp::Made::Transients(list)) => found.push((source, list)),
+            _ => waits = true,
+        }
+    }
+    if waits {
+        return Ok(Value::Null);
     }
     let files: Vec<Value> = found.iter().map(|(source, list)| json!({"source": source, "transients": list.len()})).collect();
     for (source, list) in found {

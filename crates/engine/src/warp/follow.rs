@@ -160,7 +160,7 @@ impl Edit {
         };
         if wanted.is_some() && transients(s, w.source).is_none() && !at_once() {
             let audio = audio_of(s, source)?;
-            if let Made::Transients(found) = stock.get(Task::Transients { audio, rate: s.sample_rate })? {
+            if let Made::Transients(found) = stock.get(Task::Transients { audio, rate: s.sample_rate, sensitivity: 0.5 })? {
                 set_transients(s, w.source, Some(found));
             }
         }

@@ -15,7 +15,6 @@ mod stock;
 
 pub use clock::Clock;
 pub(crate) use follow::follow;
-pub(crate) use render::detect;
 pub(crate) use samplers::{RATIOS, follow_samplers};
 pub(crate) use stock::{Made, Stock, Task};
 

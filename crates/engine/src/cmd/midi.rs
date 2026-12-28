@@ -247,7 +247,7 @@ fn editor_view(e: &mut Engine, p: &Value) -> Result<Value> {
 /// the CLI and headless MCP, no instrument on the track, or an inactive track), so a caller never
 /// takes a silent note for a played one. Releases follow the same path: whoever sounds a note
 /// releases it, or releases them all with `{track, on: false}`.
-fn audition(e: &mut Engine, p: &Value) -> Result<Value> {
+pub(super) fn audition(e: &mut Engine, p: &Value) -> Result<Value> {
     const CMD: &str = "midi.audition";
     let track = track_param(e, CMD, p, "track")?.ok_or_else(|| bad(CMD, "`track` required"))?;
     let on = p.get("on").ok_or_else(|| bad(CMD, "`on` required: true sounds the note, false releases it"))?;
@@ -317,7 +317,7 @@ pub fn scientific_note_name(pitch: u8) -> String {
 /// The grid step in ticks at session tick `at`, from the session's grid value (a sixteenth for a
 /// non-musical grid). A bar grid follows the meter there, so a bar in 3/4 is three quarter notes.
 fn grid_ticks(s: &Session, at: i64) -> i64 {
-    match s.edit.grid {
+    match s.grid_value(s.tempo.tick_to_samples(at, s.sample_rate)) {
         soundcraft_time::GridValue::Note { value, dotted, triplet } => {
             let mut g = if value == soundcraft_time::NoteValue::Bar { s.tempo.meter_at_tick(at).ticks_per_bar() } else { value.ticks() };
             if dotted {
@@ -473,7 +473,7 @@ pub(super) fn seq_mut<'a>(e: &'a mut Engine, id: ClipId, cmd: &str) -> Result<&'
 fn notes(e: &mut Engine, p: &Value) -> Result<Value> {
     let id = clip_id(p, "midi.notes")?;
     match e.session().find_clip(id).map(|(_, c)| &c.content) {
-        Some(ClipContent::Midi { sequence }) => Ok(json!({"notes": sequence.notes})),
+        Some(ClipContent::Midi { sequence }) => Ok(json!({"notes": sequence.notes.iter().map(crate::inspect::note).collect::<Vec<_>>()})),
         _ => Err(bad("midi.notes", "not a MIDI clip")),
     }
 }
@@ -551,7 +551,7 @@ fn note_edit(e: &mut Engine, p: &Value) -> Result<Value> {
     let edited = *n;
     pressure_follows(&mut seq.ctrls, &before, &seq.notes, false);
     let new_of = sort_tracked(seq);
-    Ok(json!({"note": edited, "index": new_of.get(idx), "note_map": [note_map(id, new_of.iter().copied().map(Some))]}))
+    Ok(json!({"note": crate::inspect::note(&edited), "index": new_of.get(idx), "note_map": [note_map(id, new_of.iter().copied().map(Some))]}))
 }
 
 fn indices(p: &Value) -> Vec<usize> {
@@ -1091,7 +1091,7 @@ fn notes_join(e: &mut Engine, p: &Value) -> Result<Value> {
             Some((_, last)) if last.channel == n.channel && last.pitch == n.pitch && i128::from(n.start) <= end_of(last) => {
                 if end > end_of(last) {
                     last.length = i64::try_from(end - i128::from(last.start)).map_err(|_| bad(CMD, "the joined note would be too long"))?;
-                    last.release_velocity = n.release_velocity;
+                    *last = soundcraft_midi::with_mute(Note { release_velocity: n.release_velocity, ..*last }, soundcraft_midi::is_muted(last));
                 }
             }
             _ => joined.push((i, n)),

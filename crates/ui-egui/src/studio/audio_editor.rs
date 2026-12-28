@@ -2,7 +2,7 @@
 //! transients and markers ([`super::warp::points`]) or Tune's notes over a keyboard ([`notes`]), with an inspector
 //! beside them ([`side`]). Its other tab shows the file behind the region ([`file`]). Everything it changes is an engine command.
 
-mod file;
+pub(crate) mod file;
 mod notes;
 mod side;
 mod wave;
@@ -68,6 +68,9 @@ pub struct AudioEditor {
     /// The selected part of the file, in samples of it.
     #[serde(skip)]
     selection: Option<(Samples, Samples)>,
+    /// The operation whose audio is being made, by the ticket of its edit.
+    #[serde(skip)]
+    processing: Option<(u64, &'static str)>,
     #[serde(skip)]
     run: Run,
     #[serde(skip)]
@@ -87,6 +90,7 @@ impl Default for AudioEditor {
             gain_db: 3.0,
             peak_db: -0.1,
             selection: None,
+            processing: None,
             run: Run::default(),
             file_run: Run::default(),
         }

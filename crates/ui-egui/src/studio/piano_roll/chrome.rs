@@ -1,9 +1,9 @@
 //! The roll's local menu row, its inspector and its tool menu.
 
-use super::{Edited, SCALE_NAMES, note_command, targets, transpose};
+use super::{Edited, SCALE_NAMES, note_command, on_targets, regions, transpose};
 use crate::SoundApp;
 use crate::studio::controls::menu_button;
-use crate::studio::editors::{QUANTIZE_GRIDS, RollTool, Snap, ZOOM_X, ZOOM_Y};
+use crate::studio::editors::{Others, QUANTIZE_GRIDS, RollTool, Snap, ZOOM_X, ZOOM_Y};
 use crate::theme::Tokens;
 use crate::widgets::show_focus;
 use egui::{Align2, Color32, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
@@ -57,7 +57,7 @@ fn edit_menu(app: &mut SoundApp, ui: &mut Ui, clip: Option<&Edited>) {
     let chosen = json!({"clip": clip.id.0, "indices": app.midi.selected});
     if item(ui, some, "Cut Notes", &chord(ui, "⌘X", "Ctrl+X")) {
         note_command(app, "midi.notes_cut", chosen.clone());
-        app.midi.selected.clear();
+        regions::clear(app);
     }
     if item(ui, some, "Copy Notes", &chord(ui, "⌘C", "Ctrl+C")) {
         run(app, "midi.notes_copy", chosen.clone());
@@ -69,20 +69,26 @@ fn edit_menu(app: &mut SoundApp, ui: &mut Ui, clip: Option<&Edited>) {
     if item(ui, some, "Duplicate Notes", &chord(ui, "⌘D", "Ctrl+D")) {
         note_command(app, "midi.notes_duplicate", chosen.clone());
     }
-    if item(ui, some, "Delete Notes", "⌫") {
-        let selected = app.midi.selected.clone();
-        super::delete(app, &selected);
+    let any = regions::any_selected(app);
+    if item(ui, any, "Delete Notes", "⌫") {
+        super::delete_selected(app);
+    }
+    if item(ui, any, "Mute Notes On/Off", "M") {
+        super::mute_selected(app);
+    }
+    if item(ui, !clip.notes.is_empty(), "Split Notes at Playhead", &chord(ui, "⌘T", "Ctrl+T")) {
+        super::split_at_playhead(app);
     }
     ui.separator();
     if item(ui, !clip.notes.is_empty(), "Select All Notes", &chord(ui, "⌘A", "Ctrl+A")) {
-        app.midi.selected = (0..clip.notes.len()).collect();
+        regions::select_where(app, clip, 0, false, |_, _| true);
     }
 }
 
 fn functions_menu(app: &mut SoundApp, ui: &mut Ui, clip: Option<&Edited>) {
     let Some(clip) = clip else { return };
     let any = !clip.notes.is_empty();
-    let some = !app.midi.selected.is_empty();
+    let some = regions::any_selected(app);
     if item(ui, any, "Quantize Timing", "Q") {
         super::quantize(app);
     }
@@ -101,18 +107,33 @@ fn functions_menu(app: &mut SoundApp, ui: &mut Ui, clip: Option<&Edited>) {
         }
     }
     ui.separator();
+    if item(ui, any, "Note Legato", "") {
+        on_targets(app, "midi.notes_legato", json!({}));
+    }
+    if item(ui, any, "Note Legato, Cutting Overlaps", "") {
+        on_targets(app, "midi.notes_legato", json!({"force": true}));
+    }
     if item(ui, some, "Glue Notes", "") {
-        note_command(app, "midi.notes_glue", json!({"clip": clip.id.0, "indices": app.midi.selected}));
+        regions::command(app, "midi.notes_glue", json!({}));
     }
     if item(ui, any, "Fix Overlapping Notes", "") {
-        note_command(app, "midi.notes_fix_overlaps", json!({"clip": clip.id.0, "indices": targets(app, clip)}));
-        app.midi.selected.clear();
+        on_targets(app, "midi.notes_fix_overlaps", json!({}));
+        regions::clear(app);
+    }
+    ui.separator();
+    let on = super::step_input_on(app);
+    if item(ui, true, if on { "Turn Step Input Off" } else { "Step Input" }, "") {
+        run(app, "studio.roll", json!({"step_input": !on}));
+    }
+    if item(ui, true, "Musical Typing", &chord(ui, "⌘K", "Ctrl+K")) {
+        run(app, "studio.musical_typing", json!({}));
     }
 }
 
 fn view_menu(app: &mut SoundApp, ui: &mut Ui) {
     let ed = &app.ui.studio.editor;
-    let (inspector, lane_open, lane) = (ed.inspector, ed.lane_open, ed.lane);
+    let (inspector, lane_open, lane, drums, others) = (ed.inspector, ed.lane_open, ed.lane, ed.drum_view, ed.others);
+    let chord_tones = ed.chord_tones;
     let names = soundcraft_engine::cmd::midi_editor_note_names(app.engine.session());
     let toggle = |ui: &mut Ui, on: bool, label: &'static str| {
         let clicked = ui.selectable_label(on, text(label)).clicked();
@@ -129,6 +150,18 @@ fn view_menu(app: &mut SoundApp, ui: &mut Ui) {
     }
     if toggle(ui, names, "Note Names") {
         run(app, "midi.editor_note_names", json!({}));
+    }
+    if toggle(ui, chord_tones, "Chord Tones") {
+        run(app, "studio.roll", json!({"chord_tones": !chord_tones}));
+    }
+    if toggle(ui, drums, "Drum View") {
+        run(app, "studio.roll", json!({"drum_view": !drums}));
+    }
+    ui.separator();
+    for other in Others::ALL {
+        if toggle(ui, others == other, other.label()) {
+            run(app, "studio.roll", json!({"others": other.id()}));
+        }
     }
     ui.separator();
     for other in crate::studio::editors::Lane::ALL {
@@ -173,6 +206,19 @@ fn tool_icon(p: &egui::Painter, r: Rect, tool: RollTool, c: Color32) {
             p.circle_stroke(at(0.5, 0.5), r.width() * 0.32, s);
             line(at(0.27, 0.73), at(0.73, 0.27));
         }
+        RollTool::Brush => {
+            // A row of notes under a slanted handle.
+            line(at(0.85, 0.08), at(0.5, 0.5));
+            for x in [0.08, 0.4, 0.72] {
+                p.rect_filled(Rect::from_min_max(at(x, 0.68), at(x + 0.22, 0.88)), 1.0, c);
+            }
+        }
+        RollTool::TimeRange => {
+            for x in [0.2, 0.8] {
+                line(at(x, 0.1), at(x, 0.9));
+            }
+            line(at(0.32, 0.5), at(0.68, 0.5));
+        }
     }
 }
 
@@ -211,22 +257,12 @@ pub(super) fn tool_popup(app: &mut SoundApp, ui: &mut Ui) {
                 for tool in RollTool::ALL {
                     let (r, resp) = ui.allocate_exact_size(vec2(170.0, 22.0), Sense::click());
                     let on = tool == now;
-                    let name = if tool.available() {
-                        text(tool.label()).to_owned()
-                    } else {
-                        crate::localized_format!("{tool} (not available yet)", tool = text(tool.label()))
-                    };
-                    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, tool.available(), on, &name));
-                    if tool.available() && (on || resp.hovered()) {
+                    let name = text(tool.label());
+                    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, name));
+                    if on || resp.hovered() {
                         ui.painter().rect_filled(r, 4.0, if on { t.accent } else { t.button_hi });
                     }
-                    let ink = if !tool.available() {
-                        t.text_dim.gamma_multiply(0.6)
-                    } else if on {
-                        t.ink_on(t.accent)
-                    } else {
-                        t.text
-                    };
+                    let ink = if on { t.ink_on(t.accent) } else { t.text };
                     tool_icon(ui.painter(), Rect::from_center_size(pos2(r.min.x + 13.0, r.center().y), vec2(14.0, 14.0)), tool, ink);
                     ui.painter().text(pos2(r.min.x + 28.0, r.center().y), Align2::LEFT_CENTER, text(tool.label()), crate::theme::regular(12.0), ink);
                     ui.painter().text(
@@ -237,8 +273,7 @@ pub(super) fn tool_popup(app: &mut SoundApp, ui: &mut Ui) {
                         ink,
                     );
                     show_focus(ui.painter(), r, &resp);
-                    let resp = if tool.available() { resp } else { resp.on_hover_text(text("Notes can't be muted yet")) };
-                    if resp.clicked() && tool.available() {
+                    if resp.clicked() {
                         picked = Some(tool);
                     }
                 }
@@ -298,6 +333,7 @@ pub(super) fn menu_row(app: &mut SoundApp, ui: &mut Ui, r: Rect, clip: Option<&E
             }
         }
     });
+    step_buttons(app, &mut left);
     let taken = left.min_rect().max.x;
 
     let mut right = ui.new_child(
@@ -313,6 +349,33 @@ pub(super) fn menu_row(app: &mut SoundApp, ui: &mut Ui, r: Rect, clip: Option<&E
         let area = r.with_min_x(taken + 14.0).with_max_x((room - 10.0).max(taken + 14.0));
         ui.painter().with_clip_rect(area).text(pos2(area.min.x, r.center().y), Align2::LEFT_CENTER, say, crate::theme::mono(11.0), t.text_dim);
     }
+}
+
+/// Step input's switch and, while it is on, how long its steps are.
+fn step_buttons(app: &mut SoundApp, ui: &mut Ui) {
+    let t = Tokens::current();
+    let on = super::step_input_on(app);
+    let label = egui::RichText::new(text("Step Input")).font(crate::theme::regular(11.5)).color(if on { t.ink_on(t.rec) } else { t.text });
+    let button = egui::Button::new(label).fill(if on { t.rec } else { t.button }).min_size(vec2(0.0, 19.0));
+    let resp = ui.add(button);
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, text("Step Input")));
+    let hint = text("Write what you play at the playhead, step by step. Right is a rest, Left goes back, Backspace takes the last step back.");
+    if resp.on_hover_text(hint).clicked() {
+        run(app, "studio.roll", json!({"step_input": !on}));
+    }
+    if !on {
+        return;
+    }
+    let now = app.ui.studio.editor.step_length.clone();
+    let name = crate::localized_format!("Step length: {value}", value = now);
+    menu_button(ui, &now, &name, |ui| {
+        for value in QUANTIZE_GRIDS {
+            if ui.selectable_label(value == now, value).clicked() {
+                run(app, "studio.roll", json!({"step_length": value}));
+                ui.close();
+            }
+        }
+    });
 }
 
 fn zoom_sliders(app: &mut SoundApp, ui: &mut Ui) {
@@ -458,8 +521,7 @@ fn velocity(app: &mut SoundApp, ui: &mut Ui, clip: &Edited) {
         && value != first
         && matches!(app.engine.session().find_clip(clip.id).map(|c| &c.1.content), Some(ClipContent::Midi { .. }))
     {
-        let params = json!({"clip": clip.id.0, "indices": app.midi.selected, "add": value - first});
-        note_command(app, "midi.notes_velocity", params);
+        regions::command(app, "midi.notes_velocity", json!({"add": value - first}));
         app.ui.studio.editor.run.velocity = Some(value.clamp(1, 127) as u8);
     }
 }

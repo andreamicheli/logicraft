@@ -642,6 +642,39 @@ impl Plugin for RingMod {
     }
 
     fn process(&mut self, io: &mut [Vec<f32>], frames: usize) {
+        self.run(io, None, frames);
+    }
+
+    /// The key drives the envelope follower (Mod Source: Envelope).
+    fn accepts_key(&self) -> bool {
+        true
+    }
+
+    fn process_keyed(&mut self, io: &mut [Vec<f32>], key: &[Vec<f32>], frames: usize) {
+        self.run(io, Some(key), frames);
+    }
+
+    fn tail_samples(&self) -> usize {
+        let effect = self.p.choice(0);
+        let tail = match effect {
+            1 => ms_to_samples(2.0 * RING_FM_SWING_MS, self.sr) as usize + 4,
+            2 | 3 => {
+                // Time for the feedback to fall by 60 dB at the longest period the modulation reaches.
+                let fb = (self.p.v(2) / 100.0).clamp(0.0, 0.99);
+                let repeats = if fb < 1e-3 { 1.0 } else { (-60.0 / (20.0 * fb.log10())).min(500.0) + 1.0 };
+                (self.longest_period() * repeats) as usize
+            }
+            _ => 0,
+        };
+        // The effect being left still sounds until its fade is over, and a second change waits for
+        // the first fade and then fades on its own.
+        tail.saturating_add(self.effect.fade_left(effect))
+    }
+}
+
+impl RingMod {
+    /// Runs a block; the envelope follower listens to `key` when there is one.
+    fn run(&mut self, io: &mut [Vec<f32>], key: Option<&[Vec<f32>]>, frames: usize) {
         let ch = self.lines.len().min(io.len());
         let frames = frames_in(io, frames, ch);
         let effect = self.p.choice(0);
@@ -660,7 +693,7 @@ impl Plugin for RingMod {
                 }
             }
             let switch = self.effect;
-            let level = io.iter().take(ch).filter_map(|b| b.get(n)).filter(|x| x.is_finite()).fold(0.0f32, |m, x| m.max(x.abs()));
+            let level = key.unwrap_or(io).iter().take(ch).filter_map(|b| b.get(n)).filter(|x| x.is_finite()).fold(0.0f32, |m, x| m.max(x.abs()));
             let k = if level > self.env { self.env_attack } else { self.env_release };
             self.env = flush(level + (self.env - level) * k);
             let lfo = Lfo::sin_at(self.lfo.tick(inc));
@@ -715,22 +748,5 @@ impl Plugin for RingMod {
                 *x = dry * (1.0 - mix) + wet * mix;
             }
         }
-    }
-
-    fn tail_samples(&self) -> usize {
-        let effect = self.p.choice(0);
-        let tail = match effect {
-            1 => ms_to_samples(2.0 * RING_FM_SWING_MS, self.sr) as usize + 4,
-            2 | 3 => {
-                // Time for the feedback to fall by 60 dB at the longest period the modulation reaches.
-                let fb = (self.p.v(2) / 100.0).clamp(0.0, 0.99);
-                let repeats = if fb < 1e-3 { 1.0 } else { (-60.0 / (20.0 * fb.log10())).min(500.0) + 1.0 };
-                (self.longest_period() * repeats) as usize
-            }
-            _ => 0,
-        };
-        // The effect being left still sounds until its fade is over, and a second change waits for
-        // the first fade and then fades on its own.
-        tail.saturating_add(self.effect.fade_left(effect))
     }
 }

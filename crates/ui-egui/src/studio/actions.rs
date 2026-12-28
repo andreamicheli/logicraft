@@ -72,6 +72,8 @@ pub(crate) const ACTIONS: &[(&str, &str, &str)] = &[
     ("studio.transpose_octave_up", "event.transpose", r#"{"semitones": 12}"#),
     ("studio.transpose_octave_down", "event.transpose", r#"{"semitones": -12}"#),
     ("studio.repeat", "edit.repeat", r#"{"count": 1}"#),
+    ("studio.start_to_playhead", "region.set_edge", r#"{"edge": "start"}"#),
+    ("studio.end_to_playhead", "region.set_edge", r#"{"edge": "end"}"#),
     // Tracks.
     ("studio.tracks_taller", "studio.tracks_step", r#"{"by": 1}"#),
     ("studio.tracks_lower", "studio.tracks_step", r#"{"by": -1}"#),

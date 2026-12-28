@@ -51,6 +51,7 @@ pub mod plugin_windows;
 pub mod preferences;
 pub mod rendering;
 pub mod shortcuts;
+mod sidechain_menu;
 pub mod studio;
 pub mod theme;
 pub mod toolbar;

@@ -4,7 +4,7 @@
 //! want. A host that must go on drawing asks for [`Engine::defer_renders`]. Such an edit is then set aside, the
 //! document as it was, until the host has done the [`Work`] on a thread of its own and hands it in with
 //! [`Engine::finish_render`]. Only then the edit is made, all of it in one undo step. Until then it can be cancelled,
-//! and nothing happened. Edits that need nothing rendered go on meanwhile; those that do wait in line.
+//! and nothing happened. A command whose own work is slow asks for it with [`Engine::slow`] and waits the same way. Edits that need nothing rendered go on meanwhile; those that do wait in line.
 
 use crate::warp::{Made, Stock, Task};
 use crate::{Engine, Result, StateGenerations};
@@ -37,6 +37,8 @@ pub struct Pending {
     value: Value,
     tasks: Vec<Task>,
     goes: u32,
+    /// Its command asked for the audio before it changed anything, so it has to run once that is there.
+    unmade: bool,
 }
 
 /// What `execute` knows of an edit when it sets it aside.
@@ -113,7 +115,7 @@ impl Engine {
     /// document changed since, or its tempo is what changes: then regions are not yet where they will be.
     pub fn promised(&self) -> Option<&Arc<Session>> {
         let p = self.pending.front()?;
-        (Arc::ptr_eq(&p.before, &self.doc) && p.ran.tempo.tempos() == p.before.tempo.tempos()).then_some(&p.ran)
+        (!p.unmade && Arc::ptr_eq(&p.before, &self.doc) && p.ran.tempo.tempos() == p.before.tempo.tempos()).then_some(&p.ran)
     }
 
     /// Drops every waiting edit. False when there is none.
@@ -170,7 +172,7 @@ impl Engine {
 
     /// Puts what the waiting edit made in place of running its command, when it was made on this document.
     pub(crate) fn redo_aside(&mut self, p: &Pending) -> Option<Value> {
-        if !Arc::ptr_eq(&p.gens.0, &self.state_gens) || self.edited_since(&p.before) {
+        if p.unmade || !Arc::ptr_eq(&p.gens.0, &self.state_gens) || self.edited_since(&p.before) {
             return None;
         }
         let now = std::mem::replace(&mut self.doc, Arc::clone(&p.ran));
@@ -188,8 +190,21 @@ impl Engine {
         Some(p.value.clone())
     }
 
+    /// Slow work a command needs before it changes anything. `None` when a host does it and the command is to return at
+    /// once, whatever it answers: it runs again when the work is done.
+    pub(crate) fn slow(&mut self, task: Task) -> std::result::Result<Option<Made>, String> {
+        if let Some(i) = self.stock.iter().position(|(t, _)| *t == task) {
+            return self.stock.swap_remove(i).1.map(Some);
+        }
+        if self.defers && self.depth == 1 && self.goes < MOST_GOES {
+            self.asked.push(task);
+            return Ok(None);
+        }
+        task.run().map(Some)
+    }
+
     /// Sets an edit aside until its audio is there, with the document as it was.
-    pub(crate) fn put_aside(&mut self, a: Aside, again: Option<Pending>, dirty: bool) {
+    pub(crate) fn put_aside(&mut self, a: Aside, again: Option<Pending>, dirty: bool, unmade: bool) {
         self.serials += 1;
         let ran = std::mem::replace(&mut self.doc, Arc::clone(&a.before));
         let gens_ran = std::mem::replace(&mut self.state_gens, Arc::clone(&a.gens));
@@ -212,6 +227,7 @@ impl Engine {
             value: a.value,
             tasks: a.tasks,
             goes: again.as_ref().map_or(0, |p| p.goes + 1),
+            unmade,
         };
         if again.is_some() {
             self.pending.push_front(p);

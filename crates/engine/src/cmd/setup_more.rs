@@ -1013,6 +1013,7 @@ fn import_session_data(e: &mut Engine, p: &Value) -> Result<Value> {
             }
         }
     }
+    super::sidechain::import_keys(s, &other, &out, &here);
     import_groups(s, &other, links.iter().zip(&out).map(|((donor, ..), id)| (donor.0, *id)));
     s.edit.selected_tracks = out.clone();
     Ok(json!({"tracks": out, "sources": map.len() + movies.len(), "missing": missing}))
