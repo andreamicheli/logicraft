@@ -1,6 +1,9 @@
 //! `pattern.*`: step patterns in MIDI regions ([`crate::pattern`]). Every edit changes the data on the clip and
 //! regenerates its notes in the same undo step.
 
+mod live;
+mod rows;
+
 use super::{CommandSpec, always, bad, clip_id, str_param, track_param};
 use crate::pattern::{
     self, MAX_ROWS, MAX_STEPS, Mode, Param, Pattern, PatternClip, Rate, Row, Scale, Step, Target, clip_ticks, from_sequence, target_name,
@@ -66,7 +69,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Add Pattern Row",
             [],
             None,
-            "{clip, pitch?: 0..127 | controller?: 0..127|\"pitch_bend\"|\"pressure\" | from_clip?: a row for each pitch of that MIDI clip, name?, color?: [r,g,b], channel?: 0..15, index?} → {rows: [ids added]}",
+            "{clip, pitch?: 0..127 | controller?: 0..127|\"pitch_bend\"|\"pressure\" | automation?: a lane of the track as automation.set_point takes it (volume, pan, plugin:a:<parameter>, ...), whose steps' velocity 0..127 spans low?..high? | from_clip?: a row for each pitch of that MIDI clip, name?, color?: [r,g,b], channel?: 0..15, index?} → {rows: [ids added]}",
             always,
             row_add
         ),
@@ -77,7 +80,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Set Pattern Row Properties",
             [],
             None,
-            "{clip, row, name?, color?: [r,g,b], mute?, solo?, length?: 1..256|null, rate?: as pattern.set|null, mode?: as pattern.set|null, seed?, octave?: -4..4, transpose?: -48..48 semitones, channel?, pitch?, controller?}; null gives the pattern's own",
+            "{clip, row, name?, color?: [r,g,b], mute?, solo?, length?: 1..256|null, rate?: as pattern.set|null, mode?: as pattern.set|null, seed?, octave?: -4..4, transpose?: -48..48 semitones, channel?, pitch?, controller?, automation?, low?, high?: the values of an automation row's steps at 0 and 127}; null gives the pattern's own",
             always,
             row_set
         ),
@@ -92,6 +95,24 @@ pub fn specs() -> Vec<CommandSpec> {
         ),
         cmd!("pattern.clear_row", "Clear Pattern Row", [], None, "{clip, row}", always, clear_row),
         cmd!("pattern.rotate_row", "Rotate Pattern Row", [], None, "{clip, row, by?: steps, negative to the left (1)}", always, rotate_row),
+        cmd!(
+            "pattern.fill_row",
+            "Fill Pattern Row",
+            [],
+            None,
+            "{clip, row, every?: light every Nth step, 1..64 (1), from?: first step (0)} — the other steps go out and keep their values → {lit}",
+            always,
+            rows::fill_row
+        ),
+        cmd!(
+            "pattern.record_step",
+            "Record Pattern Step",
+            [],
+            None,
+            "{clip, pitch: 0..127, velocity?: 1..127 (100), step?: the step to light | at?: samples on the timeline, taken to the nearest step, gate?: 5..400} — lights a step of the row that plays the pitch, adding the row when there is none → {row, step}",
+            always,
+            live::record_step
+        ),
         cmd!(noundo "pattern.save", "Save Pattern Template", [], None, "{clip, name} — keeps the pattern in the settings folder for later", always, save),
         cmd!("pattern.load", "Load Pattern Template", [], None, "{clip, name: as pattern.list shows it}", always, load),
         cmd!(query "pattern.list", "List Pattern Templates", [], None, "{} → {patterns: [{name, source: \"starter\"|\"user\"}]}", always, list),
@@ -461,6 +482,9 @@ fn set_step_value(e: &mut Engine, p: &Value) -> Result<Value> {
 
 fn row_add(e: &mut Engine, p: &Value) -> Result<Value> {
     const CMD: &str = "pattern.row_add";
+    if let Some(lane) = rows::lane_param(e, p, CMD, None)? {
+        return rows::add_lane(e, p, CMD, lane);
+    }
     let target = target_param(p, CMD)?;
     let learned: Vec<Target> = match p.get("from_clip").and_then(Value::as_u64) {
         Some(from) => {
@@ -546,7 +570,13 @@ fn row_set(e: &mut Engine, p: &Value) -> Result<Value> {
     let transpose = whole(p, CMD, "transpose", -48..=48)?;
     let channel = whole(p, CMD, "channel", 0..=15)?;
     let target = target_param(p, CMD)?;
+    let old = read(e, CMD, clip_id(p, CMD)?)?.0.pattern.rows.into_iter().find(|r| p["row"] == r.id).and_then(|r| r.lane);
+    let lane = rows::lane_param(e, p, CMD, old.as_ref())?;
     edit(e, CMD, p, |_, d| {
+        if let Some(lane) = &lane {
+            let row = row_param(&mut d.pattern, p, CMD)?.id;
+            rows::check_free(&d.pattern, Some(row), lane, CMD)?;
+        }
         let r = row_param(&mut d.pattern, p, CMD)?;
         if let Some(n) = name.filter(|n| !n.is_empty()) {
             r.name = n;
@@ -567,7 +597,11 @@ fn row_set(e: &mut Engine, p: &Value) -> Result<Value> {
         r.octave = octave.map_or(r.octave, |v| v as i8);
         r.transpose = transpose.map_or(r.transpose, |v| v as i8);
         r.channel = channel.map_or(r.channel, |v| v as u8);
-        r.target = target.unwrap_or(r.target);
+        if let Some(t) = target {
+            (r.target, r.lane) = (t, None);
+        } else if let Some(lane) = lane {
+            (r.target, r.lane) = (Target::Automation, Some(lane));
+        }
         Ok(json!({}))
     })
 }
@@ -723,7 +757,11 @@ fn from_midi(e: &mut Engine, p: &Value) -> Result<Value> {
     let found = from_sequence(sequence, span, rate, &TRACK_COLORS).map_err(|m| bad(CMD, m))?;
     let was: Vec<(i64, i64, u8, u8)> =
         sequence.notes.iter().filter(|n| !soundcraft_midi::is_muted(n)).map(|n| (n.start, n.length, n.pitch, n.velocity)).collect();
-    let data = PatternClip { pattern: found, offset: 0, detached: false };
+    let mut data = PatternClip { pattern: found, offset: 0, detached: false };
+    // The notes say nothing about automation: those rows of the pattern stay.
+    if let Some(old) = PatternClip::read(clip) {
+        rows::keep_lanes(&mut data.pattern, old.pattern);
+    }
     let mut now = data.pattern.generate(0, span).notes.iter().map(|n| (n.start, n.length, n.pitch, n.velocity)).collect::<Vec<_>>();
     let mut was_sorted = was;
     now.sort_unstable();

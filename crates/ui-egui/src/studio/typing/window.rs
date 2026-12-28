@@ -28,7 +28,7 @@ pub(in crate::studio) fn show(app: &mut SoundApp, ctx: &egui::Context) {
         .open(&mut open)
         .collapsible(false)
         .resizable(false)
-        .default_pos(pos2(area.center().x - 220.0, area.max.y - 320.0))
+        .default_pos(pos2(area.center().x - 220.0, area.min.y + 130.0))
         .show(ctx, |ui| content(app, ui));
     if !open {
         run(app, json!({"open": false}));
@@ -40,7 +40,7 @@ fn printed(app: &SoundApp, i: usize) -> String {
     if let Some(s) = app.ui.studio.typing.printed.get(&i) {
         return s.clone();
     }
-    NOTES.get(i).map_or(String::new(), |k| k.symbol_or_name().to_owned())
+    NOTES.get(i).map_or(String::new(), |k| if *k == Key::Quote { "'".to_owned() } else { k.symbol_or_name().to_owned() })
 }
 
 fn content(app: &mut SoundApp, ui: &mut Ui) {
