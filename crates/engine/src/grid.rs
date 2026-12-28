@@ -31,12 +31,39 @@ pub struct Scene {
     pub name: String,
 }
 
+/// A note of a MIDI controller and the place in the grid it stands for: a cell's, a scene, a track to stop, or, with
+/// neither, all of them to stop.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pad {
+    pub note: u8,
+    /// 1 to 16, `None` for any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track: Option<TrackId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene: Option<u64>,
+}
+
+impl Pad {
+    pub fn hears(&self, channel: u8, note: u8) -> bool {
+        self.note == note && self.channel.is_none_or(|own| own == channel)
+    }
+
+    /// Whether some note would play both.
+    pub(crate) fn hears_as(&self, other: &Pad) -> bool {
+        self.note == other.note && self.channel.zip(other.channel).is_none_or(|(a, b)| a == b)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Settings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     quantize: Option<String>,
     #[serde(default = "first_scenes")]
     scenes: Vec<Scene>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pads: Vec<Pad>,
 }
 
 fn first_scenes() -> Vec<Scene> {
@@ -45,11 +72,23 @@ fn first_scenes() -> Vec<Scene> {
 
 fn settings(s: &Session) -> Settings {
     let kept = extension::get::<Settings>(s, Scope::Session, GRID_KEY).ok().flatten();
-    kept.unwrap_or_else(|| Settings { quantize: None, scenes: first_scenes() })
+    kept.unwrap_or_else(|| Settings { quantize: None, scenes: first_scenes(), pads: Vec::new() })
 }
 
 pub fn scenes(s: &Session) -> Vec<Scene> {
     settings(s).scenes
+}
+
+pub fn pads(s: &Session) -> Vec<Pad> {
+    settings(s).pads
+}
+
+pub(crate) fn set_pads(s: &mut Session, mut pads: Vec<Pad>) -> Result<bool> {
+    // Those of tracks and scenes that are gone go, too.
+    let known = scenes(s);
+    pads.retain(|p| p.track.is_none_or(|t| s.track(t).is_some()) && p.scene.is_none_or(|id| known.iter().any(|x| x.id == id)));
+    let now = Settings { pads, ..settings(s) };
+    extension::set(s, Scope::Session, GRID_KEY, Some(&now))
 }
 
 pub(crate) fn set_scenes(s: &mut Session, scenes: Vec<Scene>) -> Result<bool> {

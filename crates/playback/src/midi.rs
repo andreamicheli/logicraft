@@ -47,7 +47,7 @@ pub(crate) const INCOMING: usize = 1024;
 const RECORDED: usize = 16_384;
 
 /// A fixed-size queue of stamped events for one reader and one writer at a time. Lock-free.
-struct Ring {
+pub(crate) struct Ring {
     stamps: Vec<AtomicI64>,
     events: Vec<AtomicU32>,
     write: AtomicUsize,
@@ -55,7 +55,7 @@ struct Ring {
 }
 
 impl Ring {
-    fn new(capacity: usize) -> Ring {
+    pub(crate) fn new(capacity: usize) -> Ring {
         let n = capacity.next_power_of_two();
         Ring {
             stamps: (0..n).map(|_| AtomicI64::new(0)).collect(),
@@ -65,8 +65,12 @@ impl Ring {
         }
     }
 
+    pub(crate) fn len(&self) -> usize {
+        self.write.load(Ordering::Acquire).wrapping_sub(self.read.load(Ordering::Acquire))
+    }
+
     /// False when full (the event is dropped).
-    fn push(&self, stamp: i64, event: u32) -> bool {
+    pub(crate) fn push(&self, stamp: i64, event: u32) -> bool {
         let n = self.events.len();
         let w = self.write.load(Ordering::Relaxed);
         if w.wrapping_sub(self.read.load(Ordering::Acquire)) >= n {
@@ -79,7 +83,7 @@ impl Ring {
         true
     }
 
-    fn pop(&self) -> Option<(i64, u32)> {
+    pub(crate) fn pop(&self) -> Option<(i64, u32)> {
         let n = self.events.len();
         let r = self.read.load(Ordering::Relaxed);
         if r == self.write.load(Ordering::Acquire) {
@@ -156,6 +160,8 @@ pub struct MidiFeed {
     recorded: Ring,
     /// What is played while nothing records.
     pub(crate) rolling: Rolling,
+    /// The notes the app acts on.
+    pads: crate::pads::Pads,
     /// When the feed was made. Not on the web: there is no MIDI input there, and no clock in std.
     #[cfg(not(target_arch = "wasm32"))]
     epoch: Instant,
@@ -207,6 +213,7 @@ impl Default for MidiFeed {
             writers: Mutex::new(0),
             recorded: Ring::new(RECORDED),
             rolling: Rolling::default(),
+            pads: crate::pads::Pads::default(),
             #[cfg(not(target_arch = "wasm32"))]
             epoch: Instant::now(),
             connected: AtomicUsize::new(0),
@@ -293,14 +300,16 @@ impl MidiFeed {
             return;
         }
         let data = |i: usize| bytes.get(i).copied().unwrap_or(0) & 0x7F;
-        let e = pack(&LiveMidi { offset: 0, port, status, data1: data(1), data2: data(2) });
-        {
+        let event = LiveMidi { offset: 0, port, status, data1: data(1), data2: data(2) };
+        let e = pack(&event);
+        let pad = {
             let mut owed = self.writers.lock().unwrap_or_else(PoisonError::into_inner);
             // Shut off under the same lock that `close_port` holds: a message is either in the
             // queue before the port's loss is marked, or it is discarded here.
             if open.is_some_and(|o| !o.load(Ordering::Acquire)) {
                 return;
             }
+            let pad = self.pads.take(&event);
             let now = self.now();
             // Losses from a full queue go into the queue first, where they happened: ahead of
             // the first event that fits again. Each mark carries the time its port's events
@@ -314,7 +323,7 @@ impl MidiFeed {
                 }
                 *owed &= !(1u64 << bit);
             }
-            if *owed != 0 || !self.incoming.push(now, e) {
+            if !pad && (*owed != 0 || !self.incoming.push(now, e)) {
                 // The queue is full. This may be a release, so the port's notes have to go.
                 self.dropped.fetch_add(1, Ordering::Relaxed);
                 // One time for the drop and for the loss it is: the mark in the queue and the
@@ -325,6 +334,10 @@ impl MidiFeed {
                 self.port_lost_at(port, now);
                 *owed |= midi_port_bit(port);
             }
+            pad
+        };
+        if pad {
+            self.pads.wake();
         }
         let count = (self.activity.load(Ordering::Relaxed) >> 32).wrapping_add(1) & 0xFFFF_FFFF;
         self.activity.store(count << 32 | u64::from(e), Ordering::Relaxed);
@@ -345,6 +358,7 @@ impl MidiFeed {
     /// holds. Called when the queue is full and when a port closes.
     pub fn port_lost(&self, port: u8) {
         self.port_lost_at(port, self.now());
+        self.pads.release();
     }
 
     /// [`Self::port_lost`] at the time `now`.
@@ -354,6 +368,22 @@ impl MidiFeed {
             at.fetch_max(now, Ordering::AcqRel);
         }
         self.lost.fetch_or(midi_port_bit(port), Ordering::Release);
+    }
+
+    /// UI thread: the notes (channel 1 to 16 or any, and note) the app acts on. Tracks don't hear them. With `all`, every
+    /// note is one, to find out which the user hits.
+    pub fn want_pads(&self, notes: &[(Option<u8>, u8)], all: bool) {
+        self.pads.want(notes, all);
+    }
+
+    /// `wake` is called on a device's thread when a pad was hit. The first one given stays.
+    pub fn on_pad(&self, wake: impl Fn() + Send + Sync + 'static) {
+        self.pads.on_wake(Box::new(wake));
+    }
+
+    /// UI thread: the next pad pressed or let go.
+    pub fn next_pad(&self) -> Option<crate::pads::PadHit> {
+        self.pads.next()
     }
 
     /// Audio thread: the ports that lost events since the last call ([`midi_port_bit`]). Ask

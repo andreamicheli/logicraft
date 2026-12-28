@@ -232,3 +232,58 @@ fn a_bounce_plays_the_grid_along_in_both_of_its_passes() {
     let gain = 10f32.powf(-0.1 / 20.0) / top;
     assert!(plain.iter().flatten().zip(loud.iter().flatten()).all(|(a, b)| (a * gain - b).abs() < 1e-4));
 }
+
+#[test]
+fn a_pad_starts_what_its_place_holds_and_what_plays_becomes_a_scene() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut e, [(audio, loop_), (keys, notes)]) = grid(dir.path());
+    e.grid_feed().attach(true);
+    assert_eq!(run(&mut e, "grid.pads_fill", json!({"first": 36, "columns": 2, "rows": 4}))["pads"], 4);
+    // A note of its own for the scene; the cells of the second track are a row up.
+    run(&mut e, "grid.pad_set", json!({"note": 50, "channel": 10, "scene": 1}));
+    let mut player = soundcraft_mix::MixEngine::new(48_000.0, 512);
+    player.set_grid(std::sync::Arc::clone(e.grid_feed()));
+    let mut now = 0;
+    let mut play = |e: &mut Engine, bars: i64| {
+        let s = e.session().clone();
+        let mut out = vec![vec![0.0; 512]; 2];
+        let to = now + bars * BAR;
+        while now < to {
+            let n = usize::try_from(to - now).unwrap().min(512);
+            let n = player.grid_ahead(&s, now, n, true);
+            player.render(&s, now, n, &mut out);
+            now += n as i64;
+        }
+        e.grid_poll();
+        [audio, keys].map(|t| e.grid_feed().track(TrackId(t)).unwrap().playing.map(|c| c.0))
+    };
+    assert_eq!(run(&mut e, "grid.pad", json!({"note": 38}))["does"], "cell");
+    assert_eq!(play(&mut e, 1), [None, Some(notes)]);
+    assert_eq!(run(&mut e, "grid.pad", json!({"note": 37}))["does"], "nothing", "an empty cell");
+    assert_eq!(run(&mut e, "grid.pad", json!({"note": 50}))["does"], "nothing", "another channel");
+    assert_eq!(run(&mut e, "grid.pad", json!({"note": 50, "channel": 10}))["does"], "scene");
+    assert_eq!(play(&mut e, 2), [Some(loop_), Some(notes)]);
+
+    let made = run(&mut e, "grid.scene_capture", json!({"name": "Kept"}));
+    let s = e.session();
+    for t in [audio, keys] {
+        let t = s.track(TrackId(t)).unwrap();
+        let [first, kept] = [1, id(&made, "scene")].map(|x| soundcraft_engine::grid::cell_in(t, x).unwrap().0);
+        assert_ne!(first.id, kept.id);
+        assert_eq!(first.length, kept.length);
+    }
+}
+
+#[test]
+fn several_loops_fill_a_scene_with_a_track_for_each() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut e, [(audio, _), (keys, _)]) = grid(dir.path());
+    let before = e.session().tracks.len();
+    let files = [wav(dir.path()), midi(dir.path()), wav(dir.path())];
+    let made = run(&mut e, "grid.scene_fill", json!({"paths": files, "scene": 2}));
+    let tracks: Vec<u64> = made["cells"].as_array().unwrap().iter().map(|c| id(c, "track")).collect();
+    assert_eq!(tracks[..2], [audio, keys]);
+    assert!(e.session().tracks.len() == before + 1 && !tracks[..2].contains(&tracks[2]));
+    run(&mut e, "edit.undo", json!({}));
+    assert_eq!(e.session().tracks.len(), before, "one step");
+}

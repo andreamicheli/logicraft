@@ -23,7 +23,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Get Clip Grid",
             [],
             None,
-            "{} → {quantize, recording, scenes: [{id, name}], tracks: [{track, name, plays: cells|regions, playing?, into?: ticks, queued?, stopping, switching, cells: [{clip, scene, name, kind, loop, length: ticks, start: ticks, quantize, mode, from, follow_tempo?, then?, after?: bars}]}]}",
+            "{} → {quantize, recording, scenes: [{id, name}], pads: [{note, channel?, track?, scene?}], tracks: [{track, name, plays: cells|regions, playing?, into?: ticks, queued?, stopping, switching, cells: [{clip, scene, name, kind, loop, length: ticks, start: ticks, quantize, mode, from, follow_tempo?, then?, after?: bars}]}]}",
             always,
             get
         ),
@@ -159,7 +159,7 @@ pub fn specs() -> Vec<CommandSpec> {
 
 // ---- params --------------------------------------------------------------------------------
 
-fn scene_param(s: &Session, cmd: &str, p: &Value) -> Result<Option<u64>> {
+pub(super) fn scene_param(s: &Session, cmd: &str, p: &Value) -> Result<Option<u64>> {
     let Some(v) = p.get("scene").filter(|v| !v.is_null()) else { return Ok(None) };
     let all = scenes(s);
     let found = match (v.as_u64(), v.as_str()) {
@@ -208,7 +208,7 @@ fn word<T>(cmd: &str, p: &Value, key: &str, of: fn(&str) -> Option<T>) -> Result
     }
 }
 
-fn whole(cmd: &str, p: &Value, key: &str, range: std::ops::RangeInclusive<i64>) -> Result<Option<i64>> {
+pub(super) fn whole(cmd: &str, p: &Value, key: &str, range: std::ops::RangeInclusive<i64>) -> Result<Option<i64>> {
     match p.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(v) => {
@@ -259,7 +259,7 @@ fn get(e: &mut Engine, _: &Value) -> Result<Value> {
             })
         })
         .collect();
-    Ok(json!({"quantize": global_quantize(s).id(), "recording": e.grid_recording(), "scenes": scenes(s), "tracks": tracks}))
+    Ok(json!({"quantize": global_quantize(s).id(), "recording": e.grid_recording(), "scenes": scenes(s), "pads": grid::pads(s), "tracks": tracks}))
 }
 
 fn set_quantize(e: &mut Engine, p: &Value) -> Result<Value> {
@@ -271,13 +271,13 @@ fn set_quantize(e: &mut Engine, p: &Value) -> Result<Value> {
     Ok(json!({"quantize": q.id()}))
 }
 
-fn name_param(p: &Value) -> String {
+pub(super) fn name_param(p: &Value) -> String {
     let mut name = str_param(p, "name").unwrap_or_default().trim().to_string();
     truncate_chars(&mut name, MAX_NAME_CHARS);
     name
 }
 
-fn insert_scene(e: &mut Engine, cmd: &str, name: String, index: Option<usize>) -> Result<u64> {
+pub(super) fn insert_scene(e: &mut Engine, cmd: &str, name: String, index: Option<usize>) -> Result<u64> {
     let mut all = scenes(e.session());
     if all.len() >= MAX_SCENES {
         return Err(bad(cmd, format!("there are {MAX_SCENES} scenes already")));
@@ -437,7 +437,7 @@ fn from_region(e: &mut Engine, p: &Value) -> Result<Value> {
     Ok(json!({"cells": put}))
 }
 
-fn from_file(e: &mut Engine, p: &Value) -> Result<Value> {
+pub(super) fn from_file(e: &mut Engine, p: &Value) -> Result<Value> {
     const CMD: &str = "grid.cell_from_file";
     let scene = scene_required(e.session(), CMD, p)?;
     let track = track_param(e, CMD, p, "track")?;

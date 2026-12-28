@@ -9,7 +9,7 @@ use soundcraft_model::Session;
 
 /// Nothing, or a scene from bar 1 on, for so many bars.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct GridBounce {
+pub struct GridBounce {
     scene: Option<u64>,
     bars: i64,
 }

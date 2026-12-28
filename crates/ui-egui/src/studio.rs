@@ -47,7 +47,7 @@ pub(crate) mod warp;
 pub(crate) use step_sequencer::has_keyboard as step_sequencer_has_keyboard;
 
 pub use clip_grid::GridState;
-pub(crate) use clip_grid::bounce::GridBounce;
+pub use clip_grid::bounce::GridBounce;
 pub use gestures::Drag;
 pub use state::{Bottom, Edge, LayoutStyle, Pane, Right, StudioState};
 pub use tools::ArrangeTool;

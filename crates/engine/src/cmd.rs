@@ -27,6 +27,7 @@ pub mod extension;
 mod file;
 pub mod folder_block;
 mod grid;
+mod grid_pads;
 mod health;
 pub(crate) mod impulse;
 mod impulse_library;
@@ -266,6 +267,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(tune::specs());
         v.extend(warp::specs());
         v.extend(grid::specs());
+        v.extend(grid_pads::specs());
         #[cfg(test)]
         v.extend(panic_probe::specs());
         v
@@ -286,7 +288,8 @@ const STARTS_TRANSPORT: &[&str] =
     &["transport.play", "transport.toggle", "transport.record", "transport.half_speed", "transport.play_selection", "edit.play_timeline"];
 
 /// Commands that ask the Clip Grid's player for something. `grid.render` plays the grid without one.
-const PLAYS_GRID: &[&str] = &["grid.launch", "grid.trigger", "grid.launch_scene", "grid.stop", "grid.stop_all", "grid.activate", "grid.record"];
+const PLAYS_GRID: &[&str] =
+    &["grid.launch", "grid.trigger", "grid.launch_scene", "grid.stop", "grid.stop_all", "grid.activate", "grid.record", "grid.pad"];
 
 /// Whether `id` does nothing without the open window: one of [`WINDOW_ONLY`], or a command that starts
 /// playback or recording. A caller without the window (the CLI, headless MCP) says so instead of calling

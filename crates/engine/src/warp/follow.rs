@@ -5,6 +5,7 @@ use super::stock::{Made, Missing, Stock, Task};
 use super::{Clock, KEY, Layout, Place, Rendered, SAME, TRACK_KEY, TRANSIENTS_KEY, WarpClip, algorithm_of, set_transients, transients};
 use soundcraft_dsp::tune::Note;
 use soundcraft_dsp::warp::{Algorithm, Pin, WarpMap};
+use soundcraft_mix::RegionParams;
 use soundcraft_model::{Clip, ClipContent, ClipId, FileFormat, GRID_CELL_KEY, Session, SourceAudio, SourceId, Track};
 use soundcraft_time::Samples;
 use std::collections::{BTreeSet, HashMap};
@@ -149,7 +150,15 @@ impl Edit {
         };
         let source = SourceId(w.source);
         let wanted = track.filter(|_| !w.off);
-        if wanted.is_some() && transients(s, w.source).is_none() {
+        // A cell that plays its file as it is becomes one at once: they are looked for when it is stretched.
+        let at_once = || {
+            let (from, to) = w.shown(c);
+            let layout = Layout::with(s, &new, &w, now.clone(), (from, to), None);
+            c.extensions.contains_key(GRID_CELL_KEY)
+                && RegionParams::of(&c.extensions).grid == 0
+                && layout.plain(&layout.map(0.0, w.frames as f64, new.start as f64))
+        };
+        if wanted.is_some() && transients(s, w.source).is_none() && !at_once() {
             let audio = audio_of(s, source)?;
             if let Made::Transients(found) = stock.get(Task::Transients { audio, rate: s.sample_rate })? {
                 set_transients(s, w.source, Some(found));

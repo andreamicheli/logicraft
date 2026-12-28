@@ -29,6 +29,10 @@ enum Action {
     Command(&'static str, Value),
     Insert(String),
     Step(i64),
+    /// One more loop, or one less, for a scene.
+    Mark(String),
+    /// To another row, which is chosen as well.
+    Extend(i64),
     PickFolder,
     TypeFolder,
     Drag(super::drag::Drag),
@@ -67,6 +71,13 @@ fn act(app: &mut SoundApp, action: Action) {
             super::insert(app, &path, None, at);
         }
         Action::Step(step) => run(app, "studio.loops_audition", json!({"step": step})),
+        Action::Mark(path) => app.loop_browser.mark(path),
+        Action::Extend(step) => {
+            let before = app.loop_browser.chosen();
+            run(app, "studio.loops_audition", json!({"step": step}));
+            let now = app.loop_browser.selected.clone();
+            app.loop_browser.marked = before.into_iter().filter(|p| Some(p) != now.as_ref()).chain(now.clone()).collect();
+        }
         Action::TypeFolder => app.loop_browser.typing_folder = !app.loop_browser.typing_folder,
         Action::PickFolder => {
             let picked = app.services.pick_folder.as_ref().and_then(|pick| pick(Path::new("")));
@@ -540,7 +551,7 @@ fn table_row(app: &mut SoundApp, ui: &mut Ui, i: usize, row: &Row, actions: &mut
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
     let id = ui.scope_id().with(("loop_row", &row.path));
     let resp = ui.interact(r, id, Sense::click_and_drag());
-    let selected = app.loop_browser.selected.as_deref() == Some(row.path.as_str());
+    let selected = app.loop_browser.selected.as_deref() == Some(row.path.as_str()) || app.loop_browser.marked.contains(&row.path);
     let heard = app.loop_browser.auditioning() == Some(row.path.as_str());
     let kind = if row.kind == ItemKind::Midi { text("MIDI") } else { text("Audio") };
     let beats = beats_text(row.beats);
@@ -615,7 +626,7 @@ fn table_row(app: &mut SoundApp, ui: &mut Ui, i: usize, row: &Row, actions: &mut
             n(egui::Key::ArrowDown) - n(egui::Key::ArrowUp) + 10 * (n(egui::Key::PageDown) - n(egui::Key::PageUp))
         });
         if step != 0 {
-            actions.push(Action::Step(step));
+            actions.push(if ui.input(|i| i.modifiers.shift) { Action::Extend(step) } else { Action::Step(step) });
         }
     }
     let entered = resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -623,10 +634,16 @@ fn table_row(app: &mut SoundApp, ui: &mut Ui, i: usize, row: &Row, actions: &mut
         actions.push(Action::Insert(row.path.clone()));
     } else if resp.clicked() {
         resp.request_focus();
+        if ui.input(|i| i.modifiers.command) {
+            actions.push(Action::Mark(row.path.clone()));
+            return;
+        }
         actions.push(Action::Command("studio.loops_audition", json!({"path": row.path})));
     }
     if resp.drag_started_by(egui::PointerButton::Primary) {
-        actions.push(Action::Drag(super::drag::Drag { path: row.path.clone(), name: row.name.clone(), kind: row.kind }));
+        let all = app.loop_browser.chosen();
+        let all = if all.len() > 1 && all.contains(&row.path) { all } else { Vec::new() };
+        actions.push(Action::Drag(super::drag::Drag { path: row.path.clone(), name: row.name.clone(), kind: row.kind, all }));
     }
     resp.on_hover_text(&row.path);
 }

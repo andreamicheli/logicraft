@@ -117,7 +117,7 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, here: &Here<'_>) {
     if resp.double_clicked() {
         match &found {
             Some((clip, _)) => menu::open_editor(app, clip),
-            None => menu::new_cell(app, here.track, here.scene, "midi"),
+            None => menu::new_in_editor(app, here.track, here.scene, ui.input(|i| i.modifiers.alt)),
         }
     }
     if resp.drag_started_by(egui::PointerButton::Primary)
@@ -328,7 +328,7 @@ fn keys(app: &mut SoundApp, ui: &mut Ui, here: &Here<'_>, found: Option<&(&Clip,
             let id = json!({"track": here.track.id.0, "scene": here.scene});
             match here.track.mixer.record_arm || app.engine.cell_take().is_some() {
                 true => drop(run(app, "grid.record_cell", id)),
-                false => menu::new_cell(app, here.track, here.scene, "midi"),
+                false => menu::new_in_editor(app, here.track, here.scene, false),
             }
         }
         return;

@@ -18,6 +18,8 @@ pub(super) struct Drag {
     pub path: String,
     pub name: String,
     pub kind: ItemKind,
+    /// All that are dragged, when they are several.
+    pub all: Vec<String>,
 }
 
 /// Where a drop would put the loop.
@@ -89,6 +91,19 @@ pub(crate) fn drop_overlay(app: &mut SoundApp, ui: &mut Ui) {
         return;
     }
     let Some(pointer) = pointer else { return };
+    if !drag.all.is_empty() {
+        if !crate::studio::clip_grid::drag::loops_over(app, &ctx, &drag.all, pointer, released) && !released {
+            crate::studio::clip_grid::drag::draw(
+                &ctx,
+                pointer,
+                None,
+                true,
+                crate::localization::text("Several loops go into a scene of the Clip Grid"),
+            );
+        }
+        app.loop_browser.drag = (!released).then_some(drag);
+        return;
+    }
     if crate::studio::clip_grid::drag::loop_over(app, &ctx, (&drag.path, &drag.name, drag.kind), pointer, released) {
         app.loop_browser.drag = (!released).then_some(drag);
         return;
