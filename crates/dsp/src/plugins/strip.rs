@@ -91,12 +91,20 @@ impl Switch {
 
     /// Runs `section` over the block when it is on, and fades it in or out after a switch. `dry` is
     /// scratch for the sound without the section, `step` the fade per sample.
-    fn process(&mut self, on: bool, step: f32, section: &mut dyn Plugin, dry: &mut [Vec<f32>], io: &mut [Vec<f32>], frames: usize) {
+    fn process(
+        &mut self,
+        on: bool,
+        step: f32,
+        section: &mut dyn Plugin,
+        dry: &mut [Vec<f32>],
+        (io, key): (&mut [Vec<f32>], Option<&[Vec<f32>]>),
+        frames: usize,
+    ) {
         let target = if on { 1.0 } else { 0.0 };
         if self.level == target && (on || !self.fading_out()) {
             self.out_left = None;
             if on {
-                section.process(io, frames);
+                run_keyed(section, io, key, frames);
             }
             return;
         }
@@ -111,7 +119,7 @@ impl Switch {
                 d.copy_from_slice(x);
             }
         }
-        section.process(io, frames);
+        run_keyed(section, io, key, frames);
         let start = self.level;
         let at = |n: usize| if on { (start + step * (n + 1) as f32).min(1.0) } else { (start - step * (n + 1) as f32).max(0.0) };
         for (x, d) in io.iter_mut().zip(dry.iter()) {
@@ -128,6 +136,14 @@ impl Switch {
                 }
             }
         }
+    }
+}
+
+/// Keys `section` from `key` when there is one and it takes one.
+fn run_keyed(section: &mut dyn Plugin, io: &mut [Vec<f32>], key: Option<&[Vec<f32>]>, frames: usize) {
+    match key {
+        Some(key) => section.process_keyed(io, key, frames),
+        None => section.process(io, frames),
     }
 }
 
@@ -235,6 +251,41 @@ impl Plugin for ChannelStrip {
     }
 
     fn process(&mut self, io: &mut [Vec<f32>], frames: usize) {
+        self.run(io, None, frames);
+    }
+
+    /// The key drives the gate and the compressor; the EQ works on the sound.
+    fn accepts_key(&self) -> bool {
+        true
+    }
+
+    fn process_keyed(&mut self, io: &mut [Vec<f32>], key: &[Vec<f32>], frames: usize) {
+        self.run(io, Some(key), frames);
+    }
+
+    fn gain_reduction_db(&self) -> f32 {
+        let mut gr = 0.0;
+        if self.p.on(1) {
+            gr += self.gate.gain_reduction_db();
+        }
+        if self.p.on(5) {
+            gr += self.comp.gain_reduction_db();
+        }
+        gr
+    }
+
+    fn resume(&mut self) {
+        self.gate.resume();
+        self.comp.resume();
+        self.eq.reset();
+        // What was switched during the bypass is as it is set from the first sample on.
+        self.fresh = true;
+    }
+}
+
+impl ChannelStrip {
+    /// Runs a block, with `key` for the gate's and compressor's detectors when there is one.
+    fn run(&mut self, io: &mut [Vec<f32>], key: Option<&[Vec<f32>]>, frames: usize) {
         let ch = self.ch.min(io.len());
         let frames = frames_in(io, frames, ch);
         for n in 0..frames {
@@ -260,7 +311,7 @@ impl Plugin for ChannelStrip {
         }
         let sections: [&mut dyn Plugin; 3] = [&mut self.gate, &mut self.comp, &mut self.eq];
         for ((switch, on), section) in self.switches.iter_mut().zip(on).zip(sections) {
-            switch.process(on, step, section, &mut self.dry, io, frames);
+            switch.process(on, step, section, &mut self.dry, (&mut *io, key), frames);
         }
         for n in 0..frames {
             let g = self.output.next();
@@ -270,24 +321,5 @@ impl Plugin for ChannelStrip {
                 }
             }
         }
-    }
-
-    fn gain_reduction_db(&self) -> f32 {
-        let mut gr = 0.0;
-        if self.p.on(1) {
-            gr += self.gate.gain_reduction_db();
-        }
-        if self.p.on(5) {
-            gr += self.comp.gain_reduction_db();
-        }
-        gr
-    }
-
-    fn resume(&mut self) {
-        self.gate.resume();
-        self.comp.resume();
-        self.eq.reset();
-        // What was switched during the bypass is as it is set from the first sample on.
-        self.fresh = true;
     }
 }
