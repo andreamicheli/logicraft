@@ -34,7 +34,6 @@ mod strip;
 
 use bundle::BundleLimits;
 pub use bundle::{BUNDLE_EXTENSION, open_session_bytes, session_bundle};
-pub(crate) use import::RenderFolder;
 use import::soundtrack_name;
 /// Adds audio that is at the session's rate to the session, as a source a save writes.
 pub(crate) fn add_audio(s: &mut Session, name: &str, buf: AudioBuffer) -> SourceId {
@@ -48,6 +47,7 @@ pub use import::{
 #[cfg(test)]
 pub(crate) use import::{ImportLimit, WHOLE_READS};
 pub(crate) use import::{MAX_IMPORT_SAMPLES, Placed, at_rate, new_track_format, place_buffer, place_decoded, stamp_at_rate};
+pub(crate) use import::{RenderFolder, RenderPlace, Rendered};
 #[cfg(any(unix, windows))]
 pub use import::{decode_into, decode_link};
 pub use midi::{export_midi, import_midi_bytes};

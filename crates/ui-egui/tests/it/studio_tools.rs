@@ -142,6 +142,104 @@ fn a_dragged_region_lands_on_the_smart_grid_and_control_goes_finer() {
     assert_ne!(h.state().engine.session().snap_to_grid(clip(&h).start), clip(&h).start, "between the Smart lines");
 }
 
+fn with(h: &mut H, m: Modifiers, act: impl FnOnce(&mut H)) {
+    h.event(Event::ModifiersChanged(m));
+    act(h);
+    h.event(Event::ModifiersChanged(Modifiers::NONE));
+    h.run_steps(1);
+}
+
+/// Where the point at `at` is drawn: the place where a hand shows on the line.
+fn on_point(h: &mut H, track: TrackId, at: i64) -> Pos2 {
+    let places: Vec<Pos2> = (10..100).map(|k| spot(h, track, at, k as f32 / 100.0)).collect();
+    let on: Vec<Pos2> = places
+        .into_iter()
+        .filter(|p| {
+            h.hover_at(*p);
+            h.run_steps(1);
+            h.output().platform_output.cursor_icon == egui::CursorIcon::PointingHand
+        })
+        .collect();
+    on[on.len() / 2]
+}
+
+fn double_click(h: &mut H, at: Pos2) {
+    h.hover_at(at);
+    h.run_steps(60);
+    for pressed in [true, false, true, false] {
+        button(h, at, pressed);
+    }
+    h.run_steps(60);
+}
+
+#[test]
+fn the_pointer_picks_points_with_shift_and_drags_them_together() {
+    let (mut h, kick) = set_up();
+    let before = points(&h, kick);
+    let (second, third) = (before[1].0, before[2].0);
+    let (from, to) = (spot(&h, kick, second - 12_000, 0.3), spot(&h, kick, third + 12_000, 0.99));
+    with(&mut h, Modifiers::SHIFT, |h| drag(h, from, to));
+    assert_eq!(points(&h, kick), before, "picking changes nothing");
+    let steps = h.state().engine.undo_history().len();
+    let p = on_point(&mut h, kick, second);
+    drag(&mut h, p, p + vec2(20.0, 0.0));
+    let moved = points(&h, kick);
+    assert_eq!(h.state().engine.undo_history().len(), steps + 1);
+    assert_eq!((moved[0], moved[3]), (before[0], before[3]));
+    assert!(moved[1].0 > second && moved[2].0 - third == moved[1].0 - second);
+    // They stay picked where they are now.
+    h.key_press(Key::Delete);
+    h.run_steps(3);
+    assert_eq!(points(&h, kick), vec![before[0], before[3]]);
+}
+
+#[test]
+fn a_double_click_or_the_eraser_deletes_points_and_the_line_keeps_the_one_a_double_click_makes() {
+    let (mut h, kick) = set_up();
+    let before = points(&h, kick);
+    let p = on_point(&mut h, kick, before[1].0);
+    double_click(&mut h, p);
+    assert_eq!(points(&h, kick), vec![before[0], before[2], before[3]]);
+    run(&mut h, "edit.undo", json!({}));
+    // Right of the last point the line is level.
+    let line = on_point(&mut h, kick, before[3].0) + vec2(60.0, 0.0);
+    double_click(&mut h, line);
+    assert_eq!(points(&h, kick).len(), 5);
+    run(&mut h, "edit.undo", json!({}));
+    run(&mut h, "studio.tool", json!({"tool": "pointer"}));
+    let (from, to) = (on_point(&mut h, kick, before[1].0), on_point(&mut h, kick, before[2].0));
+    run(&mut h, "studio.tool", json!({"tool": ArrangeTool::Eraser.id()}));
+    let regions = h.state().engine.session().track(kick).unwrap().clips().len();
+    drag(&mut h, from - vec2(8.0, 0.0), to);
+    assert_eq!(points(&h, kick), vec![before[0], before[3]]);
+    assert_eq!(h.state().engine.session().track(kick).unwrap().clips().len(), regions, "the region under the line stays");
+}
+
+#[test]
+fn the_header_trims_a_line_in_one_step_and_option_opens_every_automated_lane() {
+    use egui_kittest::kittest::Queryable;
+    let (mut h, kick) = set_up();
+    let before = points(&h, kick);
+    let steps = h.state().engine.undo_history().len();
+    let trim = h.get_by_label("Trim: moves all of the volume automation of Kick").rect().center();
+    drag(&mut h, trim, trim - vec2(30.0, 0.0));
+    let after = points(&h, kick);
+    let by = after[0].1 - before[0].1;
+    assert!(by < 0.0 && after.iter().zip(&before).all(|(a, b)| a.0 == b.0 && (a.1 - b.1 - by).abs() < 1e-3));
+    assert_eq!(h.state().engine.undo_history().len(), steps + 1);
+    for param in ["pan", "mute"] {
+        run(&mut h, "automation.set_point", json!({"track": kick.0, "param": param, "at": 0, "value": 0.0}));
+    }
+    let at = h.get_by_label("Automation lanes of Kick").rect().center();
+    with(&mut h, Modifiers::ALT, |h| {
+        h.hover_at(at);
+        button(h, at, true);
+        button(h, at, false);
+        h.run_steps(2);
+    });
+    assert_eq!(soundcraft_engine::arrange::open_lanes(h.state().engine.session(), kick), ["mute", "pan"]);
+}
+
 #[test]
 fn command_v_pastes_at_the_playhead_and_leaves_it_after_the_paste() {
     let (mut h, kick) = set_up();

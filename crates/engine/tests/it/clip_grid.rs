@@ -140,6 +140,22 @@ fn a_pattern_cell_plays_its_steps() {
     assert!(e.transport_requests.is_empty() && *before == *e.session());
 }
 
+#[test]
+fn an_automation_row_in_a_cell_says_it_is_silent_and_writes_once_the_cell_is_on_the_tracks() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut e = Engine::default();
+    let track = id(&run(&mut e, "loops.insert", json!({"path": midi(dir.path())})), "track");
+    let clip = id(&run(&mut e, "grid.cell_new", json!({"track": track, "scene": 2, "kind": "pattern"})), "clip");
+    assert!(run(&mut e, "pattern.get", json!({"clip": clip}))["warning"].is_null());
+    let made = run(&mut e, "pattern.row_add", json!({"clip": clip, "automation": "volume", "low": -40, "high": 0}));
+    assert!(made["warning"].is_string() && run(&mut e, "pattern.get", json!({"clip": clip}))["warning"].is_string());
+    run(&mut e, "pattern.set_steps", json!({"clip": clip, "steps": [{"row": made["rows"][0], "step": 0, "on": true, "velocity": 64}]}));
+    let written = |e: &Engine| e.session().tracks[0].automation.iter().any(|l| !l.points.is_empty());
+    assert!(!written(&e));
+    run(&mut e, "grid.cell_to_tracks", json!({"cell": clip, "at": 0}));
+    assert!(written(&e));
+}
+
 /// What the host does around its record pass: the take ends up in the cell alone, and Undo takes it back whole.
 #[test]
 fn a_take_recorded_into_a_cell_is_cut_at_the_lines_and_leaves_the_regions() {

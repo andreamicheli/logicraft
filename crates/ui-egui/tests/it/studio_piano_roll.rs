@@ -401,3 +401,65 @@ fn the_drum_view_shows_the_instruments_sounds_and_the_pitches_with_notes() {
     let new = notes(&h).into_iter().find(|n| !before.contains(n)).unwrap();
     assert!(new.pitch <= top, "{} {top}", new.pitch);
 }
+
+/// A new note of a quarter, and where it is drawn.
+fn long_note(h: &mut Harness<'_, SoundApp>) -> (Note, egui::Rect) {
+    let at = empty(h);
+    let quarter = roll(h, json!({"tool": "pencil", "snap": "ticks"}))["zoom_x"].as_f64().unwrap() as f32;
+    let before = notes(h);
+    drag(h, at, &[at + vec2(quarter * 0.9, 0.0)]);
+    roll(h, json!({"tool": "pointer"}));
+    let note = notes(h).into_iter().find(|n| !before.contains(n)).unwrap();
+    // The first place where the pointer would resize is its left edge.
+    let mut left = at.x - quarter;
+    loop {
+        h.hover_at(pos2(left, at.y));
+        h.run_steps(1);
+        if h.output().platform_output.cursor_icon == egui::CursorIcon::ResizeHorizontal {
+            break;
+        }
+        left += 1.0;
+        assert!(left < at.x + quarter, "the note has a left edge");
+    }
+    let width = quarter * note.length as f32 / 960.0;
+    (note, egui::Rect::from_min_size(pos2(left, at.y - 2.0), vec2(width, 4.0)))
+}
+
+#[test]
+fn a_notes_left_edge_moves_its_start_and_keeps_its_end() {
+    let mut h = harness();
+    let (note, r) = long_note(&mut h);
+    let from = pos2(r.min.x + 1.0, r.center().y);
+    drag(&mut h, from, &[from + vec2(r.width() * 0.5, 0.0)]);
+    let now = notes(&h).into_iter().find(|n| n.pitch == note.pitch).unwrap();
+    assert!(now.start > note.start && now.start + now.length == note.start + note.length, "{note:?} {now:?}");
+    undo(&mut h);
+    assert!(notes(&h).contains(&note), "one step");
+}
+
+#[test]
+fn control_and_command_drag_a_notes_velocity_and_its_menu_opens_its_values() {
+    let mut h = harness();
+    let (note, r) = long_note(&mut h);
+    let mac = Modifiers { ctrl: true, mac_cmd: true, command: true, ..Modifiers::NONE };
+    let from = r.center();
+    h.hover_at(from);
+    h.run_steps(8);
+    button(&mut h, from, true, mac);
+    h.run_steps(1);
+    h.hover_at(from + vec2(0.0, 20.0));
+    h.run_steps(2);
+    button(&mut h, from + vec2(0.0, 20.0), false, mac);
+    h.event(Event::ModifiersChanged(Modifiers::NONE));
+    h.run_steps(3);
+    let now = notes(&h).into_iter().find(|n| n.pitch == note.pitch).unwrap();
+    assert!(now.velocity < note.velocity && (now.start, now.length) == (note.start, note.length));
+    h.hover_at(from);
+    for pressed in [true, false] {
+        h.event(Event::PointerButton { pos: from, button: PointerButton::Secondary, pressed, modifiers: Modifiers::NONE });
+        h.run_steps(2);
+    }
+    h.get_by_label_contains("Note Properties…").click();
+    h.run_steps(3);
+    assert!(h.query_all_by_label("Length (ticks)").count() > 0);
+}

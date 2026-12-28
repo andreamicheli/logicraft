@@ -254,6 +254,9 @@ pub struct StudioState {
     /// An automation value being typed.
     #[serde(skip)]
     pub(super) entry: Option<super::automation::Entry>,
+    /// The last click added an automation point: a second one is not to take it away.
+    #[serde(skip)]
+    pub(super) point_added: bool,
     /// Playing with the computer keyboard.
     #[serde(skip)]
     pub(super) typing: super::typing::Typing,
@@ -311,6 +314,7 @@ impl Default for StudioState {
             clips_seen: None,
             press_added: false,
             entry: None,
+            point_added: false,
             typing: Default::default(),
             holding_solo: false,
             repeat_asked: false,
