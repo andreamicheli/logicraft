@@ -95,6 +95,13 @@ pub(super) fn target(p: &Painter, r: Rect, t: Target, color: Color32, ground: Co
         Target::PitchBend => {
             p.line(vec![m + vec2(-6.0, 4.0), m + vec2(-1.0, 3.0), m + vec2(2.0, -3.0), m + vec2(6.0, -4.0)], s);
         }
+        Target::Automation => {
+            let points = [vec2(-6.0, 4.0), vec2(-1.0, -4.0), vec2(6.0, 1.0)].map(|v| m + v);
+            p.line(points.to_vec(), s);
+            for at in points {
+                p.circle_filled(at, 1.8, ground);
+            }
+        }
         Target::Cc { .. } | Target::Pressure => {
             p.circle_stroke(m, 5.5, s);
             p.line_segment([m, m + vec2(3.0, -4.0)], s);

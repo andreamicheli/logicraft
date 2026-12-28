@@ -41,6 +41,7 @@ pub const UI_COMMANDS: &[(&str, &str, &str, Option<&str>)] = &[
     ("studio.mixer_filter", "Filter the Mixer Pane", "", None),
     ("studio.automation_view", "Show Automation on Every Track", "", None),
     ("studio.audio_editor", "Audio Track Editor", "", None),
+    ("studio.musical_typing", "Musical Typing", "", None),
     ("studio.warp_view", "Show Warp on the Tracks", "", None),
     ("studio.track_zoom", "Height of Every Track", "", None),
     ("studio.editor", "Open a Studio Editor", "", None),

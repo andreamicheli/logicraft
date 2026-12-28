@@ -163,7 +163,7 @@ pub fn export_midi(e: &Engine, only: Option<&[TrackId]>) -> Result<Vec<u8>> {
     for t in chosen {
         let mut seq = soundcraft_midi::Sequence::default();
         let mut end = 0;
-        // A muted clip isn't heard, so it isn't in the file, as in the score export.
+        // A muted clip isn't heard, so it isn't in the file, as in the score export. The same goes for a muted note.
         for c in t.clips().iter().filter(|c| !c.muted) {
             if let ClipContent::Midi { sequence } = &c.content {
                 let base = s.tempo.samples_to_ticks(c.start, s.sample_rate);
@@ -175,7 +175,7 @@ pub fn export_midi(e: &Engine, only: Option<&[TrackId]>) -> Result<Vec<u8>> {
                     event.tick = event.tick.saturating_add(base);
                     seq.sysex.push(event);
                 }
-                for n in sequence.notes.iter().filter(|n| n.start.saturating_add(base) < clip_end) {
+                for n in sequence.notes.iter().filter(|n| !soundcraft_midi::is_muted(n) && n.start.saturating_add(base) < clip_end) {
                     let mut n = *n;
                     n.start = n.start.saturating_add(base);
                     n.length = n.length.min(clip_end - n.start).max(1);

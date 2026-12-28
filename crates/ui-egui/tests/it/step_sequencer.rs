@@ -67,3 +67,44 @@ fn the_keyboard_moves_and_toggles_steps_while_space_still_plays() {
     assert!(h.state().is_playing());
     assert_eq!(starts(&h, clip), [240], "Space is the transport's, not the step's");
 }
+
+#[test]
+fn keys_fill_and_rotate_the_cursors_row() {
+    let (mut h, clip) = open();
+    h.get_by_label("Kick, step 3").click();
+    h.run_steps(3);
+    press(&mut h, Key::Num8);
+    assert_eq!(starts(&h, clip), [480, 2400]);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::ArrowLeft);
+    h.run_steps(3);
+    assert_eq!(starts(&h, clip), [240, 2160]);
+    press(&mut h, Key::Num0);
+    assert!(starts(&h, clip).is_empty());
+}
+
+#[test]
+fn played_notes_light_the_cursors_step_and_move_it_on() {
+    let (mut h, clip) = open();
+    h.state_mut().run("studio.roll", json!({"record_steps": true})).unwrap();
+    h.run_steps(2);
+    for key in [Key::A, Key::S] {
+        h.key_down(key);
+        h.run_steps(2);
+        h.key_up(key);
+        h.run_steps(2);
+    }
+    assert_eq!(starts(&h, clip), [0, 240], "C and D, a step apart, in rows of their own");
+    let named = format!("Row {}", soundcraft_midi::note_name(60));
+    assert!(h.query_by_label(&named).is_some());
+}
+
+#[test]
+fn an_automation_row_shows_the_values_it_writes() {
+    let (mut h, clip) = open();
+    let row =
+        h.state_mut().run("pattern.row_add", json!({"clip": clip.0, "automation": "volume", "low": -20, "high": 0})).unwrap()["rows"][0].clone();
+    h.state_mut().run("pattern.set_steps", json!({"clip": clip.0, "steps": [{"row": row, "step": 0, "on": true, "velocity": 64}]})).unwrap();
+    h.run_steps(3);
+    let cell = h.get_by_label("Volume, step 1");
+    assert_eq!(cell.value().as_deref(), Some("-10.0 dB"));
+}

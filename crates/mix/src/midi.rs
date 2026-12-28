@@ -95,7 +95,7 @@ pub(crate) fn schedule_notes(
             // The block in clip ticks, one tick wider on each side so rounding never drops an event.
             let near = s.tempo.samples_to_ticks(pos, sr).saturating_sub(base).saturating_sub(1)
                 ..=s.tempo.samples_to_ticks(end, sr).saturating_sub(base).saturating_add(1);
-            for n0 in &sequence.notes {
+            for n0 in sequence.notes.iter().filter(|n| !soundcraft_midi::is_muted(n)) {
                 let n = shape.note(n0);
                 // A note whose on and off both fall outside the block sends nothing: skip it before
                 // converting its positions, so a long sequence costs a comparison per note per block.
@@ -153,7 +153,7 @@ pub(crate) fn release_edited_notes(s: &Session, t: &Track, pos: Samples, inst: &
         let ClipContent::Midi { sequence } = &clip.content else { continue };
         let shape = Shape::new(s, clip, rtp);
         let base = s.tempo.samples_to_ticks(clip.start, s.sample_rate);
-        for n in &sequence.notes {
+        for n in sequence.notes.iter().filter(|n| !soundcraft_midi::is_muted(n)) {
             let n = shape.note(n);
             let on = base.saturating_add(n.start);
             let off = s.tempo.tick_to_samples(on.saturating_add(n.length), s.sample_rate).min(clip.end());
@@ -186,7 +186,7 @@ pub(crate) fn schedule_ctrls(s: &Session, t: &Track, pos: Samples, end: Samples,
             let ClipContent::Midi { sequence } = &c.content else { return false };
             let cbase = s.tempo.samples_to_ticks(c.start, sr);
             let shape = Shape::new(s, c, rtp);
-            sequence.notes.iter().any(|n| {
+            sequence.notes.iter().filter(|n| !soundcraft_midi::is_muted(n)).any(|n| {
                 let n = shape.note(n);
                 let start = cbase.saturating_add(n.start);
                 let stop = start.saturating_add(n.length);

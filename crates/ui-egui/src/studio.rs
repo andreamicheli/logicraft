@@ -6,7 +6,7 @@
 
 pub(crate) mod actions;
 pub(crate) mod arrange;
-mod audio_editor;
+pub(crate) mod audio_editor;
 pub(crate) mod auto_select;
 mod automation;
 mod bottom;
@@ -44,6 +44,7 @@ mod strip;
 pub(crate) mod takes;
 mod track_icons;
 mod track_inspector;
+pub(crate) mod typing;
 mod value;
 pub(crate) mod warp;
 pub(crate) use step_sequencer::has_keyboard as step_sequencer_has_keyboard;
@@ -139,6 +140,7 @@ pub(crate) fn show(app: &mut SoundApp, ui: &mut Ui) {
     }
     crate::edit_window::status_bar(app, ui);
     midifx_ui::windows(app, ui.ctx());
+    typing::show(app, ui.ctx());
     let full = ui.available_rect_before_wrap();
     ui.painter().rect_filled(full, 0.0, t.border);
     let p = Places::of(app, full);

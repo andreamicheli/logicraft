@@ -169,7 +169,7 @@ const PLAN: &[(&str, &[Item])] = &[
             Rest("View"),
         ],
     ),
-    ("Window", &[Rest("Window")]),
+    ("Window", &[Own("Musical Typing", "studio.musical_typing"), Rest("Window")]),
     ("Help", &[Classic("Setup > Keyboard Shortcuts..."), Own("About SoundCraft", "window.about"), Own("Check for Updates…", "app.checkForUpdates")]),
 ];
 

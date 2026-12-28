@@ -533,7 +533,7 @@ impl CellBlock<'_> {
         for c in sequence.ctrls.iter().filter(|c| c.tick >= 0 && (from..to).contains(&shape.tick(c.tick))) {
             self.control(out, self.frame(shape.tick(c.tick).saturating_sub(into_clip)), c, &shape);
         }
-        for n in &sequence.notes {
+        for n in sequence.notes.iter().filter(|n| !soundcraft_midi::is_muted(n)) {
             let n = shape.note(n);
             if n.start < from || n.start >= to {
                 continue;

@@ -44,12 +44,13 @@ fn audio(s: &mut Session) -> (TrackId, Clip) {
     (t, Clip::audio(ClipId(0), "loop", source, 0, 0, BAR_LEN))
 }
 
-/// A synth track, and a clip of a bar with a note over its end and a bend.
+/// A synth track, and a clip of a bar with a note over its end, a muted one and a bend.
 fn midi(s: &mut Session) -> (TrackId, Clip) {
     let t = s.add_track(TrackKind::Instrument, ChannelFormat::Stereo, None);
     s.track_mut(t).unwrap().instrument = Some(Insert::new("subtractive_synth"));
     let note = |pitch, start, length| Note { pitch, velocity: 100, release_velocity: 64, channel: 0, start, length };
-    let notes = vec![note(48, 0, 700), note(55, 960, 300), note(60, 1920, 240), note(63, 3300, 540)];
+    let notes =
+        vec![note(48, 0, 700), note(55, 960, 300), note(60, 1920, 240), note(63, 3300, 540), soundcraft_midi::with_mute(note(72, 240, 400), true)];
     let mut sequence = Sequence { notes, ..Default::default() };
     sequence.ctrls.push(CtrlEvent { tick: 1000, channel: 0, kind: CtrlKind::PitchBend, value: 900 });
     sequence.ctrls.push(CtrlEvent { tick: 3000, channel: 0, kind: CtrlKind::PitchBend, value: 0 });

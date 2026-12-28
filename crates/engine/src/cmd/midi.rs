@@ -473,7 +473,7 @@ pub(super) fn seq_mut<'a>(e: &'a mut Engine, id: ClipId, cmd: &str) -> Result<&'
 fn notes(e: &mut Engine, p: &Value) -> Result<Value> {
     let id = clip_id(p, "midi.notes")?;
     match e.session().find_clip(id).map(|(_, c)| &c.content) {
-        Some(ClipContent::Midi { sequence }) => Ok(json!({"notes": sequence.notes})),
+        Some(ClipContent::Midi { sequence }) => Ok(json!({"notes": sequence.notes.iter().map(crate::inspect::note).collect::<Vec<_>>()})),
         _ => Err(bad("midi.notes", "not a MIDI clip")),
     }
 }
@@ -536,7 +536,7 @@ fn note_edit(e: &mut Engine, p: &Value) -> Result<Value> {
     let edited = *n;
     pressure_follows(&mut seq.ctrls, &before, &seq.notes, false);
     let new_of = sort_tracked(seq);
-    Ok(json!({"note": edited, "index": new_of.get(idx), "note_map": [note_map(id, new_of.iter().copied().map(Some))]}))
+    Ok(json!({"note": crate::inspect::note(&edited), "index": new_of.get(idx), "note_map": [note_map(id, new_of.iter().copied().map(Some))]}))
 }
 
 fn indices(p: &Value) -> Vec<usize> {
@@ -1076,7 +1076,7 @@ fn notes_join(e: &mut Engine, p: &Value) -> Result<Value> {
             Some((_, last)) if last.channel == n.channel && last.pitch == n.pitch && i128::from(n.start) <= end_of(last) => {
                 if end > end_of(last) {
                     last.length = i64::try_from(end - i128::from(last.start)).map_err(|_| bad(CMD, "the joined note would be too long"))?;
-                    last.release_velocity = n.release_velocity;
+                    *last = soundcraft_midi::with_mute(Note { release_velocity: n.release_velocity, ..*last }, soundcraft_midi::is_muted(last));
                 }
             }
             _ => joined.push((i, n)),

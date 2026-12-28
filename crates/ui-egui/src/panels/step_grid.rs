@@ -68,6 +68,8 @@ struct Grid {
     /// How far into a beat step 0 is, in steps.
     beat_step: i64,
     on: HashMap<(u8, i64), u8>,
+    /// Those of `on` whose note is muted.
+    muted: std::collections::HashSet<(u8, i64)>,
     /// The pitches shown, low to high: the default drum rows and every pitch with a step on.
     rows: Vec<u8>,
 }
@@ -91,9 +93,13 @@ pub(crate) fn has_keyboard(ctx: &egui::Context) -> bool {
 fn read_grid(app: &mut SoundApp, clip: u64) -> Result<Grid, String> {
     let g = app.engine.execute("midi.step_grid", &json!({"clip": clip})).map_err(|e| e.to_string())?;
     let mut on = HashMap::new();
+    let mut muted = std::collections::HashSet::new();
     for row in g["rows"].as_array().into_iter().flatten() {
         let pitch = row["pitch"].as_u64().and_then(|p| u8::try_from(p).ok()).unwrap_or(0);
         for s in row["steps"].as_array().into_iter().flatten() {
+            if s["muted"] == true {
+                muted.insert((pitch, s["step"].as_i64().unwrap_or(0)));
+            }
             on.insert((pitch, s["step"].as_i64().unwrap_or(0)), s["velocity"].as_u64().and_then(|v| u8::try_from(v).ok()).unwrap_or(100));
         }
     }
@@ -103,6 +109,7 @@ fn read_grid(app: &mut SoundApp, clip: u64) -> Result<Grid, String> {
     let number = |key: &str| g[key].as_i64().unwrap_or(0);
     Ok(Grid {
         clip,
+        muted,
         revision: app.engine.revision,
         steps: number("steps"),
         origin: number("origin_ticks"),
@@ -151,7 +158,7 @@ pub(crate) fn show(app: &mut SoundApp, ui: &mut egui::Ui, first: bool) {
             return;
         }
     };
-    let (steps, on, rows) = (g.steps, &g.on, &g.rows);
+    let (steps, on, grid_muted, rows) = (g.steps, &g.on, &g.muted, &g.rows);
     let (cursor_key, page_key, want_key) = (Id::unique("step_grid_cursor"), Id::unique("step_grid_page"), Id::unique("step_grid_want_focus"));
     let pages = (steps + PAGE - 1) / PAGE;
     let saved = ctx.data(|d| d.get_temp::<Cursor>(cursor_key));
@@ -258,7 +265,11 @@ pub(crate) fn show(app: &mut SoundApp, ui: &mut egui::Ui, first: bool) {
                         info.value = velocity.map(f64::from);
                         info
                     });
+                    let muted = grid_muted.contains(&(pitch, step));
                     let mut about = Vec::new();
+                    if muted {
+                        about.push(crate::localization::text("Muted"));
+                    }
                     if now == Some(step) {
                         about.push(crate::localization::text("Playing"));
                     }
@@ -291,6 +302,10 @@ pub(crate) fn show(app: &mut SoundApp, ui: &mut egui::Ui, first: bool) {
                         toggle = Some((here, velocity.is_some()));
                     }
                     paint_cell(ui, shown, velocity, now == Some(step), odd_beat(step), &t);
+                    if muted {
+                        ui.painter().line_segment([shown.left_bottom(), shown.right_top()], Stroke::new(3.0, t.playlist_bg));
+                        ui.painter().line_segment([shown.left_bottom(), shown.right_top()], Stroke::new(1.0, t.text));
+                    }
                     if starts_early {
                         resp.on_hover_text(crate::localization::text(EARLY_STEP));
                     }
