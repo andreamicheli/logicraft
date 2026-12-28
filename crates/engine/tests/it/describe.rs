@@ -39,6 +39,9 @@ fn a_session_is_described_by_its_sections_tracks_and_harmony() {
     assert_eq!(all["pitch_classes"], json!(["A", "E"]), "by length, without the drums");
     let roles: Vec<_> = all["tracks"].as_array().unwrap().iter().map(|t| (t["role"].clone(), t["role_from"].clone())).collect();
     assert_eq!(roles, [(json!("bass"), json!("notes")), (json!("drums"), json!("name"))]);
+    // An arrangement says more than markers.
+    run(&mut e, "arrangement.add", json!({"name": "Drop", "at": "3|1|000"}));
+    assert_eq!(names(&run(&mut e, "session.describe", json!({}))["sections"], "name"), ["Drop"]);
     // A page of one, then the rest.
     let first = run(&mut e, "session.describe", json!({"limit": 1}));
     let second = run(&mut e, "session.describe", json!({"limit": 1, "offset": first["next_offset"]}));
@@ -96,6 +99,11 @@ fn a_mix_is_measured_as_its_bounce_and_by_section_and_track() {
     let near = |a: &Value, b: &Value| (a.as_f64().unwrap() - b.as_f64().unwrap()).abs() < 0.11;
     assert!(near(&mix["lufs"], &bounced["lufs"]) && near(&file["lufs"], &bounced["lufs"]), "{mix} {bounced}");
     assert_eq!(names(&mix["sections"], "name"), ["On", "Off"]);
+    // Sections can overlap: a selection over all of it is as loud as the whole.
+    run(&mut e, "markers.add", json!({"name": "All", "kind": "selection", "start": 0, "end": "3|1|000"}));
+    let again = run(&mut e, "audio.analyze", json!({}));
+    let all = again["sections"].as_array().unwrap().iter().find(|x| x["name"] == "All").unwrap();
+    assert!(near(&all["lufs"], &mix["lufs"]), "{again}");
     assert!(mix["sections"][0]["lufs"].as_f64() > Some(mix["sections"][1]["lufs"].as_f64().unwrap_or(-144.0)));
     let [low, high] = mix["tracks"].as_array().unwrap().as_slice() else { panic!("{mix}") };
     assert!(low["lufs"].as_f64() > high["lufs"].as_f64());

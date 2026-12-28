@@ -1,6 +1,6 @@
 //! Section commands on the cycle range: cut, copy, insert, repeat and silence a stretch of the
 //! song, for every track or some. With every track, what belongs to the song goes along: tempo,
-//! key signatures, markers and, where they fit the bar lines, meter changes.
+//! key signatures, chords, markers and, where they fit the bar lines, meter changes.
 
 use std::sync::Arc;
 
@@ -144,6 +144,21 @@ fn take(e: &mut Engine, p: &Value, id: &str) -> Result<Section> {
     Ok(Section { clipboard, from: e.session_arc(), range, tracks, all })
 }
 
+/// Takes the song's section `r`, on every track, to `to` (a position now, outside `r`), or puts a
+/// copy of it there. Returns where it landed.
+pub(super) fn relocate(e: &mut Engine, r: Range, to: Samples, copy: bool) -> Result<Samples> {
+    let section = take(e, &json!({"start": r.start, "end": r.end}), "arrangement.move")?;
+    let mut at = to;
+    if !copy {
+        super::event::cut_time(e, &json!({"start": r.start, "end": r.end}))?;
+        if to >= r.end {
+            at = to.saturating_sub(r.len());
+        }
+    }
+    insert(e, &section, at)?;
+    Ok(at)
+}
+
 fn cut(e: &mut Engine, p: &Value) -> Result<Value> {
     let section = take(e, p, "section.cut")?;
     let r = section.range;
@@ -166,7 +181,9 @@ fn silence(e: &mut Engine, p: &Value) -> Result<Value> {
     super::event::add_time(s, &tracks, r);
     if all {
         super::event::add_time_to_song(s, r);
+        super::arrangement::inserted(s, r)?;
         super::event::move_tempo_and_meter(s, r.start, r.start, r.end).map_err(|err| bad("section.insert_silence", err.to_string()))?;
+        super::chord_song::inserted(s, r)?;
     }
     Ok(json!({"inserted": r.len()}))
 }
@@ -198,7 +215,11 @@ fn insert(e: &mut Engine, section: &Section, at: Samples) -> Result<Value> {
     super::event::add_time(s, &moving, room);
     if section.all {
         super::event::add_time_to_song(s, room);
+        super::arrangement::inserted(s, room)?;
+        super::arrangement::carry(s, &section.from, section.range, at)?;
         meter_kept = carry_song(s, section, at).map_err(|why| bad(ID, why))?;
+        super::chord_song::inserted(s, room)?;
+        super::chord_song::carry(s, &section.from, section.range, at)?;
     }
     // The room is made: the paste lands in it and pushes nothing further.
     let mode = s.edit.edit_mode;

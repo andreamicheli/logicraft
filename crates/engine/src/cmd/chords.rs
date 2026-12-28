@@ -135,10 +135,10 @@ pub fn spell(progression: &Progression, key: Tonality) -> Vec<String> {
     progression.chords.iter().map(|(step, semitones, suffix)| format!("{}{suffix}", key.tonic.up(*step, *semitones).name())).collect()
 }
 
-fn save(e: &mut Engine, mut events: Vec<ChordEvent>) -> Result<()> {
+pub(super) fn save(s: &mut Session, mut events: Vec<ChordEvent>) -> Result<()> {
     events.sort_by_key(|c| c.at);
     let value = (!events.is_empty()).then_some(&events);
-    extension::set(e.session_mut(), Scope::Session, CHORDS_KEY, value)?;
+    extension::set(s, Scope::Session, CHORDS_KEY, value)?;
     Ok(())
 }
 
@@ -239,7 +239,7 @@ fn insert(e: &mut Engine, cmd: &str, at: i64, len: i64, symbol: String) -> Resul
     if events.len() > MOST_CHORDS {
         return Err(bad(cmd, format!("the chord track holds at most {MOST_CHORDS} chords")));
     }
-    save(e, events)?;
+    save(e.session_mut(), events)?;
     Ok(json!({"id": id, "chords": described(e.session())}))
 }
 
@@ -265,7 +265,7 @@ fn set(e: &mut Engine, p: &Value) -> Result<Value> {
     c.at = position(s, CMD, p)?.unwrap_or(c.at);
     c.len = length(s, CMD, p, c.at)?.unwrap_or(c.len);
     place(&mut events, c);
-    save(e, events)?;
+    save(e.session_mut(), events)?;
     Ok(json!({"id": id, "chords": described(e.session())}))
 }
 
@@ -283,7 +283,7 @@ fn delete(e: &mut Engine, p: &Value) -> Result<Value> {
     if deleted == 0 {
         return Err(bad(CMD, "no such chord"));
     }
-    save(e, events)?;
+    save(e.session_mut(), events)?;
     Ok(json!({"deleted": deleted, "chords": described(e.session())}))
 }
 
@@ -330,7 +330,7 @@ fn insert_progression(e: &mut Engine, p: &Value) -> Result<Value> {
     if events.len() > MOST_CHORDS {
         return Err(bad(CMD, format!("the chord track holds at most {MOST_CHORDS} chords")));
     }
-    save(e, events)?;
+    save(e.session_mut(), events)?;
     Ok(json!({"chords": described(e.session())}))
 }
 
@@ -447,7 +447,7 @@ fn from_midi(e: &mut Engine, p: &Value) -> Result<Value> {
     if events.len() > MOST_CHORDS {
         return Err(bad(CMD, format!("the chord track holds at most {MOST_CHORDS} chords")));
     }
-    save(e, events)?;
+    save(e.session_mut(), events)?;
     Ok(json!({"added": added, "chords": described(e.session())}))
 }
 

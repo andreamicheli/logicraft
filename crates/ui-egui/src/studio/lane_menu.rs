@@ -68,8 +68,15 @@ pub(super) fn zoom_focused(app: &mut SoundApp) -> Result<Value, String> {
 /// A button in the tracks menu bar that opens a slider for how tall waveforms are drawn.
 pub(super) fn waveform_zoom(app: &mut SoundApp, ui: &mut Ui) {
     let name = text("Waveform zoom");
-    let button = ui.button("∿");
+    let (at, _) = ui.allocate_exact_size(egui::vec2(26.0, 19.0), egui::Sense::hover());
+    let button = ui.interact(at, ui.scope_id().with("waveform zoom"), egui::Sense::click());
     button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+    let t = crate::theme::Tokens::current();
+    if button.hovered() {
+        ui.painter().rect_filled(at, 4.0, t.button);
+    }
+    super::icons::draw(ui.painter(), at.shrink(1.0), super::icons::Icon::Waveform, t.text);
+    crate::widgets::show_focus(ui.painter(), at, &button);
     let button = button.on_hover_text(name);
     egui::Popup::menu(&button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         ui.label(name);

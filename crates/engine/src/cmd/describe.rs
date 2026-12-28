@@ -22,7 +22,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Describe Session",
             [],
             None,
-            "{offset?: 0, limit?: 50 tracks (1..1000)} — the session as music. {name, seconds, bars, tempo: [{bar, bpm}], meter: [{bar, meter}], key: {name, set: false when no key signature says so}, pitch_classes: the most used in the MIDI regions, by length, sections: [{name, bar, bars, start, end, tracks: names of those that play}] from the markers, chords: [{bar, bars, symbol}], scenes: [{id, name, cells}], total: tracks, offset, limit, next_offset: null on the last page, tracks: [{id, name, kind, role, role_from: name|icon|instrument|notes|kind (a guess), instrument, midi_effects, inserts, sends, output, volume_db, pan, mute, solo, inactive, regions, bars: how many it plays in, notes: {count, lowest, highest}, automation}]}. Lists have 200 entries at most; `more` names those cut off. Levels as heard: audio.analyze",
+            "{offset?: 0, limit?: 50 tracks (1..1000)} — the session as music. {name, seconds, bars, tempo: [{bar, bpm}], meter: [{bar, meter}], key: {name, set: false when no key signature says so}, pitch_classes: the most used in the MIDI regions, by length, sections: [{name, bar, bars, start, end, tracks: names of those that play}] of the arrangement, or else from the markers, chords: [{bar, bars, symbol}], scenes: [{id, name, cells}], total: tracks, offset, limit, next_offset: null on the last page, tracks: [{id, name, kind, role, role_from: name|icon|instrument|notes|kind (a guess), instrument, midi_effects, inserts, sends, output, volume_db, pan, mute, solo, inactive, regions, bars: how many it plays in, notes: {count, lowest, highest}, automation}]}. Lists have 200 entries at most; `more` names those cut off. Levels as heard: audio.analyze",
             always,
             describe
         ),
@@ -31,7 +31,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Analyze Audio",
             [],
             None,
-            "{path?: an audio file, such as a bounce | start?, end?, tracks?: [each also as it is heard alone, 32 at most]} — without `path` the mix from the session's start to its end, without the Clip Grid. {seconds, lufs, loudest_lufs: of any 3 s, peak_db, true_peak_db, crest_db, clipping: {samples: at full scale, runs: of 3 or more in a row}, bands: [{band, from_hz, to_hz, share_db: of all the energy}], stereo: {correlation: -1..1, balance_db: right over left}, silence: {before, after: seconds}, sections: [{name, start, end, lufs}] by the markers, or equal parts of a file, findings: [what is likely wrong, in words], tracks: [{track, name, lufs, peak_db, true_peak_db, crest_db, bands, stereo}]}. A level is null where it is silent",
+            "{path?: an audio file, such as a bounce | start?, end?, tracks?: [each also as it is heard alone, 32 at most]} — without `path` the mix from the session's start to its end, without the Clip Grid. {seconds, lufs, loudest_lufs: of any 3 s, peak_db, true_peak_db, crest_db, clipping: {samples: at full scale, runs: of 3 or more in a row}, bands: [{band, from_hz, to_hz, share_db: of all the energy}], stereo: {correlation: -1..1, balance_db: right over left}, silence: {before, after: seconds}, sections: [{name, start, end, lufs}] as in session.describe, or equal parts of a file, findings: [what is likely wrong, in words], tracks: [{track, name, lufs, peak_db, true_peak_db, crest_db, bands, stereo}]}. A level is null where it is silent",
             always,
             |e, p| analyze_job(e, p)?.run()
         ),

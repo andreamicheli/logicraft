@@ -636,6 +636,9 @@ impl SoundApp {
         shortcuts::clipboard_keys(&ctx, &self.scripted_key_press_indices());
         crate::studio::solo::frame(self, &ctx);
         crate::studio::repeat::show(self, ui);
+        crate::studio::new_tracks::show(self, ui);
+        crate::studio::bounce::show(self, ui);
+        crate::studio::project::show(self, ui);
         crate::studio::stack_dialog::show(self, &ctx);
         crate::studio::auto_select::keys(self, &ctx);
         shortcuts::handle(self, &ctx);

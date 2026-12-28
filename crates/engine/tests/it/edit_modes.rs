@@ -1181,11 +1181,15 @@ fn clips_move_to_and_from_hidden_tracks() {
 }
 
 #[test]
-fn shuffle_lock_and_snap_rules_hold_when_a_call_names_tracks() {
-    let (mut e, t, _) = engine("shuffle");
-    assert!(e.execute("edit.shuffle_lock", &json!({"value": true, "tracks": [t.0]})).is_err());
+fn shuffle_lock_and_snap_rules_hold_when_a_call_has_parameters() {
+    let (mut e, ..) = engine("shuffle");
+    let refused = |e: &mut Engine, id: &str, p: Value| {
+        let why = e.execute(id, &p).unwrap_err().to_string();
+        assert!(!why.contains("no parameter"), "{why}");
+    };
+    refused(&mut e, "edit.shuffle_lock", json!({"value": true}));
     run(&mut e, "edit.mode", json!({"mode": "grid"}));
-    assert!(e.execute("edit.snap_to_grid", &json!({"tracks": [t.0]})).is_err());
+    refused(&mut e, "edit.snap_to_grid", json!({"tracks": null}));
 }
 
 fn selection_marker(e: &mut Engine, start: i64, end: i64) -> usize {

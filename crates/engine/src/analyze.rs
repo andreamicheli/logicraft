@@ -44,8 +44,14 @@ pub struct Section {
     pub range: Range,
 }
 
-/// The parts of the song as its markers tell: one goes to the next marker, a stored selection has its own end.
+/// The parts of the song: the sections of its arrangement, or else what its markers tell. One goes to the next marker, a
+/// stored selection has its own end.
 pub fn sections(s: &Session) -> Vec<Section> {
+    let parts = crate::cmd::arrangement::parts(s);
+    if !parts.is_empty() {
+        let of = parts.into_iter().map(|x| Section { name: x.name, range: Range::new(x.start, x.end) });
+        return of.filter(|x| !x.range.is_empty()).collect();
+    }
     let end = s.content_end();
     let mut all: Vec<_> = s.markers.iter().filter(|m| m.track.is_none() && m.kind != MarkerKind::None).collect();
     all.sort_by_key(|m| (m.start, m.number));
@@ -207,8 +213,8 @@ struct Measure {
     sound: Option<(usize, usize)>,
     channels: usize,
     parts: Vec<Section>,
-    part: LoudnessMeter,
-    /// The loudness of the parts that are over, in order.
+    /// A meter for each part from its first sample to its last, as parts can overlap, and then its loudness.
+    meters: Vec<Option<LoudnessMeter>>,
     done: Vec<f32>,
 }
 
@@ -229,9 +235,9 @@ impl Measure {
             bands: [0.0; BANDS.len()],
             sound: None,
             channels,
+            meters: parts.iter().map(|_| None).collect(),
+            done: vec![MIN_DB; parts.len()],
             parts,
-            part: LoudnessMeter::new(rate, channels),
-            done: Vec::new(),
         }
     }
 
@@ -276,28 +282,20 @@ impl Measure {
     }
 
     fn feed_parts(&mut self, block: &[Vec<f32>], n: usize) {
-        let mut from = 0;
-        while from < n
-            && let Some(part) = self.parts.get(self.done.len())
-        {
+        for ((part, meter), done) in self.parts.iter().zip(&mut self.meters).zip(&mut self.done) {
             let at = |x: Samples| usize::try_from(x).unwrap_or(0).saturating_sub(self.frames).min(n);
-            let (start, end) = (at(part.range.start).max(from), at(part.range.end));
-            let over = usize::try_from(part.range.end).unwrap_or(0) <= self.frames + n;
-            if start < end {
-                let cut: Vec<Vec<f32>> = block.iter().map(|c| c.get(start..end).unwrap_or_default().to_vec()).collect();
-                self.part.process(&cut, end - start);
+            let (start, end) = (at(part.range.start), at(part.range.end));
+            if start >= end {
+                continue;
             }
-            if !over {
-                break;
+            let cut: Vec<Vec<f32>> = block.iter().map(|c| c.get(start..end).unwrap_or_default().to_vec()).collect();
+            let open = meter.get_or_insert_with(|| LoudnessMeter::new(self.rate, self.channels));
+            open.process(&cut, end - start);
+            if end < n {
+                *done = open.integrated_lufs();
+                *meter = None;
             }
-            self.end_part();
-            from = end;
         }
-    }
-
-    fn end_part(&mut self) {
-        self.done.push(self.part.integrated_lufs());
-        self.part.reset();
     }
 
     /// Adds the spectrum of the next window, which is as if followed by silence where it isn't full.
@@ -320,8 +318,10 @@ impl Measure {
         if !self.window[0].is_empty() {
             self.spectrum();
         }
-        while self.done.len() < self.parts.len() {
-            self.end_part();
+        for (meter, done) in self.meters.iter_mut().zip(&mut self.done) {
+            if let Some(meter) = meter.take() {
+                *done = meter.integrated_lufs();
+            }
         }
         self.loud.flush_true_peak();
         let seconds = |frames: usize| (frames as f64 / f64::from(self.rate) * 1000.0).round() / 1000.0;

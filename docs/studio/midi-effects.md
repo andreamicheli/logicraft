@@ -6,8 +6,8 @@ chain in its [extension data](extensions.md) under `midifx.chain`.
 
 | Type | Parameters |
 |---|---|
-| `arpeggiator` | `rate`, `gate` 1 to 100, `swing` 0 to 100, `order` (`up`, `down`, `up_down`, `random`, `as_played`), `octaves` 1 to 4, `latch`, `seed` |
-| `chord` | `mode` (`fixed`, `scale`), `intervals` in semitones, or `key`, `scale` and `steps` of the scale; up to eight notes |
+| `arpeggiator` | `rate`, `gate` 1 to 100, `swing` 0 to 100, `order` (`up`, `down`, `up_down`, `random`, `as_played`), `octaves` 1 to 4, `latch`, `seed`, `from_chord_track` ([chord track](chord-track.md)) |
+| `chord` | `mode` (`fixed`, `scale`), `intervals` in semitones, or `key`, `scale` and `steps` of the scale; up to eight notes, `from_chord_track` |
 | `note_repeat` | `rate`, `gate`, `swing`, `ramp` (velocity change per repeat), `repeats` 0 to 64 (0: while held) |
 | `transposer` | `semitones` -48 to 48, `key`, `scale`, `snap` (`nearest`, `down`, `up`) |
 | `velocity` | `scale` percent, `offset`, `min`, `max` |
