@@ -119,7 +119,13 @@ pub(super) fn level_slider(ui: &mut Ui, r: Rect, id: egui::Id, db: f32, level: f
             }
             d.get_temp::<f32>(id).unwrap_or(db)
         });
-        return Some(Level::Drag(start, fader_pos_to_db(egui::remap_clamp(q.x, from..=to, 0.0..=1.0))));
+        // A fine drag moves the knob a tenth as far as the pointer, from where it is.
+        let pos = if crate::studio::pointer::fine(ui) {
+            fader_db_to_pos(db) + ui.input(|i| i.pointer.delta().x) * 0.1 / (to - from)
+        } else {
+            egui::remap_clamp(q.x, from..=to, 0.0..=1.0)
+        };
+        return Some(Level::Drag(start, fader_pos_to_db(pos.clamp(0.0, 1.0))));
     }
     if resp.has_focus() {
         ui.memory_mut(|m| m.set_focus_lock_filter(id, egui::EventFilter { horizontal_arrows: true, ..Default::default() }));

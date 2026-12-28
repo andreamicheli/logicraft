@@ -245,3 +245,20 @@ fn an_empty_send_makes_an_auxiliary_that_returns_it() {
     assert!(target.is_some());
     assert!(s.tracks.iter().any(|t| t.kind == soundcraft_model::TrackKind::Aux && Some(&t.mixer.input) == target.as_ref()));
 }
+
+#[test]
+fn option_click_solos_one_track_alone_and_bypasses_an_insert() {
+    let mut h = harness(vec2(1440.0, 900.0));
+    run(&mut h, "studio.toggle_pane", json!({"pane": "mixer", "value": true}));
+    run(&mut h, "mix.solo", json!({"tracks": ["Kick"], "value": true}));
+    h.query_all_by_label("Solo for Bass").last().unwrap().click_modifiers(Modifiers::ALT);
+    h.run_steps(3);
+    let s = h.state().engine.session();
+    let soloed: Vec<&str> = s.tracks.iter().filter(|t| t.mixer.solo).map(|t| t.name.as_str()).collect();
+    assert_eq!(soloed, ["Bass"]);
+
+    h.query_all_by_label("Insert A for Kick").last().unwrap().click_modifiers(Modifiers::ALT);
+    h.run_steps(3);
+    let kick = h.state().engine.session().track_by_name("Kick").unwrap();
+    assert!(kick.mixer.inserts[0].as_ref().is_some_and(|i| i.bypass));
+}
