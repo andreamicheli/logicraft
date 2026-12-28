@@ -13,6 +13,7 @@ Interface Layout) switches between it and the Edit and Mix windows. Code: `crate
 | `ui.layout` and the `studio.*` commands | `studio/commands.rs`, `studio/cycle.rs` |
 | Control bar, display, toolbar row | `studio/control_bar.rs` |
 | Tracks: local menus, cycle strip, ruler, playhead | `studio/arrange.rs` |
+| [Clip Grid](clip-grid.md): cells, scenes, drags, its inspector section | `studio/clip_grid.rs`, `studio/clip_grid/` |
 | Track headers | `studio/track_header.rs` |
 | What the pointer does on regions: zones, drags, cursors, the tag beside the pointer | `studio/gestures.rs` |
 | The tools: names, keys, icons, and why one is disabled | `studio/tools.rs` |
