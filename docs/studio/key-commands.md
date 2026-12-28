@@ -105,3 +105,9 @@ Curve, R Marquee, N Gain.
 
 *Keyboard Shortcuts* also lists these, to be given one: the single tools (`studio.tool_pencil` and the like), nudging by
 a beat or a bar (`studio.nudge_beat_left` and the like), `studio.toolbar`, `studio.notes` and `studio.step_sequencer`.
+
+| Key | What it does | Command |
+|---|---|---|
+| [ | Start of the selected regions to the playhead | `region.set_edge` |
+| ] | End of the selected regions to the playhead | `region.set_edge` |
+| Command-Option-R | Repeat Multiple (copies or aliases; auto, bar or beat spacing) | `studio.repeat_dialog` |

@@ -21,6 +21,7 @@ pub(crate) mod gestures;
 mod icons;
 mod inspector;
 pub mod keys;
+pub(crate) mod lane_menu;
 pub(crate) mod lanes;
 mod library;
 pub(crate) mod loop_browser;
@@ -31,6 +32,7 @@ mod piano_roll;
 mod quick_controls;
 mod region_inspector;
 pub(crate) mod regions;
+pub(crate) mod repeat;
 mod right;
 pub(crate) mod solo;
 mod state;
@@ -74,6 +76,7 @@ pub(crate) fn on(app: &SoundApp) -> bool {
 pub(crate) fn follow(app: &mut SoundApp) {
     // Recording over a region in this layout stacks takes in a folder.
     app.engine.prefers_take_folders = on(app);
+    app.engine.pastes_at_playhead = on(app);
     if !on(app) {
         return;
     }

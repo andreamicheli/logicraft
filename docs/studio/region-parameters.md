@@ -66,3 +66,9 @@ Without `clip` or `clips` they use the selected clips. `stopped_by` is `next_reg
 ```sh
 soundcraft-cli run --demo --cmd 'region.set_params={"clip":25,"grid":"1/16","swing":40,"transpose":-12}'
 ```
+
+## Reverse and fade curve
+
+The Region inspector has a **Reverse** box for audio regions (`clip.reverse`). The region plays a reversed
+copy of its source; the source is not changed and unticking goes back to it. Warped or stretched
+regions are refused. Under each fade, **Curve** bends it from -100 to +100.

@@ -36,4 +36,19 @@ they stay between the points that are not picked. Delete removes them, Up and Do
 
 - Points are picked on one line at a time, not across tracks or parameters.
 - There is no keyboard way to move picked points in time.
-- The piano roll keeps the chosen grid value; it does not follow Smart.
+- The piano roll follows Smart by its own zoom, taking the meter at the song's start for a bar.
+
+## Pointer gestures in the tracks area
+
+- **Fades:** with the Pointer, the 12-point square at an audio region's upper left or right corner (or
+  at the end of an existing fade) draws or resizes the fade. Below the square, the upper right edge
+  still loops. Lanes under 36 points high and very narrow regions have no squares; use the Fade tool.
+- **Option-drag** on empty lane zooms to the box and **Option-click** goes back. On a region,
+  Option-drag still copies. Control-Option zooms anywhere.
+- **Shift-click** on empty lane puts the playhead there. In the ruler, Shift moves the nearer end of
+  the cycle range (without a range it moves the playhead).
+- **Empty lane menu:** Create MIDI Region, Create Pattern Region (MIDI and instrument tracks), Add
+  Audio File... (audio tracks), Paste, Select All in Track.
+- **Track height:** drag the lower edge of a track header. Control-Z (the Control key, not Command;
+  also View menu › Zoom Focused Track) makes the selected tracks tall, and again puts them back.
+- **Waveform zoom:** the ∿ button in the tracks menu bar opens a slider.

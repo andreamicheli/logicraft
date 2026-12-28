@@ -93,7 +93,11 @@ fn header_corner(app: &mut SoundApp, ui: &mut Ui, r: Rect) {
 
 /// `at` as Snap leaves it: Control for the finer grid, Control-Shift (or Command on a Mac) free.
 pub(super) fn snapped(app: &SoundApp, ui: &Ui, at: Samples) -> Samples {
-    let m = ui.input(|i| i.modifiers);
+    snap_at(app, ui.input(|i| i.modifiers), at)
+}
+
+/// [`snapped`] with the keys that were held.
+pub(super) fn snap_at(app: &SoundApp, m: egui::Modifiers, at: Samples) -> Samples {
     let at = at.max(0);
     if m.ctrl && m.shift || m.command && !m.ctrl {
         return at;
@@ -117,8 +121,21 @@ fn ruler(app: &mut SoundApp, ui: &mut Ui, tl: Rect, r: Rect) {
         && let Some(p) = resp.interact_pointer_pos()
     {
         let at = snapped(app, ui, sample_at(&s, tl, p.x.clamp(tl.min.x, tl.max.x)));
-        if at != app.position() {
-            let _ = app.run("studio.locate", json!({"at": at}));
+        // Shift moves the nearer end of the cycle there; without a cycle it is a plain press.
+        match cycle::range(app.engine.session()).filter(|_| ui.input(|i| i.modifiers.shift && !i.modifiers.ctrl)) {
+            Some(range) => {
+                let edge = if (at - range.start).abs() <= (at - range.end).abs() { "start" } else { "end" };
+                let held = if edge == "start" { range.start } else { range.end };
+                if at != held
+                    && let Err(e) = app.run("studio.cycle", json!({edge: at, "on": cycle::active(app.engine.session()).is_some()}))
+                {
+                    app.ui.say(e);
+                }
+            }
+            None if at != app.position() => {
+                let _ = app.run("studio.locate", json!({"at": at}));
+            }
+            None => {}
         }
     }
     if resp.double_clicked() {
@@ -295,6 +312,9 @@ const EDIT: Items = &[
     ("Join", "arrange.join", "{}"),
     ("Repeat Once", "studio.repeat", "{}"),
     ("Repeat...", "edit.repeat", "{}"),
+    ("Repeat Multiple...", "studio.repeat_dialog", "{}"),
+    ("Set Start to Playhead", "region.set_edge", r#"{"edge": "start"}"#),
+    ("Set End to Playhead", "region.set_edge", r#"{"edge": "end"}"#),
 ];
 
 /// Edit › Select.
@@ -351,6 +371,9 @@ const FUNCTIONS: Items = &[
 
 /// The context menu of a region, for the selected regions.
 const REGION: Items = &[
+    ("Set Start to Playhead", "region.set_edge", r#"{"edge": "start"}"#),
+    ("Set End to Playhead", "region.set_edge", r#"{"edge": "end"}"#),
+    ("Repeat Multiple...", "studio.repeat_dialog", "{}"),
     ("Cut", "edit.cut", "{}"),
     ("Copy", "edit.copy", "{}"),
     ("Paste", "edit.paste", "{}"),
@@ -371,11 +394,26 @@ const REGION: Items = &[
     ("Set Cycle to Selection", "studio.cycle_selection", "{}"),
 ];
 
+/// Edit › Section: the cycle range, or else the selection, of every track or the selected ones.
+const SECTION: Items = &[
+    ("Cut Section", "section.cut", "{}"),
+    ("Copy Section", "section.copy", "{}"),
+    ("Insert Section at Playhead", "section.insert", "{}"),
+    ("Repeat Section...", "section.repeat", "{}"),
+    ("Insert Silent Section", "section.insert_silence", "{}"),
+    ("", "", ""),
+    ("Cut Section of Selected Tracks", "section.cut", r#"{"selected": true}"#),
+    ("Copy Section of Selected Tracks", "section.copy", r#"{"selected": true}"#),
+    ("Repeat Section on Selected Tracks...", "section.repeat_selected", "{}"),
+    ("Insert Silence on Selected Tracks", "section.insert_silence", r#"{"selected": true}"#),
+];
+
 /// Edit, with the automation switch as an item that is on or off.
 fn edit_items(app: &mut SoundApp, ui: &mut Ui) {
     items(app, ui, EDIT);
     ui.menu_button(crate::localization::text("Select"), |ui| items(app, ui, SELECT));
     ui.menu_button(crate::localization::text("Move"), |ui| items(app, ui, MOVE));
+    ui.menu_button(crate::localization::text("Section"), |ui| items(app, ui, SECTION));
     ui.separator();
     let follows = app.engine.session().edit.automation_follows_edit;
     if ui.selectable_label(follows, crate::localization::text("Move Automation with Regions")).clicked() {
@@ -524,6 +562,7 @@ fn menu_row(app: &mut SoundApp, ui: &mut Ui, r: Rect) {
     right.set_clip_rect(r.with_min_x(taken + 6.0));
     right.spacing_mut().item_spacing.x = 4.0;
     zoom_sliders(app, &mut right);
+    super::lane_menu::waveform_zoom(app, &mut right);
     right.add_space(8.0);
     snap_menus(app, &mut right);
 }
@@ -545,6 +584,7 @@ fn view_items(app: &mut SoundApp, ui: &mut Ui) {
     ui.separator();
     command_item(app, ui, "Zoom to Fit", "view.zoom_fit", json!({}));
     command_item(app, ui, "Zoom Toggle", "view.zoom_toggle", json!({}));
+    command_item(app, ui, "Zoom Focused Track", "studio.zoom_focused_track", json!({}));
 }
 
 fn snap_menus(app: &mut SoundApp, ui: &mut Ui) {

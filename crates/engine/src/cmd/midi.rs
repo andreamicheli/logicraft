@@ -317,7 +317,7 @@ pub fn scientific_note_name(pitch: u8) -> String {
 /// The grid step in ticks at session tick `at`, from the session's grid value (a sixteenth for a
 /// non-musical grid). A bar grid follows the meter there, so a bar in 3/4 is three quarter notes.
 fn grid_ticks(s: &Session, at: i64) -> i64 {
-    match s.edit.grid {
+    match s.grid_value(s.tempo.tick_to_samples(at, s.sample_rate)) {
         soundcraft_time::GridValue::Note { value, dotted, triplet } => {
             let mut g = if value == soundcraft_time::NoteValue::Bar { s.tempo.meter_at_tick(at).ticks_per_bar() } else { value.ticks() };
             if dotted {
