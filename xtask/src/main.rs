@@ -143,7 +143,11 @@ fn parity() -> Result<(), String> {
 /// How many tracks play in time and how much memory long sessions take, on this computer. Not part
 /// of `ci`: the numbers depend on the machine.
 fn bench(args: &[String]) -> Result<(), String> {
-    let run = ["run", "--release", "-q", "-p", "soundcraft-engine", "--example", "session_bench", "--"];
+    // The window's frames are an example of its own, as the engine knows no window.
+    let window = args.first().is_some_and(|a| a == "window");
+    let (package, example) = if window { ("soundcraft-ui-egui", "ui_bench") } else { ("soundcraft-engine", "session_bench") };
+    let args = if window { args.get(1..).unwrap_or(&[]) } else { args };
+    let run = ["run", "--release", "-q", "-p", package, "--example", example, "--"];
     cargo(&run.into_iter().chain(args.iter().map(String::as_str)).collect::<Vec<_>>())
 }
 
