@@ -179,6 +179,8 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, id: TrackId, rows: Rows, scr
     fader_and_meter(app, ui, track, read, fader);
     mute_solo(app, ui, track, ms);
     name_plate(app, ui, track, selected, name);
+    // What this strip's controls changed just now goes to the other selected strips too.
+    super::multi::follow(app, &s, id);
 }
 
 /// The EQ, the slots and the group, laid from the top of `r`.

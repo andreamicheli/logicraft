@@ -31,7 +31,7 @@ pub(crate) mod loop_browser;
 pub(crate) mod menus;
 mod midifx_ui;
 mod mixer;
-mod multi;
+pub(crate) mod multi;
 mod piano_roll;
 pub(crate) mod plugin_bar;
 pub(crate) mod pointer;

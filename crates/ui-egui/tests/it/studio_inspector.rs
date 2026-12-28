@@ -276,3 +276,20 @@ fn the_plugin_window_copies_pastes_and_compares_its_settings() {
     h.run_steps(3);
     assert!(cutoff(&h) < before);
 }
+
+#[test]
+fn a_selected_strips_pan_and_sends_move_the_other_selected_ones_by_as_much() {
+    let mut h = harness(vec2(1440.0, 900.0));
+    run(&mut h, "studio.toggle_pane", json!({"pane": "mixer", "value": true}));
+    for (track, pan) in [("Kick", 0.0), ("Snare", 0.3)] {
+        run(&mut h, "mix.pan", json!({"track": track, "pan": pan}));
+        run(&mut h, "mix.send", json!({"track": track, "slot": 0, "bus": "Verb", "level_db": -12.0}));
+    }
+    run(&mut h, "edit.select", json!({"tracks": ["Kick", "Snare"]}));
+    let mixer = |h: &Harness<'_, SoundApp>, name: &str| h.state().engine.session().track_by_name(name).unwrap().mixer.clone();
+    h.query_all_by_label_contains("Send A level for Kick").last().unwrap().click_modifiers(Modifiers::ALT);
+    h.run_steps(3);
+    assert!(mixer(&h, "Snare").sends[0].as_ref().is_some_and(|s| s.mute), "the other selected send mutes too");
+    run(&mut h, "edit.undo", json!({}));
+    assert!([mixer(&h, "Kick"), mixer(&h, "Snare")].iter().all(|m| !m.sends[0].as_ref().unwrap().mute), "in one step");
+}
