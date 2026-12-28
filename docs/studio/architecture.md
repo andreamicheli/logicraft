@@ -97,3 +97,10 @@ inserts and instruments (from a plugin window or Quick Controls), one undo step 
   a text field keeps its typing.
 - **A menu item**: a row in `menus::PLAN`.
 - **A colour**: a field in `StudioColours`, in both palettes; read it from `Tokens::current().studio`.
+
+## Control bar extras
+
+`studio/transport_extras.rs`: a right-click (or Menu, Shift+F10) on Metronome, Count-In, Record and Cycle shows their
+settings; Stop pressed while stopped goes to the cycle start while cycle is on, else to the start; Command on Rewind and
+Forward goes to the previous and next marker. The position's digits drag the playhead, and a double-click (or Enter) types
+one. A right-click on the bar adds the Capture Recording key (`studio.control_bar`, `event.retrospective_record`).

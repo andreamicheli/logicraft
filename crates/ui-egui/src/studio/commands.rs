@@ -32,6 +32,7 @@ pub(crate) fn params_doc(id: &str) -> Option<&'static str> {
         }
         "studio.automation_view" => "{value?: bool} — every track shows its volume automation, or its regions; toggles without `value`",
         "studio.warp_view" => "{value?: bool} — the tracks show the Warp switch, transients and markers; toggles without `value`. Reply: {value}",
+        "studio.control_bar" => "{capture?: bool} — whether the control bar has a Capture Recording key; `{}` reads it. Reply: {capture}",
         "studio.track_zoom" => "{height: points} — of every track shown",
         "studio.editor" => "{view?: \"piano_roll\"|\"step_grid\"|\"fretboard\"} — opens the editors on that view, or closes them when they show it",
         "studio.mixer_filter" => {
@@ -69,6 +70,10 @@ pub(crate) fn run(app: &mut SoundApp, id: &str, p: &Value) -> Option<Result<Valu
         "studio.loop_regions" => loop_regions(app),
         "studio.automation_view" => automation_view(app, p),
         "studio.warp_view" => super::warp::view_command(app, p),
+        "studio.control_bar" => {
+            app.ui.studio.capture_key = p.get("capture").and_then(Value::as_bool).unwrap_or(app.ui.studio.capture_key);
+            Ok(json!({"capture": app.ui.studio.capture_key}))
+        }
         "studio.track_zoom" => track_zoom(app, p),
         "studio.midifx_window" => midifx_window(app, p),
         "studio.mixer_filter" => mixer_filter(app, p),

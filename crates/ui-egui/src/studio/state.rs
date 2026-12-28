@@ -209,6 +209,8 @@ pub struct StudioState {
     pub mixer_all: bool,
     /// The channel types the mixer pane leaves out.
     pub mixer_hidden: Vec<String>,
+    /// The control bar has a Capture Recording key.
+    pub capture_key: bool,
     /// The MIDI effect editor windows that are open, by track and effect.
     #[serde(skip)]
     pub fx_open: Vec<(soundcraft_model::TrackId, u64)>,
@@ -277,6 +279,7 @@ impl Default for StudioState {
             browser_tab: 0,
             mixer_all: true,
             mixer_hidden: Vec::new(),
+            capture_key: false,
             fx_open: Vec::new(),
             loop_volume: 0.0,
             loop_original_key: false,

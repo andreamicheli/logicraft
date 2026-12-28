@@ -176,3 +176,25 @@ fn down_on_a_library_row_loads_the_next_patch_onto_the_same_track() {
     assert_eq!(s.tracks.len(), tracks);
     assert_eq!(s.edit.selected_tracks.first().copied(), s.track_by_name("Keys").map(|t| t.id));
 }
+
+#[test]
+fn a_second_stop_goes_to_the_cycle_start_and_the_position_can_be_typed() {
+    let mut h = harness(vec2(1440.0, 900.0));
+    run(&mut h, "studio.cycle", json!({"start": 48_000, "end": 96_000, "on": true}));
+    run(&mut h, "studio.locate", json!({"at": 10}));
+    click(&mut h, "Stop");
+    assert_eq!(h.state().position(), 48_000);
+
+    let display = h.get_by(|n| n.label().is_some_and(|l| l.starts_with("Position: bar")));
+    display.focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    h.get_by_label("Position (bar|beat|tick)").focus();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.event(egui::Event::Text("5|1|0".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert!(h.query_by(|n| n.label().is_some_and(|l| l.starts_with("Position: bar 5, beat 1,"))).is_some());
+}

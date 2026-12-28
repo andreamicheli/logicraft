@@ -42,6 +42,7 @@ mod strip;
 pub(crate) mod takes;
 mod track_icons;
 mod track_inspector;
+mod transport_extras;
 mod value;
 pub(crate) mod warp;
 pub(crate) use step_sequencer::has_keyboard as step_sequencer_has_keyboard;
