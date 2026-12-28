@@ -1,6 +1,6 @@
 //! What the clips of a track play after its chain, worked out ahead of playing.
 
-use super::chain::{Chain, Ev};
+use super::chain::{Chain, ChordSpan, Chords, Ev};
 use super::play::StripFx;
 use super::{ChainConfig, MIDI_FX_KEY};
 use crate::region::{Rtp, Shape};
@@ -28,6 +28,20 @@ pub(crate) struct Program {
     events: Vec<Event>,
     /// What sounds before each [`MARK_EVERY`]th event.
     marks: Vec<Vec<Ev>>,
+    /// The chord track, for effects that follow it; the live chain hears it from here too.
+    pub(crate) chords: Vec<ChordSpan>,
+}
+
+/// The chord track's chords, in order of time.
+fn chord_spans(s: &Session) -> Vec<ChordSpan> {
+    let mut spans: Vec<ChordSpan> = soundcraft_model::chords::events(&s.extensions)
+        .filter_map(|(_, at, len, symbol)| {
+            let chord = soundcraft_model::chords::Chord::parse(symbol)?;
+            Some(ChordSpan { at, end: at.saturating_add(len), root: chord.root.pc, intervals: chord.intervals })
+        })
+        .collect();
+    spans.sort_unstable_by_key(|c| c.at);
+    spans
 }
 
 /// Follows which pitches sound, with their velocities.
@@ -69,9 +83,11 @@ impl Program {
         notes.sort_unstable();
         let mut chain = Chain::new(cfg);
         let mut out = Vec::new();
+        let spans = if cfg.uses_chords() { chord_spans(s) } else { Vec::new() };
+        let chords = Chords { spans: &spans, fixed: None };
         for (tick, _, pitch, velocity) in notes {
-            chain.advance(tick, &mut |tick, ev| push(&mut out, tick, ev));
-            chain.input(tick, Ev { pitch, velocity }, &mut |ev| push(&mut out, tick, ev));
+            chain.advance(tick, chords, &mut |tick, ev| push(&mut out, tick, ev));
+            chain.input(tick, Ev { pitch, velocity }, chords, &mut |ev| push(&mut out, tick, ev));
             if out.len() >= MAX_EVENTS {
                 log::warn!("{}: the MIDI effects make more notes than are played; the rest is left out", t.name);
                 end = tick;
@@ -81,10 +97,10 @@ impl Program {
         // A latch goes on to the end of the last clip.
         while out.len() < MAX_EVENTS && chain.next_step() < end {
             let until = chain.next_step().saturating_add(1);
-            chain.advance(until, &mut |tick, ev| push(&mut out, tick, ev));
+            chain.advance(until, chords, &mut |tick, ev| push(&mut out, tick, ev));
         }
-        chain.finish(&mut |tick, ev| push(&mut out, tick, ev));
-        Program::with_marks(out)
+        chain.finish(chords, &mut |tick, ev| push(&mut out, tick, ev));
+        Program { chords: spans, ..Program::with_marks(out) }
     }
 
     fn with_marks(events: Vec<Event>) -> Program {
@@ -94,7 +110,7 @@ impl Program {
             marks.push(sounding.notes().collect());
             chunk.iter().for_each(|e| sounding.hear(e.ev));
         }
-        Program { events, marks }
+        Program { events, marks, chords: Vec::new() }
     }
 
     /// The events from `tick` on.
@@ -148,10 +164,16 @@ pub(crate) fn fingerprint(s: &Session, t: &Track) -> Option<(ChainConfig, u64)> 
         let ClipContent::Midi { sequence } = &clip.content else { continue };
         (clip.start, clip.length, sequence.notes.len()).hash(&mut h);
         let r = crate::RegionParams::of(&clip.extensions);
-        (r.grid, r.swing, r.strength, r.transpose, r.velocity, r.dynamics, r.gate, r.delay).hash(&mut h);
+        (r.grid, r.swing, r.strength, r.transpose, r.velocity, r.dynamics, r.gate, r.delay, r.follow).hash(&mut h);
         for n in &sequence.notes {
             (n.start, n.length, n.pitch, n.velocity, soundcraft_midi::is_muted(n)).hash(&mut h);
         }
+    }
+    if cfg.uses_chords() || t.clips().iter().any(|c| crate::RegionParams::of(&c.extensions).follow != 0) {
+        for (_, at, len, symbol) in soundcraft_model::chords::events(&s.extensions) {
+            (at, len, symbol).hash(&mut h);
+        }
+        s.key_signatures.hash(&mut h);
     }
     Some((cfg, h.finish()))
 }
@@ -191,5 +213,48 @@ impl MidiPlans {
         // Room for those the audio thread takes away.
         tracks.reserve_exact(s.tracks.len());
         MidiPlan { tracks }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ChannelFormat;
+    use soundcraft_midi::{Note, Sequence};
+    use soundcraft_model::Clip;
+
+    /// The keys struck by a track that holds C3 for two bars, one of D minor and one of G, through `fx`.
+    fn struck(fx: &str, params: serde_json::Value) -> Vec<(i64, u8)> {
+        let mut s = Session::default();
+        let t = s.add_track(TrackKind::Instrument, ChannelFormat::Stereo, None);
+        let note = Note { pitch: 48, velocity: 100, release_velocity: 64, channel: 0, start: 0, length: 2 * 3840 };
+        let clip = Clip::midi(s.new_clip_id(), "held", 0, 192_000, Sequence { notes: vec![note], ..Sequence::default() });
+        s.track_mut(t).unwrap().playlist_mut().unwrap().clips.push(clip);
+        let chain = serde_json::json!([{"id": 1, "type": fx, "params": params}]);
+        s.track_mut(t).unwrap().extensions.insert(MIDI_FX_KEY.into(), chain);
+        let chords = serde_json::json!([{"id": 1, "at": 0, "len": 3840, "symbol": "Dm"}, {"id": 2, "at": 3840, "len": 3840, "symbol": "G"}]);
+        s.extensions.insert(soundcraft_model::chords::CHORDS_KEY.into(), chords);
+        let t = s.track(t).unwrap();
+        let program = Program::of(&s, t, &chain_of(t).unwrap());
+        let all = program.from(0).iter();
+        // Every strike is released.
+        assert_eq!(program.sounding(i64::MAX), [0; 128]);
+        all.filter(|e| e.ev.velocity > 0).map(|e| (e.tick / 3840, e.ev.pitch % 12)).collect()
+    }
+
+    #[test]
+    fn the_arpeggiator_and_the_chord_trigger_take_the_chord_tracks_notes() {
+        let on = serde_json::json!({"from_chord_track": true});
+        // The chord is taken when the key is struck and kept while it is held.
+        assert_eq!(struck("chord", on.clone()), [(0, 2), (0, 5), (0, 9)]);
+        let arp = struck("arpeggiator", on);
+        let bar = |b: i64| {
+            let mut pitches: Vec<u8> = arp.iter().filter(|(at, _)| *at == b).map(|(_, p)| *p).collect();
+            pitches.sort_unstable();
+            pitches.dedup();
+            pitches
+        };
+        assert_eq!((bar(0), bar(1)), (vec![2, 5, 9], vec![2, 7, 11]), "it goes on with each chord");
+        assert_eq!(struck("chord", serde_json::json!({})), [(0, 0), (0, 4), (0, 7)], "off, the effect's own chord plays");
     }
 }

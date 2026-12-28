@@ -30,7 +30,7 @@ pub const MAX_MIDI_FX: usize = 8;
 
 /// Most notes of a chord.
 const MAX_LIST: usize = 8;
-const MAX_PARAMS: usize = 7;
+const MAX_PARAMS: usize = 8;
 
 /// One effect of a track's chain, as the session keeps it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -153,6 +153,7 @@ const GATE: FxParam = int("gate", "Gate (%)", 1, 100, 80);
 const SWING: FxParam = int("swing", "Swing (%)", 0, 100, 0);
 const KEY: FxParam = choice("key", "Key", KEYS, 0);
 const SEED: FxParam = int("seed", "Seed", 0, 999_999, 1);
+const FROM_CHORDS: FxParam = FxParam { id: "from_chord_track", label: "From chord track", value: FxValue::Switch { default: false } };
 
 /// Every effect type.
 pub const MIDI_FX_TYPES: &[FxType] = &[
@@ -168,6 +169,7 @@ pub const MIDI_FX_TYPES: &[FxType] = &[
             int("octaves", "Octaves", 1, 4, 1),
             FxParam { id: "latch", label: "Latch", value: FxValue::Switch { default: false } },
             SEED,
+            FROM_CHORDS,
         ],
         kind: Kind::Arpeggiator,
     },
@@ -181,6 +183,7 @@ pub const MIDI_FX_TYPES: &[FxType] = &[
             choice("scale", "Scale", SCALES, 1),
             FxParam { id: "intervals", label: "Intervals (semitones)", value: FxValue::List { min: -48, max: 48, default: &[0, 4, 7] } },
             FxParam { id: "steps", label: "Scale steps", value: FxValue::List { min: -24, max: 24, default: &[0, 2, 4] } },
+            FROM_CHORDS,
         ],
         kind: Kind::Chord,
     },
@@ -316,6 +319,15 @@ impl Config {
         Some(c)
     }
 
+    /// Whether the effect takes its notes from the chord track.
+    fn follows_chords(&self) -> bool {
+        match self.kind {
+            Kind::Arpeggiator => self.value(7) == 1,
+            Kind::Chord => self.value(5) == 1,
+            _ => false,
+        }
+    }
+
     fn value(&self, i: usize) -> i32 {
         self.values.get(i).copied().unwrap_or(0)
     }
@@ -347,6 +359,10 @@ impl ChainConfig {
             }
         }
         (c.len > 0).then_some(c)
+    }
+
+    pub(crate) fn uses_chords(&self) -> bool {
+        self.effects().iter().any(Config::follows_chords)
     }
 
     fn effects(&self) -> &[Config] {

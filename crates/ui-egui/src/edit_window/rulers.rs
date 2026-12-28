@@ -620,7 +620,8 @@ pub(crate) fn draw_rulers(app: &mut SoundApp, ui: &mut Ui, area: Rect, tl: Rect,
     let marker = selection_marker_colour(&t, s.tracks.iter().any(|track| track.mixer.record_arm));
     let mut y0 = area.min.y + 3.0;
     for (i, id) in rulers.iter().enumerate() {
-        let h = ruler_height(id);
+        // A Studio global track may be taller than the ruler.
+        let h = ui.data(|d| d.get_temp::<f32>(egui::Id::unique(("ruler_height", id.as_str())))).unwrap_or_else(|| ruler_height(id));
         let row = Rect::from_min_max(pos2(tl.min.x, y0), pos2(tl.max.x, y0 + h));
         let lab = Rect::from_min_max(pos2(area.min.x, y0), pos2(area.min.x + head_w, y0 + h));
         y0 += h;

@@ -239,7 +239,7 @@ fn target(e: &Engine, cmd: &str, p: &Value) -> Result<Option<TrackId>> {
     }
 }
 
-fn load(e: &mut Engine, p: &Value) -> Result<Value> {
+pub(super) fn load(e: &mut Engine, p: &Value) -> Result<Value> {
     const CMD: &str = "patch.load";
     let (patch, _) = find(e, CMD, name_of(p, CMD)?)?;
     let new = p.get("new").and_then(Value::as_bool).unwrap_or(false);

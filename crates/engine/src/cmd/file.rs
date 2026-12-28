@@ -662,7 +662,9 @@ fn source_locations(e: &mut Engine, _: &Value) -> Result<Value> {
 
 /// Saves the session at `path`. `warning` says what could not be saved with it.
 fn save(e: &mut Engine, path: &str) -> Result<Value> {
-    let (written, why) = crate::io::save_session_warned(e, path)?;
+    let backed_up = crate::io::keep_backup(&crate::io::session_file(path));
+    let (written, mut why) = crate::io::save_session_warned(e, path)?;
+    why.extend(backed_up.err());
     Ok(with_warning(json!({"path": path, "audio_files_written": written}), &why))
 }
 
