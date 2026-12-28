@@ -6826,6 +6826,7 @@ dependencies = [
  "soundcraft-midi",
  "soundcraft-mix",
  "soundcraft-model",
+ "soundcraft-mp3",
  "soundcraft-time",
  "soundcraft-video",
  "soundcraft-vst3-host",

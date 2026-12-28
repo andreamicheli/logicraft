@@ -41,6 +41,7 @@ mod min_secs_with_timecode_counter;
 mod missing_audio_names;
 mod missing_audio_renders;
 mod mix_required_params;
+mod mp3_bounce;
 mod muted_clip_audio;
 mod muted_midi_export;
 mod new_track_rows;
