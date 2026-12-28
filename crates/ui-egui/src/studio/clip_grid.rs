@@ -457,7 +457,8 @@ fn lanes(app: &mut SoundApp, ui: &mut Ui, s: &Session, rows: &[(TrackId, Rect)],
         let Some(track) = s.track(*id) else { continue };
         let veil = t.playlist_bg;
         child.painter().rect_filled(lane, 0.0, Color32::from_rgba_unmultiplied(veil.r(), veil.g(), veil.b(), 170));
-        let r = Rect::from_min_size(lane.min + vec2(6.0, 4.0), vec2(24.0, 24.0));
+        let high = (lane.height() - 2.0).clamp(12.0, 24.0);
+        let r = Rect::from_min_size(lane.min + vec2(6.0, ((lane.height() - high) * 0.5).min(4.0)), vec2(24.0, high));
         let name = crate::localized_format!("{track} plays its cells: switch to its regions", track = track.name);
         let resp = child.interact(r, child.scope_id().with(("grid_back", id.0)), Sense::click());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));

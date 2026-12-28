@@ -247,7 +247,7 @@ fn full(app: &mut SoundApp, ui: &mut Ui, here: &Here<'_>, shown: &Shown<'_>, res
         let text = crate::localization::text("media offline");
         line(ui, under.shrink2(vec2(5.0, 0.0)).with_min_y(under.max.y - 14.0), text, crate::theme::regular(10.0), t.text);
     }
-    trigger_button(app, ui, shown, zone, if round { zone.width() * 0.2 } else { 9.0 });
+    trigger_button(app, ui, shown, zone, if round { zone.width() * 0.2 } else { (r.height() * 0.5 - 4.0).clamp(5.0, 9.0) });
 }
 
 /// The part of a cell that starts and stops it, with its state in the middle.
