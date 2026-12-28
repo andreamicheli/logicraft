@@ -58,6 +58,7 @@ pub enum Dialog {
         sample_rate: u32,
         normalize: bool,
         dither: bool,
+        grid: crate::studio::GridBounce,
     },
     ClipGain {
         id: ClipId,
@@ -755,6 +756,7 @@ impl Dialogs {
                     sample_rate: e.session().sample_rate.hz(),
                     normalize: false,
                     dither: false,
+                    grid: Default::default(),
                 }
             }
             "file.import_audio" => {
@@ -1476,7 +1478,7 @@ pub fn show(app: &mut SoundApp, ui: &mut egui::Ui) {
                         action = Some(("track.new".into(), params));
                     }
                 }
-                Dialog::Bounce { path, format, bit_depth, sample_rate, normalize, dither } => {
+                Dialog::Bounce { path, format, bit_depth, sample_rate, normalize, dither, grid } => {
                     bounce_file_row(app, ui, path, format);
                     ui.horizontal(|ui| {
                         egui::ComboBox::from_label(crate::localization::text("Format")).selected_text(format.container().name()).show_ui(ui, |ui| {
@@ -1502,6 +1504,7 @@ pub fn show(app: &mut SoundApp, ui: &mut egui::Ui) {
                     // scope of its own, so a drag from Normalize still reaches it.
                     crate::widgets::checkbox_enabled(ui, bit_depth.as_str() != "32f", dither, crate::localization::text("Dither (TPDF)"))
                         .on_hover_text(crate::localization::text("Adds ±1 LSB triangular dither when writing 16- or 24-bit files. Leave it off when the master chain already dithers."));
+                    grid.show(app, ui);
                     ui.label(
                         egui::RichText::new(crate::localization::text("Bounces the edit selection, or the whole session when nothing is selected."))
                             .small()
@@ -1525,6 +1528,7 @@ pub fn show(app: &mut SoundApp, ui: &mut egui::Ui) {
                     let (ok, focus) = if replace { ("Replace", DialogFocus::Cancel) } else { ("Bounce", DialogFocus::Ok) };
                     if buttons_with_focus(ui, ok, enter && !replace, true, focus) {
                         let mut params = json!({"path": p.to_string_lossy(), "format": format.extension(), "bit_depth": bit_depth, "normalize": normalize, "dither": *dither && bit_depth.as_str() != "32f", "replace": replace});
+                        grid.add_to(app.engine.session(), &mut params);
                         if *sample_rate != app.engine.session().sample_rate.hz() {
                             params["sample_rate"] = json!(sample_rate);
                         }

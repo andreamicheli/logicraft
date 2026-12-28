@@ -1,6 +1,7 @@
 //! The Clip Grid beside or in place of the tracks area: a column of cells for each scene, in the rows of the tracks. What
 //! is in it and what plays are the engine's (`grid.*` commands); this draws it and says where it goes.
 
+pub(crate) mod bounce;
 mod cell;
 pub(crate) mod drag;
 mod face;

@@ -747,7 +747,7 @@ fn record_cell(e: &mut Engine, p: &Value) -> Result<Value> {
 // ---- offline -------------------------------------------------------------------------------
 
 /// What `p` asks for, in order of time.
-fn script(e: &Engine, cmd: &str, p: &Value, start: Samples) -> Result<Vec<(Samples, GridAsk)>> {
+pub(super) fn script(e: &Engine, cmd: &str, p: &Value, start: Samples) -> Result<Vec<(Samples, GridAsk)>> {
     let list = p.get("launches").and_then(Value::as_array).ok_or_else(|| bad(cmd, "`launches` required"))?;
     let s = e.session();
     let mut out = Vec::new();

@@ -210,3 +210,25 @@ fn cells_follow_the_tempo_from_the_file_they_were_made_of() {
     run(&mut e, "event.tempo", json!({"at": 0, "bpm": 90}));
     assert_eq!(of(&e, loop_), original);
 }
+
+#[test]
+fn a_bounce_plays_the_grid_along_in_both_of_its_passes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut e, _) = grid(dir.path());
+    let path = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
+    let of = |name: &str| craft_audio::decode(&std::fs::read(path(name)).unwrap(), Some("wav")).unwrap().1.channels;
+    let p = json!({"start": 0, "end": 2 * BAR, "launches": [{"at": BAR, "scene": 1}]});
+    let with = |name: &str, more: Value| {
+        let mut p = p.clone();
+        p["path"] = json!(path(name));
+        p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        p
+    };
+    run(&mut e, "grid.render", with("grid.wav", json!({})));
+    let peak = run(&mut e, "file.bounce_mix", with("mix.wav", json!({"bit_depth": "32f", "normalize": true})))["peak_db"].as_f64().unwrap();
+    assert!((peak + 0.1).abs() < 0.01, "normalized: {peak}");
+    let (plain, loud) = (of("grid.wav"), of("mix.wav"));
+    let top = plain.iter().flatten().fold(0.0f32, |p, x| p.max(x.abs()));
+    let gain = 10f32.powf(-0.1 / 20.0) / top;
+    assert!(plain.iter().flatten().zip(loud.iter().flatten()).all(|(a, b)| (a * gain - b).abs() < 1e-4));
+}
