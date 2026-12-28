@@ -25,7 +25,7 @@ pub(crate) fn snap_to(s: &Session, at: Samples, fine: bool) -> Samples {
     let note = |value| GridValue::Note { value, dotted: false, triplet: false };
     let step = |g: GridValue| g.step_samples(at.max(0), s.sample_rate, &s.tempo, s.frame_rate);
     let sixteenth = note(NoteValue::Sixteenth);
-    let grid = if step(s.edit.grid) > step(sixteenth) { sixteenth } else { note(NoteValue::SixtyFourth) };
+    let grid = if step(s.grid_value(at)) > step(sixteenth) { sixteenth } else { note(NoteValue::SixtyFourth) };
     grid.snap(at, s.sample_rate, &s.tempo, s.frame_rate)
 }
 

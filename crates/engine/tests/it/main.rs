@@ -10,6 +10,7 @@ mod bounce;
 mod clap_e2e;
 mod cleanq_solo;
 mod clip_effects;
+mod clip_grid;
 mod clip_group_round_trip;
 mod clip_width;
 mod coalesce_vca;

@@ -110,7 +110,7 @@ pub fn target_playlist(s: &Session, t: TrackId) -> Option<usize> {
         return None;
     }
     let i = v as usize;
-    s.track(t).filter(|tr| i < tr.playlists.len()).map(|_| i)
+    s.track(t).filter(|tr| tr.playlists.get(i).is_some_and(|p| !p.holds_cells())).map(|_| i)
 }
 
 /// The name of the next playlist of `t`: its number is the first from the count on that no playlist of the track has, as
@@ -123,6 +123,23 @@ pub fn new_playlist_name(t: &Track) -> String {
             return name;
         }
         number = number.saturating_add(1);
+    }
+}
+
+/// Takes a playlist away, and keeps the indices of the others right.
+pub(crate) fn remove_playlist(s: &mut Session, t: TrackId, i: usize) {
+    let Some(tr) = s.track_mut(t).filter(|tr| i < tr.playlists.len()) else { return };
+    tr.playlists.remove(i);
+    if i < tr.active_playlist {
+        tr.active_playlist -= 1;
+    }
+    // The target and the recent playlist are kept as indices too.
+    for key in ["target", "recent"].map(|k| format!("playlist.{k}.{}", t.0)) {
+        match s.edit.values.get_mut(&key) {
+            Some(v) if *v == i as f64 => _ = s.edit.values.remove(&key),
+            Some(v) if *v > i as f64 => *v -= 1.0,
+            _ => {}
+        }
     }
 }
 

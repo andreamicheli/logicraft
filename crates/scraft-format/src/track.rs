@@ -245,7 +245,14 @@ pub struct Playlist {
     pub clips: Vec<Clip>,
 }
 
+/// The key in a clip's extensions that makes it a cell of the Clip Grid: a clip on a playlist its track does not play.
+pub const GRID_CELL_KEY: &str = "grid.cell";
+
 impl Playlist {
+    /// Whether this holds the track's cells of the Clip Grid. It is no playlist to choose, then.
+    pub fn holds_cells(&self) -> bool {
+        self.clips.iter().any(|c| c.extensions.contains_key(GRID_CELL_KEY))
+    }
     pub fn new(name: impl Into<String>) -> Self {
         Playlist { name: name.into(), clips: Vec::new() }
     }

@@ -18,7 +18,9 @@ pub(crate) fn params_doc(id: &str) -> Option<&'static str> {
             "{pane: \"library\"|\"inspector\"|\"toolbar\"|\"global_tracks\"|\"quick_controls\"|\"mixer\"|\"editors\"|\"list_editors\"|\"notes\"",
             "|\"loop_browser\"|\"file_browser\", value?: bool} — toggles without `value`; panes that share an area replace each other. Reply: {pane, value}"
         ),
-        "studio.pane_size" => "{pane: \"library\"|\"inspector\"|\"bottom\"|\"right\"|\"headers\", size: points} Reply: {pane, size} as kept in range",
+        "studio.pane_size" => {
+            "{pane: \"library\"|\"inspector\"|\"bottom\"|\"right\"|\"headers\"|\"grid\", size: points} Reply: {pane, size} as kept in range"
+        }
         "studio.locate" => "{at: samples} — moves the playhead and leaves the selection alone",
         "studio.step" => "{bars?: whole number (1)} — to the start of a bar before (negative) or after the playhead. Reply: {at}",
         "studio.cycle" => concat!(
@@ -44,7 +46,7 @@ pub(crate) fn params_doc(id: &str) -> Option<&'static str> {
         "studio.audio_editor" => super::audio_editor::PARAMS,
         "studio.musical_typing" => super::typing::PARAMS,
         "studio.cycle_selection" | "studio.tool_menu" | "studio.split" | "studio.loop_regions" => "{}",
-        _ => return super::actions::params_doc(id).or_else(|| super::loop_browser::params_doc(id)),
+        _ => return super::actions::params_doc(id).or_else(|| super::loop_browser::params_doc(id)).or_else(|| super::clip_grid::params_doc(id)),
     })
 }
 
@@ -74,7 +76,11 @@ pub(crate) fn run(app: &mut SoundApp, id: &str, p: &Value) -> Option<Result<Valu
         "studio.mixer_filter" => mixer_filter(app, p),
         "studio.editor" => editor(app, p),
         "studio.roll" => super::editors::command(app, p),
-        _ => return super::actions::run(app, id, p).or_else(|| super::loop_browser::run(app, id, p)),
+        _ => {
+            return super::actions::run(app, id, p)
+                .or_else(|| super::loop_browser::run(app, id, p))
+                .or_else(|| super::clip_grid::command(app, id, p));
+        }
     })
 }
 
@@ -138,9 +144,6 @@ fn tool(app: &mut SoundApp, p: &Value) -> Result<Value, String> {
         let names: Vec<&str> = ArrangeTool::ALL.iter().map(|t| t.id()).collect();
         format!("`tool` must be one of {}", names.join(", "))
     })?;
-    if let Some(why) = tool.refusal() {
-        return Err(crate::localization::text(why).to_owned());
-    }
     if p.get("alternate").and_then(Value::as_bool).unwrap_or(false) {
         app.ui.studio.command_tool = tool;
     } else {

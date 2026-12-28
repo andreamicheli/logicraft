@@ -286,7 +286,7 @@ fn playlist_menu(app: &mut SoundApp, ui: &mut Ui, track: &Track, head: Rect, hea
         }
         ui.separator();
         let select = free(app, "track.playlist_select");
-        for (i, p) in track.playlists.iter().enumerate() {
+        for (i, p) in track.playlists.iter().enumerate().filter(|(_, p)| !p.holds_cells()) {
             if ui.add_enabled(select, egui::Button::selectable(i == track.active_playlist, &p.name)).clicked() {
                 let _ = app.run("track.playlist_select", json!({"track": id.0, "index": i}));
             }
@@ -795,6 +795,8 @@ pub(super) fn header_column(app: &mut SoundApp, ui: &mut Ui, track: &Track, col:
                 app.store_track_comments(track.id, &c);
             }
         }
+        // The Studio layout draws the Clip Grid over it.
+        "grid" => {}
         _ => plugin_column(app, ui, track, col, r),
     }
 }

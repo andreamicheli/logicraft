@@ -137,9 +137,8 @@ fn file_changes_and_transients_wait_too_and_come_out_the_same() {
         assert_eq!(clip(&later), clip(&now));
     }
     assert!(sound(&later) == sound(&now));
-    // Cancelled, nothing happened; refused, it says why at once.
+    // Cancelled, nothing happened.
     let before = later.session_arc();
     later.execute("file.process", &json!({"clip": id, "op": "gain", "db": 3.0})).unwrap();
     assert!(later.cancel_renders() && !later.edited_since(&before));
-    assert!(later.execute("file.process", &json!({"clip": id, "op": "reverse"})).is_err());
 }

@@ -576,6 +576,7 @@ impl AudioState {
                     }
                     self.forget_meters();
                 }
+                Cmd::Grid(feed) => drop(self.mix.set_grid(feed)),
                 Cmd::ResetLoudness => {
                     self.mix.reset_loudness();
                     // Nothing is rendered while the transport is stopped, so say so here.
@@ -775,6 +776,7 @@ impl AudioState {
             publication.old_mix = Some(std::mem::replace(&mut self.mix, mix));
             if let Some(old) = &mut publication.old_mix {
                 self.mix.take_hardware_channels(old);
+                self.mix.take_grid(old);
                 self.mix.set_auditions(old.auditions());
                 self.mix.audition.append(&mut old.audition);
                 self.mix.audition_lost = old.audition_lost;
@@ -1293,6 +1295,7 @@ impl AudioState {
         if let Some(c) = &counting {
             n = n.min(usize::try_from(c.at - self.next).unwrap_or(BLOCK));
         }
+        n = self.mix.grid_ahead(&self.session, self.next, n, self.playing && counting.is_none());
         if let Some(ring) = &self.input {
             let ch = ring.channels.load(Ordering::Relaxed).max(1);
             if self.mix.input.len() != ch {

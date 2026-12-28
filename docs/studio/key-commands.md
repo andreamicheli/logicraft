@@ -12,6 +12,9 @@ With the pointer over the piano roll the arrow keys are the notes'. In a text fi
 
 Keys are written as on a Mac. Off a Mac, Command is Ctrl and the Control keys do not exist.
 
+The piano roll has [keys of its own](piano-roll.md#tools), and so has the [step sequencer](patterns.md#keys-of-the-cursors-row).
+While musical typing or step input is on, the letters play notes instead.
+
 ## Italian keyboard
 
 Letters go by the letter typed. The comma, the period and their Shift chords are in the same place as on a US keyboard;
@@ -39,6 +42,7 @@ brackets is reached like this:
 | C | Cycle on or off | `studio.cycle` |
 | Command-U | Cycle round the selection | `studio.cycle_selection` |
 | Shift-Command-`,` / `.` | Move the cycle by its length | `studio.cycle_back`, `studio.cycle_forward` |
+| Command-K | [Musical typing](piano-roll.md#musical-typing): the computer keyboard plays | `studio.musical_typing` |
 | K / Shift-K | Metronome / count-in | `options.click`, `options.countoff` |
 
 ## Panes and view
@@ -49,10 +53,12 @@ brackets is reached like this:
 | X, E, P | Mixer, Editors, Piano Roll | `studio.mixer`, `studio.editors`, `studio.piano_roll` |
 | O, F, D | Loop Browser, File Browser, List Editors | `studio.loop_browser`, `studio.file_browser`, `studio.list_editors` |
 | G, A, W | Global Tracks, automation, Warp | `studio.global_tracks`, `studio.automation_view`, `studio.warp_view` |
+| Option-B, Option-N | [Clip Grid](clip-grid.md), tracks area | `studio.clip_grid`, `studio.tracks_area` |
 | Command-Left / Right | Zoom out / in along the time | `view.zoom_out`, `view.zoom_in` |
 | Command-Up / Down | Tracks lower / taller | `studio.tracks_lower`, `studio.tracks_taller` |
 | Z | Fit the selection, or everything; again: back | `studio.zoom_fit` |
 | Command-G | Snap on or off | `studio.snap` |
+| Q | Quantize the selected MIDI regions with the grid last used | `region.quantize` |
 | T | Tool menu at the pointer; its letters choose, T again is the Pointer | `studio.tool_menu` |
 | Option-C, Option-K, Command-`,` | Colors, Keyboard Shortcuts, Preferences | `window.color_palette`, `window.shortcuts`, `setup.preferences` |
 

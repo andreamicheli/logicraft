@@ -22,6 +22,8 @@ pub mod edit;
 pub mod feature_names;
 pub mod file_access;
 pub mod folders;
+pub mod grid;
+pub mod grid_take;
 pub mod inspect;
 pub mod io;
 #[cfg(test)]
@@ -38,6 +40,7 @@ pub mod record_safe;
 pub mod recovery;
 pub mod score;
 mod selection_repeat;
+pub mod solo_region;
 pub mod takes;
 pub mod tune;
 mod undo_options;
@@ -772,6 +775,8 @@ pub struct Engine {
     /// Recording over a region makes a take folder unless the session says otherwise. The window
     /// sets it in the layout that shows folders.
     pub prefers_take_folders: bool,
+    /// The region the Solo tool is playing alone ([`solo_region`]).
+    pub region_solo: Option<solo_region::RegionSolo>,
     /// That output has stopped asking for audio, and has not asked since: `file.preview_audio` then
     /// says that nothing was sent. The window sets it.
     pub output_stalled: bool,
@@ -905,6 +910,8 @@ pub struct Engine {
     pub(crate) loops: loops::Library,
     /// Set to stop a library scan ([`Engine::loop_scan_cancel`]).
     loop_cancel: Arc<std::sync::atomic::AtomicBool>,
+    /// What the Clip Grid plays, beside the document ([`grid::Live`]).
+    pub(crate) grid: grid::Live,
     /// The rendered file `loops.preview` is playing.
     #[cfg(any(unix, windows))]
     loop_preview: Option<tempfile::TempPath>,
@@ -1074,6 +1081,7 @@ impl Engine {
             note_clipboard: NoteClipboard::default(),
             transport_requests: Vec::new(),
             prefers_take_folders: false,
+            region_solo: None,
             transport: TransportStatus::default(),
             live_audio: false,
             output_stalled: false,
@@ -1138,6 +1146,7 @@ impl Engine {
             settings_dir: None,
             loops: loops::Library::default(),
             loop_cancel: Arc::default(),
+            grid: grid::Live::default(),
             #[cfg(any(unix, windows))]
             loop_preview: None,
             zoom_fit: ZoomFit::default(),
@@ -1325,6 +1334,24 @@ impl Engine {
 
     pub fn session_arc(&self) -> Arc<Session> {
         Arc::clone(&self.doc)
+    }
+
+    /// Gives a new, untouched session the Studio layout's musical defaults: Smart snap on, and
+    /// regions that don't overlap. Nothing to undo or save; a session that has been worked in, or
+    /// opened from a file, keeps its own.
+    pub fn start_studio_session(&mut self) {
+        const STARTED: &str = "studio.started";
+        let s = &self.doc;
+        if self.path.is_some() || self.is_dirty() || s.edit.flag(STARTED) || !s.tracks.is_empty() {
+            return;
+        }
+        let s = Arc::make_mut(&mut self.doc);
+        s.edit.set_flag(STARTED, true);
+        s.edit.set_flag(soundcraft_model::SNAP_SMART, true);
+        s.edit.edit_mode = soundcraft_model::EditMode::Grid;
+        arrange::DragMode::NoOverlap.set(s);
+        self.saved = Arc::clone(&self.doc);
+        self.revision = self.revision.wrapping_add(1);
     }
 
     /// Mutable access (copy-on-write). Callers outside commands should prefer `execute`.
@@ -2183,6 +2210,13 @@ impl Engine {
                 return Err(EngineError::Internal(id.to_string(), panic_message(&*p)));
             }
         };
+        // A frozen track plays its render: what would change the sound it was rendered from is refused.
+        let result = result.and_then(|reply| {
+            if spec.undoable && !Arc::ptr_eq(&before, &self.doc) {
+                cmd::freeze::guard(id, &before, &self.doc)?;
+            }
+            Ok(reply)
+        });
         // A locate that adds no undo step of its own, while a step is held (an automation pass),
         // leaves it to the host: the pass writes where the playhead leaves into the step it ends,
         // then calls `end_merge`. Ending it here would put those points in the step after.

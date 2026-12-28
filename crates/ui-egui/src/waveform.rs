@@ -7,8 +7,10 @@ use soundcraft_time::Samples;
 use std::sync::Arc;
 
 mod detail;
+mod outline;
 
 pub(crate) use detail::sweep;
+pub(crate) use outline::outline;
 
 /// Where to draw: the painter, the session and the timeline rect that maps samples to x.
 #[derive(Clone, Copy)]

@@ -342,6 +342,68 @@ fn stereo_pan_lanes(lane: &AutomationLane) -> [AutomationLane; 2] {
     lanes
 }
 
+/// How long after the last clip a frozen track's render may ring on.
+const FREEZE_TAIL_SECONDS: f64 = 10.0;
+
+/// Render a track before its fader and have it play that ([`soundcraft_model::Freeze`]).
+pub fn freeze_track(e: &mut Engine, t: TrackId) -> Result<()> {
+    use crate::cmd::freeze::refuse;
+    let s = e.session();
+    let Some(tr) = s.track(t) else { return Ok(()) };
+    if tr.freeze().is_some() {
+        return Ok(());
+    }
+    let sounds = matches!(tr.kind, TrackKind::Audio | TrackKind::Instrument) || (tr.kind.is_midi() && tr.instrument.is_some());
+    if !sounds || tr.inactive {
+        return Err(refuse(format!("`{}` can't be frozen: only active audio and instrument tracks can", tr.name)));
+    }
+    if tr.mixer.record_arm || tr.mixer.input_monitor {
+        return Err(refuse(format!("`{}` is record-enabled or monitoring its input; turn that off to freeze it", tr.name)));
+    }
+    let end = tr.clips().iter().map(Clip::end).max().unwrap_or(0).max(0);
+    let fmt = soundcraft_mix::strip_processing_format(tr, tr.format.channels());
+    let tail = s.sample_rate.samples(FREEZE_TAIL_SECONDS);
+    let limit = i64::try_from(soundcraft_mix::MAX_RENDER_SAMPLES / fmt.channels().max(2)).unwrap_or(i64::MAX);
+    let Some(last) = end.checked_add(tail).filter(|last| *last <= limit) else {
+        return Err(refuse(format!("`{}` is too long to freeze within the offline render limit", tr.name)));
+    };
+    let range = Range::new(0, last);
+    refuse_missing_audio(s, ID_FREEZE, t, range)?;
+    let samples = tr.mixer.inserts.iter().flatten().filter(|i| i.active && !i.bypass).chain(&tr.instrument).filter_map(|i| i.sample);
+    if samples.into_iter().any(|sample| s.pool.get(sample).is_none()) {
+        return Err(refuse(format!("a sample is unavailable for a plug-in on `{}`", tr.name)));
+    }
+    let mut slots = Vec::new();
+    let mut audio = render_track_checked(s, t, range, &tr.name, |s, t, range| {
+        let render = soundcraft_mix::render_track_pre_fader(s, t, range);
+        slots = render.failed;
+        render.audio
+    })?;
+    if !slots.is_empty() {
+        return Err(refuse(format!("a plug-in on `{}` failed while rendering; the track is not frozen", tr.name)));
+    }
+    if audio.len() != fmt.channels() {
+        return Err(EngineError::Io("freeze did not render the track's channels".into()));
+    }
+    // The silent part of the tail is dropped.
+    let heard = audio.iter().filter_map(|c| c.iter().rposition(|x| x.abs() > 1.0e-6)).max().map_or(0, |i| i + 1);
+    // An empty track freezes too: one silent sample, and its plugins unloaded.
+    let length = heard.max(usize::try_from(end).unwrap_or(0)).max(1);
+    audio.iter_mut().for_each(|c| c.truncate(length));
+    let name = format!("{}.freeze", tr.name);
+    let buf = AudioBuffer { sample_rate: s.sample_rate.hz(), channels: audio };
+    let folder = RenderFolder::for_session(e);
+    let s = e.session_mut();
+    let source = add_rendered(s, folder.as_ref(), &name, buf);
+    if let Some(tr) = s.track_mut(t) {
+        tr.frozen = true;
+        tr.extensions.insert(soundcraft_model::FREEZE_EXTENSION.into(), serde_json::json!({"source": source.0, "length": length}));
+    }
+    Ok(())
+}
+
+const ID_FREEZE: &str = "track.freeze";
+
 /// Commit a track's inserts into a new audio track (Track › Commit). Plugins that drop out of the
 /// render are added to `failed`.
 pub fn commit_track(e: &mut Engine, t: TrackId, failed: &mut Vec<FailedPlugin>) -> Result<Option<TrackId>> {

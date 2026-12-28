@@ -108,17 +108,6 @@ impl ArrangeTool {
         }
     }
 
-    /// Why the tool can't be used, in English, for the ones that do nothing yet.
-    pub const fn refusal(self) -> Option<&'static str> {
-        match self {
-            Self::Solo => Some("A region can't be played without the others of its track yet: solo the track instead"),
-            Self::AutomationSelect => {
-                Some("Automation can't be selected apart from its track yet: Shift-drag with the Pointer selects a range of it")
-            }
-            _ => None,
-        }
-    }
-
     pub fn parse(s: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|t| t.id() == s).or_else(|| Tool::from_id(s).map(Self::of_engine))
     }

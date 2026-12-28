@@ -826,7 +826,17 @@ pub(super) fn select_clip_ids(s: &Session, ed: &mut soundcraft_model::EditState,
     let mut trs = Vec::new();
     for id in &c {
         if let Some((tid, clip)) = s.find_clip(*id) {
-            range = Some(range.map_or(clip.range(), |r| soundcraft_time::Range::new(r.start.min(clip.start), r.end.max(clip.end()))));
+            if soundcraft_mix::Cell::of(&clip.extensions).is_some() {
+                // A cell of the Clip Grid is nowhere on the timeline.
+                range.get_or_insert(Range::new(ed.selection.start, ed.selection.start));
+                if !trs.contains(&tid) {
+                    trs.push(tid);
+                }
+                continue;
+            }
+            range = Some(
+                range.filter(|r| !r.is_empty()).map_or(clip.range(), |r| soundcraft_time::Range::new(r.start.min(clip.start), r.end.max(clip.end()))),
+            );
             if !trs.contains(&tid) {
                 trs.push(tid);
             }

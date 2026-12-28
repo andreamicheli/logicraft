@@ -4945,7 +4945,8 @@ fn one_step_per_turn(keyboard: bool) {
 }
 
 /// A knob turned in a plugin's window during playback, reported once a frame, is one step in every automation mode. A
-/// fader dragged right after it in SoundCraft's window is another.
+/// fader dragged right after it in SoundCraft's window is another, unless the turn wrote automation: a pass that has
+/// written stays one step, with what is dragged during it, until Stop.
 #[test]
 fn a_turn_during_playback_is_one_step_also_with_a_track_in_touch() {
     let steps = |mode: &str, values: usize| {
@@ -4966,6 +4967,9 @@ fn a_turn_during_playback_is_one_step_also_with_a_track_in_touch() {
             play_frames(&mut app, 1);
         }
         let turn = app.engine.undo_history().len() - before;
+        let wrote =
+            !app.engine.session().track(kick).unwrap().automation.iter().all(|l| !matches!(l.param, soundcraft_model::AutoParam::Plugin { .. }));
+        assert_eq!(wrote, mode == "touch", "{mode}: only a track in a write mode records the turn");
         // The pointer goes down in SoundCraft's window.
         app.end_plugin_turn();
         let snare = app.engine.session().track_by_name("Snare").unwrap().id;
@@ -4973,7 +4977,7 @@ fn a_turn_during_playback_is_one_step_also_with_a_track_in_touch() {
         (turn, app.engine.undo_history().len() - before)
     };
     let seen = [("read", 1), ("read", 2), ("touch", 1), ("touch", 2)].map(|(mode, values)| steps(mode, values));
-    assert_eq!(seen, [(1, 2); 4]);
+    assert_eq!(seen, [(1, 2), (1, 2), (1, 1), (1, 1)]);
 }
 
 /// An instrument on a new track whose parameter the session holds.
@@ -5022,9 +5026,12 @@ fn an_instruments_turn_is_one_undo_step() {
         assert_eq!(app.engine.undo_history().len(), before + 2, "{mode} {keyboard}: an insert's turn and this one");
         app.advance_test_clock(std::time::Duration::from_secs(1));
         turn(&mut app, 0.5);
-        assert_eq!(app.engine.undo_history().len(), before + 3, "{mode} {keyboard}");
+        // On the Touch track the insert's turn wrote automation, and a pass that has written stays one step, with
+        // whatever is turned during it, until Stop. Otherwise the second turn is a step of its own.
+        let (steps, back) = if mode == "touch" { (before + 2, param.min) } else { (before + 3, first) };
+        assert_eq!(app.engine.undo_history().len(), steps, "{mode} {keyboard}");
         app.run("edit.undo", json!({})).unwrap();
-        assert_eq!(held(&app), first);
+        assert_eq!(held(&app), back, "{mode} {keyboard}");
     }
 }
 

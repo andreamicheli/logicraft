@@ -240,7 +240,7 @@ pub(super) fn gutters(s: &Session, rows: &[&Track]) -> (f32, Vec<f32>) {
 }
 
 fn playlist_lanes_h(t: &Track) -> f32 {
-    if t.view == "playlists" { t.playlists.len().saturating_sub(1) as f32 * LANE_H } else { 0.0 }
+    if t.view == "playlists" { t.playlists.iter().filter(|p| !p.holds_cells()).count().saturating_sub(1) as f32 * LANE_H } else { 0.0 }
 }
 
 /// A track row's full height: its shown track height, marker lane, and alternate playlists.

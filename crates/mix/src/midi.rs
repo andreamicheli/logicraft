@@ -228,7 +228,7 @@ pub(crate) fn schedule_ctrls(s: &Session, t: &Track, pos: Samples, end: Samples,
 
 /// A controller event as a MIDI 1.0 message on channel 1 (where the notes go), with `transposed`
 /// applied to a poly-pressure key.
-fn ctrl_message(kind: CtrlKind, value: i32, transposed: impl Fn(u8) -> u8) -> [u8; 3] {
+pub(crate) fn ctrl_message(kind: CtrlKind, value: i32, transposed: impl Fn(u8) -> u8) -> [u8; 3] {
     let v7 = value.clamp(0, 127) as u8;
     match kind {
         CtrlKind::Cc(n) => [0xB0, n & 0x7F, v7],

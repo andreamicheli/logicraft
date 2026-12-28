@@ -1173,6 +1173,17 @@ pub fn prime_streams(s: &soundcraft_model::Session, at: soundcraft_time::Samples
     }
 }
 
+/// Reads the start of `c` now, on this thread, and keeps it cached: it may start playing at any moment.
+pub fn prime_clip(s: &soundcraft_model::Session, c: &soundcraft_model::Clip) {
+    let soundcraft_model::ClipContent::Audio { source, offset } = c.content else { return };
+    let Some(st) = s.pool.get(source).and_then(|a| streamed(a)) else { return };
+    let frame = clip_frame(c, offset, c.start);
+    st.cue(frame);
+    for block in (frame / STREAM_BLOCK as u64..).take(2).filter(|b| b.saturating_mul(STREAM_BLOCK as u64) < st.frames) {
+        st.load_with(block, |bytes| st.budget.take(bytes, 0));
+    }
+}
+
 /// The frame of its source that `c`, which starts at `offset` in it, plays at `pos` (its first
 /// one before the clip starts).
 fn clip_frame(c: &soundcraft_model::Clip, offset: soundcraft_time::Samples, pos: soundcraft_time::Samples) -> u64 {

@@ -73,6 +73,7 @@ use std::sync::Arc;
 
 mod automation;
 mod clips;
+mod grid;
 mod instances;
 mod lfe;
 mod live_midi;
@@ -102,6 +103,10 @@ mod threads;
 use automation::{
     Level, apply_gain_span, copy_with_gain, fader_ramp, pan_pair, pan_segment, send_fader, send_gain, send_ramp, transport_at, volume_level,
     with_level,
+};
+pub use grid::{
+    CELL_KEY, CELL_LENGTH, Cell, GRID_KEY, GridAsk, GridEvent, GridEventKind, GridFeed, PlayFrom, PlayMode, Quantize, TrackState, cell_playlist,
+    cells, find_cell, global_quantize, has_cells,
 };
 pub use instances::{
     INSTRUMENT_SLOT, InstanceSpec, NewInstance, PluginFailures, PreparedInstance, create_instance, create_spec_instance, instance_channels,
@@ -139,7 +144,7 @@ pub use stream::playback_reading;
 pub use stream::{MAX_STREAM_CHANNELS, Scan, can_stream, open_streamed_audio, open_streamed_kept, open_streamed_mono};
 pub use stream::{
     OVERVIEW_FRAMES, STREAM_BLOCK, STREAM_CACHE_BLOCKS, STREAM_CACHE_MAX, STREAM_CACHE_MIN, StreamedAudio, cue_streams, open_streamed,
-    open_streamed_until, prime_streams, read_failures, read_failures_by_source, read_failures_in, read_failures_since, registry_misses,
+    open_streamed_until, prime_clip, prime_streams, read_failures, read_failures_by_source, read_failures_in, read_failures_since, registry_misses,
     set_stream_cache_limit, source_frames, source_span, stream_cache_default, stream_cache_limit, stream_cache_used, streamed, track_read_failures,
     whole,
 };
@@ -340,6 +345,8 @@ pub struct MixEngine {
     work: Vec<(usize, Strip)>,
     /// What a send with a moving level taps, with that level.
     send_buf: Vec<Vec<f32>>,
+    /// The Clip Grid.
+    grid: grid::play::GridPlayer,
 }
 
 /// The weight ITU-R BS.1770 gives a speaker's channel in programme loudness: the LFE is left out,
@@ -361,8 +368,8 @@ pub fn loudness_weight(sp: Speaker) -> f32 {
 /// then behind the Bounce dialog, so the change came late or never.
 fn moves_hosted_knobs(t: &Track, first: bool) -> bool {
     let hosted = |ins: &Insert| is_third_party(&ins.plugin);
-    let instrument = t.instrument.as_ref().is_some_and(hosted);
-    if first && (instrument || t.mixer.inserts.iter().flatten().any(hosted)) {
+    let instrument = t.loaded_instrument().is_some_and(hosted);
+    if first && (instrument || t.loaded_inserts().iter().flatten().any(hosted)) {
         return true;
     }
     // The engine drives a plugin lane only when it has points and the track's automation mode reads.
@@ -372,7 +379,7 @@ fn moves_hosted_knobs(t: &Track, first: bool) -> bool {
             && !l.points.is_empty()
             && match l.param {
                 AutoParam::Plugin { slot: INSTRUMENT_AUTO_SLOT, .. } => instrument,
-                AutoParam::Plugin { slot, .. } => t.mixer.inserts.get(usize::from(slot)).and_then(Option::as_ref).is_some_and(hosted),
+                AutoParam::Plugin { slot, .. } => t.loaded_inserts().get(usize::from(slot)).and_then(Option::as_ref).is_some_and(hosted),
                 _ => false,
             }
     };
@@ -438,6 +445,7 @@ impl MixEngine {
             start_values: true,
             work: Vec::new(),
             send_buf: vec![vec![0.0; max_block]; MAX_CHANNELS],
+            grid: grid::play::GridPlayer::default(),
         }
     }
 
@@ -613,6 +621,7 @@ impl MixEngine {
                 fx.reset();
             }
         }
+        self.grid.restart(&mut self.strips);
         // Playback starts anew, also when it goes on from where it stopped.
         self.last_end = Samples::MIN;
         // Zeroed in place: rebuilding the entries would allocate on the audio thread at every
@@ -863,12 +872,13 @@ impl MixEngine {
                     strip.outbuf.resize_with(ch, || Vec::with_capacity(mb));
                 }
             }
-            while strip.plugins.len() > t.mixer.inserts.len() {
+            let inserts = t.loaded_inserts();
+            while strip.plugins.len() > inserts.len() {
                 let p = strip.plugins.pop().flatten();
                 cx.retire(p);
             }
-            strip.plugins.resize_with(t.mixer.inserts.len(), || None);
-            for (idx, (slot, ins)) in strip.plugins.iter_mut().zip(t.mixer.inserts.iter()).enumerate() {
+            strip.plugins.resize_with(inserts.len(), || None);
+            for (idx, (slot, ins)) in strip.plugins.iter_mut().zip(inserts.iter()).enumerate() {
                 match ins {
                     Some(i) if slot.as_ref().is_none_or(|p| p.id != i.plugin || p.ch != ch) || cx.waiting(t.id, idx) => {
                         let old = slot.take();
@@ -885,7 +895,7 @@ impl MixEngine {
                     sync_impulse(slot, i, s, cx.external);
                 }
             }
-            let want = t.instrument.as_ref();
+            let want = t.loaded_instrument();
             let ich = ch.max(2);
             if strip.instrument.as_ref().map(|p| (p.id.as_str(), p.ch)) != want.map(|i| (i.plugin.as_str(), ich))
                 || (want.is_some() && cx.waiting(t.id, INSTRUMENT_SLOT))
@@ -1175,7 +1185,8 @@ impl MixEngine {
             if pos != self.last_end {
                 // Seek: silence held notes and ringing plugins. A fader moved before the jump
                 // starts at its new level rather than ramping from the old position.
-                for st in self.strips.values_mut() {
+                // The cells of the Clip Grid go on.
+                for st in self.strips.values_mut().filter(|st| !st.grid.goes_on()) {
                     if let Some(i) = &mut st.instrument {
                         i.plugin.all_notes_off();
                     }

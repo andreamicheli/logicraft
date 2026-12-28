@@ -271,6 +271,26 @@ pub(crate) fn render_clip(s: &Session, clip: &Clip, pos: Samples, frames: usize,
     render_clip_hinted(s, clip, pos, frames, buf, true);
 }
 
+/// A gain that moves by `step` a sample, between silence and full level.
+#[derive(Clone, Copy)]
+pub(crate) struct Ramp {
+    pub(crate) from: f32,
+    pub(crate) step: f32,
+}
+
+impl Ramp {
+    pub(crate) const NONE: Ramp = Ramp { from: 1.0, step: 0.0 };
+
+    pub(crate) fn at(self, i: usize) -> f32 {
+        (self.from + self.step * i as f32).clamp(0.0, 1.0)
+    }
+}
+
+/// [`render_clip`], faded by `ramp` over the block.
+pub(crate) fn render_clip_ramped(s: &Session, clip: &Clip, pos: Samples, frames: usize, buf: &mut [Vec<f32>], ramp: Ramp) {
+    render_clip_with(s, clip, pos, frames, buf, true, ramp);
+}
+
 /// [`render_clip_hinted`] into the first `frames` of `buf`, in place of what they hold.
 fn render_silenced(s: &Session, clip: &Clip, pos: Samples, frames: usize, buf: &mut [Vec<f32>], hint: bool) {
     for c in buf.iter_mut() {
@@ -281,6 +301,10 @@ fn render_silenced(s: &Session, clip: &Clip, pos: Samples, frames: usize, buf: &
 
 /// [`render_clip`], asking for read-ahead of a clip that plays from disk only with `hint`.
 fn render_clip_hinted(s: &Session, clip: &Clip, pos: Samples, frames: usize, buf: &mut [Vec<f32>], hint: bool) {
+    render_clip_with(s, clip, pos, frames, buf, hint, Ramp::NONE);
+}
+
+fn render_clip_with(s: &Session, clip: &Clip, pos: Samples, frames: usize, buf: &mut [Vec<f32>], hint: bool, ramp: Ramp) {
     let ClipContent::Audio { source, offset } = clip.content else { return };
     let block = Range { start: pos, end: pos.saturating_add(frames as i64) };
     let Some(isect) = clip.range().intersect(&block) else { return };
@@ -292,7 +316,7 @@ fn render_clip_hinted(s: &Session, clip: &Clip, pos: Samples, frames: usize, buf
     let stretch = if clip.stretch.is_finite() && clip.stretch > 0.0 { clip.stretch } else { 1.0 };
     let i0 = usize::try_from(isect.start - pos).unwrap_or(0);
     let i1 = usize::try_from(isect.end - pos).unwrap_or(0).min(frames);
-    let span = Span { clip, pos, i0, i1, offset, stretch };
+    let span = Span { clip, pos, i0, i1, offset, stretch, ramp };
     let first = (offset as f64 + isect.start.saturating_sub(clip.start) as f64 / stretch).floor() as i64;
     let streamed = crate::stream::render_streamed(
         audio,
@@ -354,11 +378,12 @@ struct Span<'a> {
     i1: usize,
     offset: Samples,
     stretch: f64,
+    ramp: Ramp,
 }
 
 impl Span<'_> {
     fn mix(&self, dst: &mut [f32], mut at: impl FnMut(i64) -> f32) {
-        let Span { clip, pos, i0, i1, offset, stretch } = *self;
+        let Span { clip, pos, i0, i1, offset, stretch, ramp } = *self;
         // Gain is evaluated every 32 samples and interpolated (fades and envelopes stay smooth),
         // except where it moves too fast for that ([`SHORT`]).
         const STEP: usize = 32;
@@ -412,7 +437,7 @@ impl Span<'_> {
                     (false, _) => g0 + (g1 - g0) * t,
                 };
                 if let Some(d) = dst.get_mut(k) {
-                    *d += v * g;
+                    *d += v * g * ramp.at(k);
                 }
             }
             i = seg_end;

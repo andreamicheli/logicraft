@@ -318,7 +318,8 @@ pub fn handle(app: &mut SoundApp, ctx: &egui::Context) {
         && (crate::panels::step_grid_has_keyboard(ctx)
             || crate::panels::fret_has_keyboard(ctx)
             || crate::panels::workspace_list_has_keyboard(ctx)
-            || crate::studio::step_sequencer_has_keyboard(ctx));
+            || crate::studio::step_sequencer_has_keyboard(ctx)
+            || crate::studio::clip_grid::has_keyboard(ctx));
     let panner = wants_keys && crate::widgets::surround_panner_has_keyboard(ctx);
     let transport = note_grid || panner || (wants_keys && crate::panels::plugin_window_has_keyboard(app, ctx));
     // Every focused control keeps the keys it could use itself and leaves the chords (Undo, Save, a window's
@@ -749,6 +750,9 @@ fn run_shortcut(app: &mut SoundApp, id: &str) {
 /// nothing and say so. False when `id` is another command, or no editor is under the pointer.
 fn edit_open_midi_clip(app: &mut SoundApp, id: &str) -> bool {
     use crate::panels::midi_editor::target_clip;
+    if crate::studio::clip_grid::takes(app, id) {
+        return true;
+    }
     if !matches!(id, "edit.select_all" | "edit.clear" | "edit.cut") {
         return false;
     }
