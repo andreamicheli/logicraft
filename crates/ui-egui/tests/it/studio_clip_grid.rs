@@ -119,3 +119,18 @@ fn cells_are_moved_copied_and_put_on_the_tracks_by_dragging() {
     drag(&mut h, from, Pos2::new(lanes[0] + 60.0, from.y + 20.0), Modifiers::NONE);
     assert_eq!((count(&h), scene(&h, track, cell)), (before + 1, Some(3)));
 }
+
+#[test]
+fn a_scene_is_copied_to_the_tracks_from_its_menu() {
+    let (mut h, track, cell) = grid();
+    let regions = |h: &Hand| h.state().engine.session().track(track).unwrap().clips().iter().map(|c| c.start).collect::<Vec<_>>();
+    let before = regions(&h);
+    run(&mut h, "grid.cell_set", json!({"cell": cell.0, "bars": 1}));
+    h.get_by_label("Start scene 1").click_secondary();
+    h.run_steps(4);
+    h.get_by_label("Copy Scene to the Tracks at the Playhead").click();
+    h.run_steps(4);
+    let after = regions(&h);
+    assert!(!before.contains(&0) && after.contains(&0), "one region at the playhead: {before:?} {after:?}");
+    assert_eq!(after.len(), before.len() + 1);
+}

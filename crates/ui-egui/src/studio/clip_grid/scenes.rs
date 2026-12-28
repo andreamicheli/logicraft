@@ -10,6 +10,8 @@ use egui::{Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use serde_json::json;
 use soundcraft_engine::grid::Scene;
 use soundcraft_mix::has_cells;
+use soundcraft_model::Session;
+use soundcraft_time::Samples;
 
 /// The width of the button that adds a scene.
 pub(super) const ADD_W: f32 = 32.0;
@@ -72,6 +74,16 @@ fn whole(app: &mut SoundApp, ui: &mut Ui, r: Rect) {
     }
 }
 
+/// The scene from the start of the bar at `at` on, for as long as its longest cell.
+fn once(s: &Session, scene: u64, at: Samples) -> serde_json::Value {
+    let tick = s.tempo.samples_to_ticks(at.max(0), s.sample_rate);
+    let bar = s.tempo.bar_start_tick(s.tempo.bar_beat_at_tick(tick).bar);
+    let long = s.tracks.iter().filter_map(|t| soundcraft_engine::grid::cell_in(t, scene)).map(|(_, cell)| cell.length).max().unwrap_or(0);
+    let sample = |tick| s.tempo.tick_to_samples(tick, s.sample_rate);
+    let launch = json!({"scene": scene, "quantize": "off"});
+    json!({"start": sample(bar), "end": sample(bar.saturating_add(long)), "launches": [launch]})
+}
+
 fn trigger(app: &mut SoundApp, ui: &mut Ui, all: &[Scene], index: usize, scene: &Scene, r: Rect) {
     let t = Tokens::current();
     if let Some((_, name)) = app.ui.studio.grid.renaming.as_mut().filter(|(id, _)| *id == scene.id) {
@@ -123,6 +135,7 @@ fn trigger(app: &mut SoundApp, ui: &mut Ui, all: &[Scene], index: usize, scene: 
     if resp.clicked() {
         run(app, "grid.launch_scene", json!({"scene": scene.id}));
     }
+    let playhead = app.engine.transport.position;
     resp.context_menu(|ui| {
         let mut item = |ui: &mut Ui, on: bool, label: &str, id: &str, params: serde_json::Value| {
             if ui.add_enabled(on, egui::Button::new(text(label))).clicked() {
@@ -135,6 +148,8 @@ fn trigger(app: &mut SoundApp, ui: &mut Ui, all: &[Scene], index: usize, scene: 
         item(ui, index > 0, "Move Scene Left", "grid.scene_move", json!({"scene": scene.id, "to": index.saturating_sub(1)}));
         item(ui, index + 1 < all.len(), "Move Scene Right", "grid.scene_move", json!({"scene": scene.id, "to": index + 1}));
         item(ui, all.len() > 1, "Delete Scene", "grid.scene_remove", json!({"scene": scene.id}));
+        ui.separator();
+        item(ui, filled, "Copy Scene to the Tracks at the Playhead", "grid.perform", once(&s, scene.id, playhead));
         ui.separator();
         if ui.button(text("Rename...")).clicked() {
             app.ui.studio.grid.renaming = Some((scene.id, scene.name.clone()));

@@ -38,6 +38,7 @@ Code: the player `crates/mix/src/grid*`, the document and the commands `crates/e
 - **Into a cell**: record-enable one track. Its empty cells get a red button: the cell begins at the next line of the
   quantize value (at once when stopped) and ends at the line after the second press. The context menu has set lengths. The
   finished cell plays on without a gap in time. The regions of the track stay as they are, and Undo takes the cell back.
+- **One round of a scene**: *Copy Scene to the Tracks at the Playhead* in its context menu.
 - **A performance**: the red button over the grid. What the cells play until it is pressed again is written into the
   tracks area as regions, to the sample.
 
