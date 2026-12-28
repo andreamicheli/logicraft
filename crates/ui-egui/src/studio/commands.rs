@@ -28,6 +28,7 @@ pub(crate) fn params_doc(id: &str) -> Option<&'static str> {
             "selection or four bars when there is no range yet. Reply: {on, start, end}"
         ),
         "studio.repeat_dialog" => "{} — asks how often to repeat the selected regions, as copies or aliases, and how far apart",
+        "studio.zoom_focused_track" => "{} — the selected tracks tall, or back to the height they had",
         "studio.tool" => {
             "{tool: \"pointer\"|\"pencil\"|\"eraser\"|\"text\"|\"scissors\"|\"glue\"|\"mute\"|\"zoom\"|\"fade\"|\"automation_curve\"|\"marquee\"|\"gain\", alternate?: bool} — `alternate` sets the Command-click tool"
         }
@@ -62,6 +63,7 @@ pub(crate) fn run(app: &mut SoundApp, id: &str, p: &Value) -> Option<Result<Valu
         "studio.audio_editor" => super::audio_editor::command(app, p),
         "studio.cycle_selection" => cycle::from_selection(app),
         "studio.tool" => tool(app, p),
+        "studio.zoom_focused_track" => super::lane_menu::zoom_focused(app),
         "studio.repeat_dialog" => super::repeat::open(app),
         "studio.tool_menu" => {
             app.ui.studio.tool_menu = true;

@@ -253,3 +253,37 @@ fn a_bracket_trims_to_the_playhead_and_repeat_multiple_is_answered_by_key() {
     h.run_steps(3);
     assert_eq!(clips(&h).len(), 3, "{:?}", h.state().ui.status);
 }
+
+#[test]
+fn the_empty_lanes_menu_makes_regions_and_a_tracks_height_follows_its_edge_and_key() {
+    use egui_kittest::kittest::Queryable;
+    let (mut h, _) = set_up();
+    run(&mut h, "studio.automation_view", json!({"value": false}));
+    let keys = h.state().engine.session().track_by_name("Keys").unwrap().id;
+    run(&mut h, "track.height", json!({"tracks": [keys.0], "height": 80}));
+    let count = |h: &H| h.state().engine.session().track(keys).unwrap().clips().len();
+    let height = |h: &H| h.state().edit_layout.rows.iter().find(|(id, _)| *id == keys.0).unwrap().1;
+    let at = h.state().engine.session().content_end() + 48_000;
+    run(&mut h, "view.scroll", json!({"to": at - 96_000}));
+    let was = count(&h);
+    let p = spot(&h, keys, at, 0.6);
+    h.hover_at(p);
+    h.run_steps(2);
+    for pressed in [true, false] {
+        h.event(Event::PointerButton { pos: p, button: PointerButton::Secondary, pressed, modifiers: Modifiers::NONE });
+        h.run_steps(2);
+    }
+    assert!(h.query_by_label("Select All in Track").is_some());
+    h.get_by_label("Create MIDI Region").click();
+    h.run_steps(3);
+    assert_eq!(count(&h), was + 1, "{:?}", h.state().ui.status);
+    let row = height(&h);
+    let edge = pos2(rect(h.state().edit_layout.timeline).min.x - 40.0, row[3] - 1.0);
+    drag(&mut h, edge, edge + vec2(0.0, 60.0));
+    let taller = height(&h);
+    assert!(taller[3] - taller[1] > row[3] - row[1], "the header's lower edge drags the height");
+    run(&mut h, "edit.select", json!({"tracks": [keys.0]}));
+    h.key_press_modifiers(Modifiers::CTRL, Key::Z);
+    h.run_steps(3);
+    assert!(height(&h)[3] - height(&h)[1] > 200.0, "{:?}", h.state().ui.status);
+}

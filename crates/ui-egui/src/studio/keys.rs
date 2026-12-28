@@ -19,6 +19,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("[", "studio.start_to_playhead"),
     ("]", "studio.end_to_playhead"),
     ("Cmd+Alt+R", "studio.repeat_dialog"),
+    ("Ctrl+Z", "studio.zoom_focused_track"),
     ("R", "transport.record"),
     ("Shift+R", "event.retrospective_record"),
     ("C", "studio.cycle"),

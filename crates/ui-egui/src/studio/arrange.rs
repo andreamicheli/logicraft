@@ -562,6 +562,7 @@ fn menu_row(app: &mut SoundApp, ui: &mut Ui, r: Rect) {
     right.set_clip_rect(r.with_min_x(taken + 6.0));
     right.spacing_mut().item_spacing.x = 4.0;
     zoom_sliders(app, &mut right);
+    super::lane_menu::waveform_zoom(app, &mut right);
     right.add_space(8.0);
     snap_menus(app, &mut right);
 }
@@ -583,6 +584,7 @@ fn view_items(app: &mut SoundApp, ui: &mut Ui) {
     ui.separator();
     command_item(app, ui, "Zoom to Fit", "view.zoom_fit", json!({}));
     command_item(app, ui, "Zoom Toggle", "view.zoom_toggle", json!({}));
+    command_item(app, ui, "Zoom Focused Track", "studio.zoom_focused_track", json!({}));
 }
 
 fn snap_menus(app: &mut SoundApp, ui: &mut Ui) {

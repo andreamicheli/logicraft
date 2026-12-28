@@ -21,6 +21,7 @@ pub(crate) mod gestures;
 mod icons;
 mod inspector;
 pub mod keys;
+pub(crate) mod lane_menu;
 pub(crate) mod lanes;
 mod library;
 pub(crate) mod loop_browser;

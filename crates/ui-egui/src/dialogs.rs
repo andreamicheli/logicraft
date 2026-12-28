@@ -305,6 +305,8 @@ pub struct Dialogs {
     after_save: Option<(String, Value)>,
     /// Import Audio's choice to link its file instead of copying it.
     link_audio: bool,
+    /// The track and place Import Audio was asked for from, instead of new tracks.
+    pub(crate) import_target: Option<(soundcraft_model::TrackId, soundcraft_time::Samples)>,
     /// The bit depth Export Clips as Files writes.
     pub clip_bit_depth: String,
     /// The Media Folder Import Audio copies its file to, instead of into the session.
@@ -758,7 +760,7 @@ impl Dialogs {
                 }
             }
             "file.import_audio" => {
-                (self.link_audio, self.import_folder) = (false, None);
+                (self.link_audio, self.import_folder, self.import_target) = (false, None, None);
                 Dialog::PathPrompt { cmd: id.into(), title: "Import Audio".into(), path: home, key: "path".into() }
             }
             "track.load_preset" => Dialog::PathPrompt { cmd: id.into(), title: "Load Track Preset".into(), path: home, key: "path".into() },
@@ -1035,6 +1037,11 @@ fn path_prompt_form(app: &mut SoundApp, ui: &mut egui::Ui, cmd: &str, path: &mut
     }
     crate::widgets::named_text_field(field, label);
     let mut params = json!({});
+    if cmd == "file.import_audio"
+        && let Some((track, at)) = app.dialogs.import_target
+    {
+        params = json!({"track": track.0, "at": at, "new_tracks": false});
+    }
     if cmd == "file.import_audio" && cfg!(any(unix, windows)) {
         ui.checkbox(&mut app.dialogs.link_audio, crate::localization::text("Link to the file instead of copying it")).on_hover_text(
             crate::localization::text("The session plays the file from where it is. Moving or changing the file changes the session."),

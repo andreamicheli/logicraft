@@ -47,3 +47,8 @@ they stay between the points that are not picked. Delete removes them, Up and Do
   Option-drag still copies. Control-Option zooms anywhere.
 - **Shift-click** on empty lane puts the playhead there. In the ruler, Shift moves the nearer end of
   the cycle range (without a range it moves the playhead).
+- **Empty lane menu:** Create MIDI Region, Create Pattern Region (MIDI and instrument tracks), Add
+  Audio File... (audio tracks), Paste, Select All in Track.
+- **Track height:** drag the lower edge of a track header. Control-Z (the Control key, not Command;
+  also View menu › Zoom Focused Track) makes the selected tracks tall, and again puts them back.
+- **Waveform zoom:** the ∿ button in the tracks menu bar opens a slider.
