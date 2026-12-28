@@ -32,7 +32,6 @@ pub(crate) use route_context::path_context_menu;
 pub(crate) use routing::{free_bus_name, input_name, output_available, output_name, route_popup};
 #[cfg(test)]
 use sends::dragged_send_db;
-#[cfg(test)]
 pub(crate) use sends::move_send_fader;
 pub(crate) use sends::{Readout, editable_readout, parse_db, parse_pan};
 pub(crate) use sends::{announce_send_pre_fader_changes, send_slot, send_window, sync_rename_draft};
@@ -700,15 +699,6 @@ impl StripCtx<'_> {
     }
 }
 
-/// One track's strip on its own, `h` high, for a pane that shows a single channel. It has the mixer's controls.
-pub(crate) fn single_strip(app: &mut SoundApp, ui: &mut Ui, id: TrackId, h: f32) {
-    let s = app.engine.session();
-    let chain = enclosing_folders(s, id);
-    let tracks = s.tracks.iter().map(|t| (t.id, t)).collect();
-    let bands = s.track(id).map(|track| band_colours(&tracks, track, &chain));
-    strip(app, ui, id, StripPlace { chain: &[], frame_sides: (0.0, 0.0), bands }, false, 0.0, h);
-}
-
 /// Where a strip's track sits: the folders round it, outermost first, how far in the frame lines run from its left and
 /// right edges, and, with Track Color shown, its colour bands' rows (see [`band_colours`]), worked out once a redraw
 /// for every strip.
@@ -995,14 +985,14 @@ fn drawn_eq(i: &soundcraft_model::Insert) -> bool {
 
 /// `n` frequencies, evenly spaced on a log scale from 20 Hz up to 20 kHz or, at a lower sample rate,
 /// to just under Nyquist (99% of it), where the response still means something.
-fn eq_freqs(n: usize, sample_rate: f32) -> Vec<f32> {
+pub(crate) fn eq_freqs(n: usize, sample_rate: f32) -> Vec<f32> {
     let top = (sample_rate * 0.5 * 0.99).min(20_000.0);
     (0..n).map(|i| 20.0 * (top / 20.0).powf(i as f32 / (n.max(2) - 1) as f32)).collect()
 }
 
 /// The track's combined EQ response in dB at `freqs`: the responses of its active, unbypassed EQ
 /// inserts summed in insert order, as the signal passes through them. `None` without any.
-fn eq_curve(track: &Track, freqs: &[f32], sample_rate: f32) -> Option<Vec<f32>> {
+pub(crate) fn eq_curve(track: &Track, freqs: &[f32], sample_rate: f32) -> Option<Vec<f32>> {
     let mut sum: Option<Vec<f32>> = None;
     for ins in track.mixer.inserts.iter().flatten().filter(|i| drawn_eq(i)) {
         let params: Vec<(&str, f32)> = ins.params.iter().map(|(k, v)| (k.as_str(), *v)).collect();

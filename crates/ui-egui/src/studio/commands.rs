@@ -3,10 +3,11 @@
 
 use super::cycle;
 use super::state::{Edge, LayoutStyle, Pane};
+use super::tools::ArrangeTool;
 use crate::SoundApp;
 use serde_json::{Value, json};
 use soundcraft_engine::TransportRequest;
-use soundcraft_model::{Tool, Track};
+use soundcraft_model::Track;
 use soundcraft_time::{BarBeat, Samples};
 
 /// The parameters of the commands here, as `engine.commands` lists them; `None` for other ids.
@@ -17,7 +18,9 @@ pub(crate) fn params_doc(id: &str) -> Option<&'static str> {
             "{pane: \"library\"|\"inspector\"|\"toolbar\"|\"global_tracks\"|\"quick_controls\"|\"mixer\"|\"editors\"|\"list_editors\"|\"notes\"",
             "|\"loop_browser\"|\"file_browser\", value?: bool} — toggles without `value`; panes that share an area replace each other. Reply: {pane, value}"
         ),
-        "studio.pane_size" => "{pane: \"library\"|\"inspector\"|\"bottom\"|\"right\"|\"headers\", size: points} Reply: {pane, size} as kept in range",
+        "studio.pane_size" => {
+            "{pane: \"library\"|\"inspector\"|\"bottom\"|\"right\"|\"headers\"|\"grid\", size: points} Reply: {pane, size} as kept in range"
+        }
         "studio.locate" => "{at: samples} — moves the playhead and leaves the selection alone",
         "studio.step" => "{bars?: whole number (1)} — to the start of a bar before (negative) or after the playhead. Reply: {at}",
         "studio.cycle" => concat!(
@@ -25,13 +28,24 @@ pub(crate) fn params_doc(id: &str) -> Option<&'static str> {
             "selection or four bars when there is no range yet. Reply: {on, start, end}"
         ),
         "studio.tool" => {
-            "{tool: \"smart\"|\"selector\"|\"trim\"|\"grabber\"|\"pencil\"|\"zoom\"|\"scrubber\", alternate?: bool} — `alternate` sets the Command-click tool"
+            "{tool: \"pointer\"|\"pencil\"|\"eraser\"|\"text\"|\"scissors\"|\"glue\"|\"mute\"|\"zoom\"|\"fade\"|\"automation_curve\"|\"marquee\"|\"gain\", alternate?: bool} — `alternate` sets the Command-click tool"
         }
         "studio.automation_view" => "{value?: bool} — every track shows its volume automation, or its regions; toggles without `value`",
+        "studio.warp_view" => "{value?: bool} — the tracks show the Warp switch, transients and markers; toggles without `value`. Reply: {value}",
         "studio.track_zoom" => "{height: points} — of every track shown",
         "studio.editor" => "{view?: \"piano_roll\"|\"step_grid\"|\"fretboard\"} — opens the editors on that view, or closes them when they show it",
+        "studio.mixer_filter" => {
+            "{all?: bool, kind?: \"audio\"|\"instrument\"|\"midi\"|\"aux\"|\"master\"|\"other\", value?: bool} — what the mixer pane shows"
+        }
+        "studio.midifx_window" => "{track, id, open?: true} — the editor window of a MIDI effect",
+        "studio.roll" => concat!(
+            "{tab?: \"piano_roll\"|\"step_sequencer\"|\"score\", tool?, command_tool?: \"pointer\"|\"pencil\"|\"eraser\"|\"scissors\"|\"glue\"|\"velocity\", ",
+            "snap?: \"smart\"|\"bar\"|\"beat\"|\"division\"|\"ticks\"|\"off\", zoom_x?, zoom_y?, inspector?, lane?, lane_open?, quantize_grid?, strength?, swing?, ",
+            "root?, scale?} — the editors under the tracks; `{}` reads them. Reply: the settings"
+        ),
+        "studio.audio_editor" => super::audio_editor::PARAMS,
         "studio.cycle_selection" | "studio.tool_menu" | "studio.split" | "studio.loop_regions" => "{}",
-        _ => return None,
+        _ => return super::actions::params_doc(id).or_else(|| super::loop_browser::params_doc(id)).or_else(|| super::clip_grid::params_doc(id)),
     })
 }
 
@@ -44,6 +58,7 @@ pub(crate) fn run(app: &mut SoundApp, id: &str, p: &Value) -> Option<Result<Valu
         "studio.locate" => whole(p, "at").map(|at| locate(app, at)),
         "studio.step" => step(app, p),
         "studio.cycle" => cycle::command(app, p),
+        "studio.audio_editor" => super::audio_editor::command(app, p),
         "studio.cycle_selection" => cycle::from_selection(app),
         "studio.tool" => tool(app, p),
         "studio.tool_menu" => {
@@ -53,9 +68,17 @@ pub(crate) fn run(app: &mut SoundApp, id: &str, p: &Value) -> Option<Result<Valu
         "studio.split" => split(app),
         "studio.loop_regions" => loop_regions(app),
         "studio.automation_view" => automation_view(app, p),
+        "studio.warp_view" => super::warp::view_command(app, p),
         "studio.track_zoom" => track_zoom(app, p),
+        "studio.midifx_window" => midifx_window(app, p),
+        "studio.mixer_filter" => mixer_filter(app, p),
         "studio.editor" => editor(app, p),
-        _ => return None,
+        "studio.roll" => super::editors::command(app, p),
+        _ => {
+            return super::actions::run(app, id, p)
+                .or_else(|| super::loop_browser::run(app, id, p))
+                .or_else(|| super::clip_grid::command(app, id, p));
+        }
     })
 }
 
@@ -115,15 +138,19 @@ fn step(app: &mut SoundApp, p: &Value) -> Result<Value, String> {
 }
 
 fn tool(app: &mut SoundApp, p: &Value) -> Result<Value, String> {
-    let tool = p.get("tool").and_then(Value::as_str).and_then(Tool::from_id).ok_or_else(|| {
-        let names: Vec<&str> = Tool::ALL.iter().map(|t| t.id()).collect();
+    let tool = p.get("tool").and_then(Value::as_str).and_then(ArrangeTool::parse).ok_or_else(|| {
+        let names: Vec<&str> = ArrangeTool::ALL.iter().map(|t| t.id()).collect();
         format!("`tool` must be one of {}", names.join(", "))
     })?;
     if p.get("alternate").and_then(Value::as_bool).unwrap_or(false) {
         app.ui.studio.command_tool = tool;
     } else {
-        app.run("edit.tool", json!({"tool": tool.id()}))?;
+        if app.engine.session().edit.tool != tool.engine() {
+            app.run("edit.tool", json!({"tool": tool.engine().id()}))?;
+        }
         app.ui.studio.tool = tool;
+        // The shell takes a tool that changes for one chosen elsewhere.
+        app.ui.studio.tool_seen = Some((app.doc_epoch, tool.engine()));
     }
     Ok(json!({"tool": tool.id()}))
 }
@@ -154,11 +181,41 @@ fn loop_regions(app: &mut SoundApp) -> Result<Value, String> {
     if looped {
         return app.run("clip.unloop", json!({"clips": ids}));
     }
-    let made = app.run("clip.loop", json!({"clips": ids, "fill": true}))?;
-    if made.get("loops").and_then(Value::as_u64) == Some(0) {
+    let made = app.run("arrange.loop", json!({"clips": ids}))?;
+    let repeats = |r: &Value| r.get("repeats").and_then(Value::as_u64).unwrap_or(0);
+    if made.get("regions").and_then(Value::as_array).is_some_and(|r| r.iter().map(repeats).sum::<u64>() == 0) {
         app.ui.say(crate::localization::text("Nothing to loop up to: another region follows, or the session ends here").to_owned());
     }
     Ok(made)
+}
+
+fn mixer_filter(app: &mut SoundApp, p: &Value) -> Result<Value, String> {
+    if let Some(all) = p.get("all").and_then(Value::as_bool) {
+        app.ui.studio.mixer_all = all;
+    }
+    if let Some(kind) = p.get("kind") {
+        let id = kind
+            .as_str()
+            .filter(|k| super::mixer::KINDS.iter().any(|(id, _)| id == k))
+            .ok_or("`kind` must be audio, instrument, midi, aux, master or other")?;
+        let on = p.get("value").and_then(Value::as_bool).unwrap_or_else(|| app.ui.studio.mixer_hidden.iter().any(|h| h == id));
+        app.ui.studio.mixer_hidden.retain(|h| h != id);
+        if !on {
+            app.ui.studio.mixer_hidden.push(id.to_owned());
+        }
+    }
+    Ok(json!({"all": app.ui.studio.mixer_all, "hidden": app.ui.studio.mixer_hidden}))
+}
+
+fn midifx_window(app: &mut SoundApp, p: &Value) -> Result<Value, String> {
+    let track = p.get("track").and_then(Value::as_u64).map(soundcraft_model::TrackId).ok_or("`track` must be a track id")?;
+    let id = p.get("id").and_then(Value::as_u64).ok_or("`id` of an effect is required")?;
+    let open = p.get("open").and_then(Value::as_bool).unwrap_or(true);
+    app.ui.studio.fx_open.retain(|w| *w != (track, id));
+    if open {
+        app.ui.studio.fx_open.push((track, id));
+    }
+    Ok(json!({"open": open}))
 }
 
 /// The tracks the arrange pane shows.
@@ -174,6 +231,7 @@ pub(crate) fn shows_automation(app: &SoundApp) -> bool {
 
 fn automation_view(app: &mut SoundApp, p: &Value) -> Result<Value, String> {
     let on = p.get("value").and_then(Value::as_bool).unwrap_or(!shows_automation(app));
+    app.ui.studio.warp_view &= !on;
     let of = |midi: bool| -> Vec<u64> { shown(app).into_iter().filter(|t| t.kind.is_midi() == midi).map(|t| t.id.0).collect() };
     let groups = if on { vec![(shown(app).iter().map(|t| t.id.0).collect(), "volume")] } else { vec![(of(false), "waveform"), (of(true), "notes")] };
     for (tracks, view) in groups {
@@ -198,7 +256,11 @@ fn editor(app: &mut SoundApp, p: &Value) -> Result<Value, String> {
     let editors = Pane::Bottom(super::state::Bottom::Editors);
     let open = app.ui.studio.shows(editors);
     let now = app.run("midi.editor_view", json!({}))?;
-    let same = p.get("view").is_none_or(|v| now.get("view") == Some(v));
+    // A tab over the views (Score) is another view: asking for one from it shows that one.
+    let same = p.get("view").is_none_or(|v| now.get("view") == Some(v)) && !(p.get("view").is_some() && app.ui.studio.editor.score);
+    if p.get("view").is_some() {
+        app.ui.studio.editor.score = false;
+    }
     if let Some(view) = p.get("view").filter(|_| !same) {
         app.run("midi.editor_view", json!({"view": view}))?;
     }

@@ -145,7 +145,7 @@ impl EditLayout {
     }
 
     /// The session in the view of the press, and how far the tracks have gone up since: the view may change before the drag begins.
-    pub(super) fn at_press(&self, engine: &Engine) -> (Arc<Session>, f32) {
+    pub(crate) fn at_press(&self, engine: &Engine) -> (Arc<Session>, f32) {
         let mut s = engine.session_arc();
         let Some((zoom, scroll_y)) = self.press_view else { return (s, 0.0) };
         if zoom != s.edit.zoom {
@@ -173,8 +173,8 @@ pub fn rect([x0, y0, x1, y1]: [f32; 4]) -> Rect {
 }
 
 /// The main lane of a track's row: the row without the marker lane and the playlist lanes under it.
-pub(super) fn lane_rect(s: &Session, track: &Track, row: Rect, tl: Rect) -> Rect {
-    let below = super::track_markers::marker_lane_height(s, track) + playlist_lanes_h(track);
+pub(crate) fn lane_rect(s: &Session, track: &Track, row: Rect, tl: Rect) -> Rect {
+    let below = super::track_markers::marker_lane_height(s, track) + playlist_lanes_h(track) + crate::studio::lanes::height(s, track);
     Rect::from_min_max(pos2(tl.min.x, row.min.y), pos2(tl.max.x, row.max.y - below))
 }
 
@@ -240,10 +240,13 @@ pub(super) fn gutters(s: &Session, rows: &[&Track]) -> (f32, Vec<f32>) {
 }
 
 fn playlist_lanes_h(t: &Track) -> f32 {
-    if t.view == "playlists" { t.playlists.len().saturating_sub(1) as f32 * LANE_H } else { 0.0 }
+    if t.view == "playlists" { t.playlists.iter().filter(|p| !p.holds_cells()).count().saturating_sub(1) as f32 * LANE_H } else { 0.0 }
 }
 
 /// A track row's full height: its shown track height, marker lane, and alternate playlists.
 pub fn track_height(e: &Engine, t: &Track) -> f32 {
-    e.shown_height(t).points() + super::track_markers::marker_lane_height(e.session(), t) + playlist_lanes_h(t)
+    e.shown_height(t).points()
+        + super::track_markers::marker_lane_height(e.session(), t)
+        + playlist_lanes_h(t)
+        + crate::studio::lanes::height(e.session(), t)
 }

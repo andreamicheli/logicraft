@@ -6,19 +6,25 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Runner to build on; an arm64 one cross-compiles the x86_64 app
+        type: choice
+        default: macos-15-intel
+        options: [macos-15-intel, macos-26-intel, macos-15, macos-26, macos-14]
 
 permissions:
   contents: read
 
-# A newer run of the same branch cancels the older one: only the latest build is wanted.
+# A newer run of the same branch on the same runner cancels the older one: only the latest build is wanted.
 concurrency:
-  group: mac-app-${{ github.ref }}
+  group: mac-app-${{ github.ref }}-${{ inputs.runner }}
   cancel-in-progress: true
 
 jobs:
   mac-app:
     name: macOS x86_64 (ad-hoc signed)
-    runs-on: macos-15-intel
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 120
     env:
       CARGO_TERM_COLOR: always

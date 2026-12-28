@@ -19,6 +19,9 @@ pub fn start(app: &mut SoundApp, params: &Value) -> bool {
         app.ui.say(crate::opening::wait_for_it().into());
         return false;
     }
+    if crate::rendering::refuses(app) {
+        return false;
+    }
     // Publication refuses to run during a take.
     if app.engine.transport.recording {
         app.ui.say(crate::localization::text("Finish recording before bouncing").to_owned());
@@ -62,6 +65,9 @@ pub(crate) fn start_stems(app: &mut SoundApp, params: &Value, reply: std::sync::
     // waits for the answer about unsaved changes, and only a control request gets past that question.
     if app.opening.pending() {
         app.ui.say(crate::opening::wait_for_it().into());
+        return Err(app.ui.status.clone());
+    }
+    if crate::rendering::refuses(app) {
         return Err(app.ui.status.clone());
     }
     if app.engine.transport.recording {

@@ -1,6 +1,7 @@
 //! Integration tests, built as one test binary: each file is a module.
 
 mod armed_input_monitoring;
+mod arrange;
 mod automation_follows_slip;
 mod autosave_kill;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
@@ -9,6 +10,7 @@ mod bounce;
 mod clap_e2e;
 mod cleanq_solo;
 mod clip_effects;
+mod clip_grid;
 mod clip_group_round_trip;
 mod clip_width;
 mod coalesce_vca;
@@ -17,6 +19,7 @@ mod commit_multichannel;
 mod consolidate_selection;
 mod crossfade_handles;
 mod current_feet_frames_position;
+mod deferred;
 mod edit_modes;
 mod fader_merge_full_history;
 mod float_source_preservation;
@@ -28,6 +31,7 @@ mod hostile_params;
 mod hostile_sessions;
 mod import_midi;
 mod long_renders;
+mod loop_library;
 mod media_catalog;
 mod merge_to_stereo;
 mod midi_across_tempo;
@@ -57,6 +61,7 @@ mod region_parameters;
 mod selection_repeat;
 mod session_inspect;
 mod session_transport;
+mod source_file;
 mod split_into_mono;
 mod step_grid;
 mod sysex_import;
@@ -66,5 +71,7 @@ mod time_key_signatures;
 mod track_name_collisions;
 mod track_palette_color;
 mod trim_to_selection;
+mod tune;
 mod undo_midi_settings;
+mod warp;
 mod width_pan;

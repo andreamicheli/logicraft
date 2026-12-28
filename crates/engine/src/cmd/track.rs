@@ -200,13 +200,6 @@ pub fn specs() -> Vec<CommandSpec> {
             has_tracks,
             move_track
         ),
-        cmd!("track.freeze", "Freeze", ["Track"], None, "{tracks?}", has_selection, |e, p| flag(
-            e,
-            p,
-            "track.freeze",
-            |t, v| t.frozen = v,
-            |t| t.frozen
-        )),
         cmd!(
             "track.commit",
             "Commit...",
@@ -315,7 +308,8 @@ pub fn specs() -> Vec<CommandSpec> {
                 }
                 let (has_clips, active) = {
                     let tr = e.session().track(t).ok_or_else(|| bad("track.playlist_promote", "no track"))?;
-                    let src = tr.playlists.get(idx).ok_or_else(|| bad("track.playlist_promote", "no such playlist"))?;
+                    let src = tr.playlists.get(idx).filter(|p| !p.holds_cells());
+                    let src = src.ok_or_else(|| bad("track.playlist_promote", "no such playlist"))?;
                     (src.clips.iter().any(|c| c.range().overlaps(&r)), tr.active_playlist)
                 };
                 if idx == active {
@@ -393,7 +387,7 @@ pub fn specs() -> Vec<CommandSpec> {
 }
 
 /// Creates either one legacy row or several validated rows as one command.
-fn new_track(e: &mut Engine, p: &Value) -> Result<Value> {
+pub(super) fn new_track(e: &mut Engine, p: &Value) -> Result<Value> {
     let mut inputs = NewTrackInputs::default();
     let ids = if let Some(rows) = p.get("rows") {
         let rows = rows.as_array().ok_or_else(|| bad("track.new", "`rows` must be an array"))?;
@@ -2140,7 +2134,8 @@ fn delete_unused_playlists(e: &mut Engine, p: &Value) -> Result<Value> {
         None => {
             for t in tracks_required(e, CMD, p)? {
                 if let Some(tr) = e.session().track(t) {
-                    doomed.extend((0..tr.playlists.len()).filter(|i| *i != tr.active_playlist).map(|i| (t, i)));
+                    let unused = tr.playlists.iter().enumerate().filter(|(i, pl)| *i != tr.active_playlist && !pl.holds_cells());
+                    doomed.extend(unused.map(|(i, _)| (t, i)));
                 }
             }
         }
@@ -2158,6 +2153,9 @@ fn delete_unused_playlists(e: &mut Engine, p: &Value) -> Result<Value> {
                 if index == tr.active_playlist {
                     return Err(bad(CMD, format!("\"{name}\" is the playlist {} plays; nothing was deleted", tr.name)));
                 }
+                if tr.playlists.get(index).is_some_and(soundcraft_model::Playlist::holds_cells) {
+                    return Err(bad(CMD, format!("\"{name}\" holds the Clip Grid's cells of {}; nothing was deleted", tr.name)));
+                }
                 doomed.push((t, index));
             }
         }
@@ -2168,20 +2166,7 @@ fn delete_unused_playlists(e: &mut Engine, p: &Value) -> Result<Value> {
     if !doomed.is_empty() {
         let s = e.session_mut();
         for (t, i) in &doomed {
-            if let Some(tr) = s.track_mut(*t).filter(|tr| *i < tr.playlists.len()) {
-                tr.playlists.remove(*i);
-                if *i < tr.active_playlist {
-                    tr.active_playlist -= 1;
-                }
-                // The target and the recent playlist are kept as indices too.
-                for key in ["target", "recent"].map(|k| format!("playlist.{k}.{}", t.0)) {
-                    match s.edit.values.get_mut(&key) {
-                        Some(v) if *v == *i as f64 => _ = s.edit.values.remove(&key),
-                        Some(v) if *v > *i as f64 => *v -= 1.0,
-                        _ => {}
-                    }
-                }
-            }
+            super::more_util::remove_playlist(s, *t, *i);
         }
     }
     Ok(json!({"deleted": doomed.len()}))
@@ -2195,7 +2180,8 @@ fn select_playlist(e: &mut Engine, p: &Value) -> Result<Value> {
     for t in &tracks {
         if let Some(tr) = s.track(*t) {
             let i = idx.or_else(|| name.as_ref().and_then(|n| tr.playlists.iter().position(|p| &p.name == n)));
-            let i = i.filter(|i| *i < tr.playlists.len()).ok_or_else(|| bad("track.playlist_select", "no such playlist"))?;
+            let i = i.filter(|i| tr.playlists.get(*i).is_some_and(|p| !p.holds_cells()));
+            let i = i.ok_or_else(|| bad("track.playlist_select", "no such playlist"))?;
             activate_playlist(s, *t, i);
         }
     }

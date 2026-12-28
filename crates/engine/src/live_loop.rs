@@ -275,7 +275,15 @@ impl Edit<'_> {
             let source = repeats(c).filter(|id| sources.iter().any(|s| s.id == *id));
             self.was.get(&c.id).copied().or_else(|| self.repeats_before(source?).find(within))
         };
+        // Sources whose loop itself was set to another length: the repeats that this changed or took away were not edited.
+        let set = |id: ClipId| {
+            let now = sources.iter().find(|s| s.id == id);
+            now.is_some_and(|s| self.was.get(&id).is_some_and(|was| was.extensions.get(LOOP_KEY) != s.extensions.get(LOOP_KEY)))
+        };
         let is_repeat = |c: &Clip| {
+            if repeats(c).is_some_and(set) {
+                return true;
+            }
             let was = piece_of(c);
             let short = was.is_none_or(|w| w.id == c.id && w.length == c.length);
             self.untouched(c) || retimed && was.is_some_and(|w| w.id == c.id) || sources.iter().any(|s| Layout::new(self.now, s).has(c, short))
@@ -306,7 +314,7 @@ impl Edit<'_> {
                 }
             }
         }
-        for source in &sources {
+        for source in sources.iter().filter(|s| !set(s.id)) {
             for was in self.repeats_before(source.id) {
                 if !self.ids.contains(&was.id) && !covered(was) {
                     cut(source.id, was.start);

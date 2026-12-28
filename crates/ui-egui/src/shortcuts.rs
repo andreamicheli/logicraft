@@ -278,6 +278,7 @@ pub(crate) fn tab_has_work(app: &SoundApp, shift: bool) -> bool {
 /// pass of another viewport (the separate Video window) runs its presses at once, and leaves the main window's waiting.
 pub fn handle(app: &mut SoundApp, ctx: &egui::Context) {
     crate::keymap::sync(&app.ui.shortcuts);
+    crate::keymap::sync_layout(crate::studio::on(app));
     let root = ctx.viewport_id() == egui::ViewportId::ROOT;
     // Left by a pass that ended before its panels: too old to run. Another viewport's pass runs in between and
     // must not wipe the main window's.
@@ -311,7 +312,11 @@ pub fn handle(app: &mut SoundApp, ctx: &egui::Context) {
     // surround panner, where they take back what its arrow keys did.
     // A click on a file in the Workspace window gives its list the keyboard: the same goes for it.
     let note_grid = wants_keys
-        && (crate::panels::step_grid_has_keyboard(ctx) || crate::panels::fret_has_keyboard(ctx) || crate::panels::workspace_list_has_keyboard(ctx));
+        && (crate::panels::step_grid_has_keyboard(ctx)
+            || crate::panels::fret_has_keyboard(ctx)
+            || crate::panels::workspace_list_has_keyboard(ctx)
+            || crate::studio::step_sequencer_has_keyboard(ctx)
+            || crate::studio::clip_grid::has_keyboard(ctx));
     let panner = wants_keys && crate::widgets::surround_panner_has_keyboard(ctx);
     let transport = note_grid || panner || (wants_keys && crate::panels::plugin_window_has_keyboard(app, ctx));
     // Every focused control keeps the keys it could use itself and leaves the chords (Undo, Save, a window's
@@ -439,7 +444,11 @@ pub fn handle(app: &mut SoundApp, ctx: &egui::Context) {
         }
         let ran = if repeat {
             let key = bracket_typing_plus(key, physical, mods, mac).unwrap_or(named);
-            repeating_command(key, mods, mac).map(|(id, params)| app.run(id, params)).is_some()
+            if crate::studio::on(app) && rebound_for(key, mods, mac).is_none() && crate::studio::keys::command_for(key, mods, mac).is_some() {
+                crate::studio::keys::repeats(key) && studio_key(app, key, physical, mods, mac)
+            } else {
+                repeating_command(key, mods, mac).map(|(id, params)| app.run(id, params)).is_some()
+            }
         } else {
             dispatch(app, press, mac, windows)
         };
@@ -547,6 +556,10 @@ fn roll_pointer_decides(app: &SoundApp, press: Press, mac: bool, windows: bool) 
 
 /// Runs what a press stands for. Returns whether it stood for anything.
 fn dispatch(app: &mut SoundApp, press: Press, mac: bool, windows: bool) -> bool {
+    // The open tool menu reads its letters itself.
+    if app.ui.studio.tool_letters && press.mods.is_none() && crate::studio::on(app) {
+        return true;
+    }
     // The MIDI editor's own cut, copy, paste, duplicate, split and join run instead of the clip ones, and so does its
     // delete by a key given to Clear.
     if notes_take(app, press, mac, windows) || given_to_command(press, mac) && deletes_notes(press, mac) && editor_has_notes(app) {
@@ -557,7 +570,7 @@ fn dispatch(app: &mut SoundApp, press: Press, mac: bool, windows: bool) -> bool 
     if rebound(app, rebound_key(key, physical, mods, mac), mods, mac) {
         return true;
     }
-    if crate::studio::on(app) && crate::studio::keys::run(app, key, mods, mac) {
+    if studio_key(app, key, physical, mods, mac) {
         return true;
     }
     if let Some(id) = legacy_clipboard_command(key, mods, windows) {
@@ -569,6 +582,28 @@ fn dispatch(app: &mut SoundApp, press: Press, mac: bool, windows: bool) -> bool 
         || shifted_symbol_base(key, physical, mods).is_some_and(|base| registered(app, base, mods, mac))
         || bracket_typing_plus(key, physical, mods, mac)
             .is_some_and(|key| !released(key, mods, mac) && fixed(app, key, mods, mac) || registered(app, key, mods, mac))
+}
+
+/// Runs what the Studio layout has on this key, while it is up. The arrows, Delete and the like are the piano roll's
+/// with the pointer over it.
+fn studio_key(app: &mut SoundApp, key: Key, physical: Option<Key>, mods: Modifiers, mac: bool) -> bool {
+    // The piano roll's own keys, while it is the pane in hand.
+    if crate::studio::on(app) && crate::studio::piano_roll_take_key(app, key, mods, mac) {
+        return true;
+    }
+    if !crate::studio::on(app) || crate::studio::keys::notes_have(key) && (!edit_has_keys(app) || piano_roll_has_pointer(app)) {
+        return false;
+    }
+    [Some(key), crate::studio::keys::in_place_of(key, physical, mods)].into_iter().flatten().any(|key| {
+        let Some(id) = crate::studio::keys::command_for(key, mods, mac) else { return false };
+        if !edit_open_midi_clip(app, id)
+            && !crate::menus::invoke_shortcut_dialog(app, id)
+            && let Err(e) = crate::opening::run(app, id, json!({}))
+        {
+            app.ui.say(e);
+        }
+        true
+    })
 }
 
 /// The Edit command Windows' older clipboard chords run: Shift+Delete, Ctrl+Insert and Shift+Insert
@@ -712,6 +747,9 @@ fn run_shortcut(app: &mut SoundApp, id: &str) {
 /// nothing and say so. False when `id` is another command, or no editor is under the pointer.
 fn edit_open_midi_clip(app: &mut SoundApp, id: &str) -> bool {
     use crate::panels::midi_editor::target_clip;
+    if crate::studio::clip_grid::takes(app, id) {
+        return true;
+    }
     if !matches!(id, "edit.select_all" | "edit.clear" | "edit.cut") {
         return false;
     }

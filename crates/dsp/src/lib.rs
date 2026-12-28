@@ -20,11 +20,15 @@ mod osc;
 pub mod pan;
 mod params;
 pub mod pitch_detect;
+pub mod pitch_track;
 pub mod plugin_activity;
 pub mod plugins;
 pub mod spectrum;
+pub mod tune;
 mod util;
 pub mod view;
+pub mod warp;
+pub mod watch;
 
 pub use offline::FadeShape;
 pub use osc::Waveform;
@@ -512,6 +516,10 @@ pub trait SampleSource: Send + Sync {
     /// Frames per channel (the shortest channel, so every index below it is readable).
     fn frames(&self) -> usize {
         (0..self.num_channels()).filter_map(|c| self.channel(c)).map(<[f32]>::len).min().unwrap_or(0)
+    }
+    /// The Sampler's zones and slices that go with this audio, made with it off the audio thread.
+    fn program(&self) -> Option<&plugins::sampler::SampleProgram> {
+        None
     }
 }
 

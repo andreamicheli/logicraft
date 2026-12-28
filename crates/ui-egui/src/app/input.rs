@@ -233,7 +233,13 @@ impl SoundApp {
             return;
         }
         let mut claimed = false;
-        for (file, pos) in std::mem::take(&mut self.pending_drops) {
+        let mut drops = std::mem::take(&mut self.pending_drops);
+        // Several audio files on the empty tracks area are asked about, all together.
+        if !self.opening.pending() {
+            let released = self.file_drops.release_point();
+            crate::studio::drop_choice::intercept(self, ctx, &mut drops, released, flip_snap);
+        }
+        for (file, pos) in drops {
             // As before, one dropped audio file goes to the window or track under the pointer;
             // the rest are left to the shell.
             // While a session is being opened, all of them are: they wait for it.

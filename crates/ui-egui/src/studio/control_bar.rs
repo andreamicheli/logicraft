@@ -52,7 +52,7 @@ impl Run<'_> {
     fn show(self, app: &mut SoundApp, ui: &mut Ui, r: Rect) {
         let chord = keys::chord_of(self.command, &self.params);
         let name = crate::localization::text(self.name);
-        if key(ui, r, &self.face, self.on, self.lit, name, chord).clicked()
+        if key(ui, r, &self.face, self.on, self.lit, name, chord.as_deref()).clicked()
             && let Err(e) = app.run(self.command, self.params)
         {
             app.ui.say(e);
@@ -161,10 +161,20 @@ fn show_display(app: &mut SoundApp, ui: &mut Ui, r: Rect) {
     };
     let s = app.engine.session_arc();
     let at = app.position();
+    let count = count_in(app);
+    if let Some(count) = &count {
+        let place = Rect::from_min_max(r.min, pos2(r.min.x + POSITION_W, r.max.y));
+        p.text(pos2(place.center().x, digits_y), Align2::CENTER_CENTER, count.beat.to_string(), crate::theme::mono(21.0), c.display_text);
+        caption(place.center().x, "COUNT-IN");
+        let track = Rect::from_center_size(pos2(place.center().x, r.min.y + 31.0), vec2(place.width() - 24.0, 3.0));
+        p.rect_filled(track, 1.5, c.display_rule);
+        p.rect_filled(track.with_max_x(track.min.x + track.width() * count.done), 1.5, c.record_on);
+        ui.ctx().request_repaint();
+    }
     let parts = position_parts(&s, at);
     let mut x = r.min.x + 12.0;
     let digits = [(3, 58.0, "BAR"), (1, 32.0, "BEAT"), (1, 32.0, "DIV"), (3, 48.0, "TICK")];
-    for ((places, w, name), n) in digits.into_iter().zip(parts) {
+    for ((places, w, name), n) in digits.into_iter().zip(parts).filter(|_| count.is_none()) {
         // Leading places stay in view, dimmed, so the digits don't move.
         let text = n.to_string();
         let pad = "0".repeat(usize::saturating_sub(places, text.len()));
@@ -176,13 +186,16 @@ fn show_display(app: &mut SoundApp, ui: &mut Ui, r: Rect) {
         caption(x + w * 0.5, name);
         x += w;
     }
-    let said = crate::localized_format!(
-        "Position: bar {bar}, beat {beat}, division {div}, tick {tick}",
-        bar = parts[0],
-        beat = parts[1],
-        div = parts[2],
-        tick = parts[3]
-    );
+    let said = match &count {
+        Some(count) => crate::localized_format!("Count-in: beat {beat}", beat = count.beat),
+        None => crate::localized_format!(
+            "Position: bar {bar}, beat {beat}, division {div}, tick {tick}",
+            bar = parts[0],
+            beat = parts[1],
+            div = parts[2],
+            tick = parts[3]
+        ),
+    };
     let place = ui.interact(Rect::from_min_max(r.min, pos2(r.min.x + POSITION_W, r.max.y)), ui.scope_id().with("studio_position"), Sense::hover());
     place.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &said));
     let rule = |x: f32| p.vline(x, r.y_range().shrink(6.0), Stroke::new(1.0, c.display_rule));
@@ -206,6 +219,35 @@ fn show_display(app: &mut SoundApp, ui: &mut Ui, r: Rect) {
             caption(cell.center().x, "KEY");
         }
     }
+}
+
+/// The count-in of the take about to start.
+struct CountIn {
+    /// The beat it is at, from 1.
+    beat: i64,
+    /// How much of it has played, from 0 to 1.
+    done: f32,
+}
+
+/// Where the count-in is, from what the transport reports; `None` when none plays, or none is reported.
+fn count_in(app: &SoundApp) -> Option<CountIn> {
+    if !app.engine.transport.recording {
+        return None;
+    }
+    let status = serde_json::to_value(app.engine.transport).ok()?;
+    let s = app.engine.session();
+    counted(status.get("count_in")?, s, app.position())
+}
+
+fn counted(status: &serde_json::Value, s: &soundcraft_model::Session, at: soundcraft_time::Samples) -> Option<CountIn> {
+    let (bars, left) = (status.get("bars")?.as_i64()?, status.get("remaining")?.as_i64()?);
+    let tick = s.tempo.samples_to_ticks(at, s.sample_rate);
+    let meter = s.tempo.meter_at_tick(tick);
+    let bpm = s.tempo.tempos().iter().rev().find(|e| e.tick <= tick).map_or(120.0, |e| e.bpm);
+    let beat = s.sample_rate.as_f64() * 60.0 / bpm * 4.0 / f64::from(meter.denominator.max(1));
+    let beats = bars.saturating_mul(i64::from(meter.numerator)).max(1);
+    let played = (beats as f64 - left.max(0) as f64 / beat).clamp(0.0, beats as f64);
+    Some(CountIn { beat: (played.floor() as i64 + 1).min(beats), done: (played / beats as f64) as f32 })
 }
 
 /// The tempo in effect at the playhead: drag it, or click and type.
@@ -333,7 +375,7 @@ pub(super) fn toolbar(app: &mut SoundApp, ui: &mut Ui) {
     let items: [(&str, &str, Value); 9] = [
         ("New Tracks...", "track.new", json!({})),
         ("Split at Playhead", "studio.split", json!({})),
-        ("Join", "edit.heal", json!({})),
+        ("Join", "arrange.join", json!({})),
         ("Repeat", "edit.repeat", json!({"count": 1})),
         ("Loop", "studio.loop_regions", json!({})),
         ("Set Cycle", "studio.cycle_selection", json!({})),
@@ -351,5 +393,22 @@ pub(super) fn toolbar(app: &mut SoundApp, ui: &mut Ui) {
         {
             app.ui.say(e);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The display counts up through the beats of the count-in, and shows none for a transport that reports none.
+    #[test]
+    fn the_count_in_counts_up_to_the_take() {
+        let e = soundcraft_engine::demo::demo_engine();
+        let s = e.session();
+        let at = |remaining: i64| counted(&json!({"bars": 2, "remaining": remaining}), s, 0).map(|c| (c.beat, c.done));
+        let (first, near, end) = (at(i64::from(u32::MAX)), at(1000), at(0));
+        assert_eq!(first, Some((1, 0.0)), "longer than its bars is still their start");
+        assert!(near.is_some_and(|(beat, done)| beat > 1 && done < 1.0) && near < end, "{near:?} {end:?}");
+        assert!(counted(&json!(null), s, 0).is_none());
     }
 }

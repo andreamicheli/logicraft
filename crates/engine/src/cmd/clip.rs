@@ -407,7 +407,7 @@ fn layer(e: &mut Engine, p: &Value, front: bool) -> Result<Value> {
 /// The most loops `clip.loop` makes of one clip.
 const MAX_LOOPS: i64 = 1000;
 
-fn loop_clips(e: &mut Engine, p: &Value) -> Result<Value> {
+pub(super) fn loop_clips(e: &mut Engine, p: &Value) -> Result<Value> {
     let ids = clip_ids_param(e, p);
     let count = i64_or(p, "count", 4).clamp(1, MAX_LOOPS);
     let total = position_param(e, "clip.loop", p, "length")?;
@@ -419,7 +419,8 @@ fn loop_clips(e: &mut Engine, p: &Value) -> Result<Value> {
     let mut made = 0;
     for id in ids {
         let Some((tid, mut c)) = s.find_clip(id).map(|(t, c)| (t, c.clone())) else { continue };
-        if c.length <= 0 {
+        // A cell of the Clip Grid loops by itself.
+        if c.extensions.contains_key(soundcraft_model::GRID_CELL_KEY) || c.length <= 0 {
             continue;
         }
         let len = c.length;

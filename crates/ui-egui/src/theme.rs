@@ -297,6 +297,13 @@ pub struct StudioColours {
     pub region_edge_on: Color32,
     /// A group of controls inside a pane, such as the inspector's sections.
     pub card: Color32,
+    /// The piano roll: its two kinds of key, their rows, and the lines of its grid.
+    pub white_key: Color32,
+    pub black_key: Color32,
+    pub roll_row: Color32,
+    pub roll_row_black: Color32,
+    pub roll_line: Color32,
+    pub roll_bar_line: Color32,
 }
 
 impl Tokens {
@@ -328,6 +335,12 @@ impl StudioColours {
         icon_plate: Color32::from_rgb(38, 38, 40),
         region_edge_on: Color32::from_rgb(250, 250, 252),
         card: Color32::from_rgb(52, 52, 54),
+        white_key: Color32::from_rgb(222, 222, 224),
+        black_key: Color32::from_rgb(28, 28, 30),
+        roll_row: Color32::from_rgb(52, 53, 56),
+        roll_row_black: Color32::from_rgb(44, 45, 48),
+        roll_line: Color32::from_rgb(66, 67, 71),
+        roll_bar_line: Color32::from_rgb(112, 113, 119),
     };
 
     pub const LIGHT: StudioColours = StudioColours {
@@ -350,6 +363,12 @@ impl StudioColours {
         icon_plate: Color32::from_rgb(196, 197, 200),
         region_edge_on: Color32::from_rgb(20, 21, 24),
         card: Color32::from_rgb(222, 222, 225),
+        white_key: Color32::from_rgb(252, 252, 253),
+        black_key: Color32::from_rgb(56, 57, 62),
+        roll_row: Color32::from_rgb(238, 238, 240),
+        roll_row_black: Color32::from_rgb(224, 224, 228),
+        roll_line: Color32::from_rgb(198, 199, 204),
+        roll_bar_line: Color32::from_rgb(128, 130, 138),
     };
 }
 

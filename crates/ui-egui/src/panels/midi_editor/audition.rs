@@ -52,7 +52,7 @@ impl AuditionState {
 }
 
 /// A pointer holds `pitch` on `track` in this pass: it sounds until no pass claims it.
-pub(super) fn hold(app: &mut SoundApp, track: TrackId, pitch: u8) {
+pub(crate) fn hold(app: &mut SoundApp, track: TrackId, pitch: u8) {
     let pass = app.midi.audition.pass;
     if let Some(h) = app.midi.audition.held.as_mut().filter(|h| h.track == track && h.pitch == pitch && h.until.is_none()) {
         h.claimed = pass;

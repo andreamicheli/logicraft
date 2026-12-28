@@ -790,6 +790,14 @@ fn split_at_points(s: &mut Session, track: TrackId, points: &[Samples], skip: im
     n_split
 }
 
+/// Cuts the clips `only` of a track at each of `points`; the others, and locked ones, stay whole.
+pub(crate) fn separate_clips(s: &mut Session, track: TrackId, points: &[Samples], only: &HashSet<ClipId>) -> usize {
+    let old = s.track(track).map(|t| t.clips().iter().map(|c| c.id).collect()).unwrap_or_default();
+    let n = split_at_points(s, track, points, |c| locked(c) || !only.contains(&c.id));
+    auto_name_new_clips(s, track, &old, |_| true);
+    n
+}
+
 /// Gives `c` the next name of its Auto Rename scheme, when it has one, and counts the scheme up.
 fn take_auto_name(schemes: &mut std::collections::BTreeMap<u64, soundcraft_model::AutoName>, c: &mut Clip) {
     if let Some(scheme) = c.auto_name.and_then(|k| schemes.get_mut(&k)) {
@@ -956,7 +964,7 @@ fn take_out_clips(s: &mut Session, ids: &[ClipId], shuffle: bool) -> usize {
     for id in &gone {
         s.midi_originals.remove(&id.0);
     }
-    gone.len()
+    gone.len() + crate::grid::clear(s, |c, _| ids.contains(&c.id))
 }
 
 /// `c` with each crossfade fade that an edge of `range` cuts turned into points on its clip gain line, to be

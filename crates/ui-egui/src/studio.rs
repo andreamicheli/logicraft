@@ -4,22 +4,52 @@
 //! visibility in [`StudioState`], and draws the edges between them. `docs/studio/architecture.md` says which file owns
 //! what and how to add a pane, a command or a key.
 
-mod arrange;
+pub(crate) mod actions;
+pub(crate) mod arrange;
+mod audio_editor;
+pub(crate) mod auto_select;
+mod automation;
 mod bottom;
+pub(crate) mod clip_grid;
 pub(crate) mod commands;
 mod control_bar;
 mod controls;
 pub(crate) mod cycle;
+pub(crate) mod drop_choice;
+mod editors;
+pub(crate) mod gestures;
 mod icons;
 mod inspector;
 pub mod keys;
+pub(crate) mod lanes;
 mod library;
+pub(crate) mod loop_browser;
+pub(crate) mod menus;
+mod midifx_ui;
+mod mixer;
+mod piano_roll;
+mod quick_controls;
+mod region_inspector;
 pub(crate) mod regions;
 mod right;
+pub(crate) mod solo;
 mod state;
+mod step_sequencer;
+pub(crate) mod tools;
 pub(crate) mod track_header;
+pub(crate) use piano_roll::take_key as piano_roll_take_key;
+mod strip;
+pub(crate) mod takes;
+mod track_icons;
+mod track_inspector;
+mod value;
+pub(crate) mod warp;
+pub(crate) use step_sequencer::has_keyboard as step_sequencer_has_keyboard;
 
+pub use clip_grid::GridState;
+pub use gestures::Drag;
 pub use state::{Bottom, Edge, LayoutStyle, Pane, Right, StudioState};
+pub use tools::ArrangeTool;
 
 use crate::theme::Tokens;
 use crate::{MainWindow, SoundApp};
@@ -42,9 +72,12 @@ pub(crate) fn on(app: &SoundApp) -> bool {
 
 /// Keep the parts of the interface state the layouts share in step, before a frame's keys and widgets.
 pub(crate) fn follow(app: &mut SoundApp) {
+    // Recording over a region in this layout stacks takes in a folder.
+    app.engine.prefers_take_folders = on(app);
     if !on(app) {
         return;
     }
+    app.engine.start_studio_session();
     // There is one window: asking for the Mix window opens the mixer in it.
     if app.ui.window == MainWindow::Mix {
         app.ui.window = MainWindow::Edit;
@@ -71,10 +104,10 @@ pub(crate) fn follow(app: &mut SoundApp) {
     // later, from a menu or a key, is taken over.
     let (document, tool) = (app.doc_epoch, app.engine.session().edit.tool);
     match app.ui.studio.tool_seen {
-        Some((seen, before)) if seen == document && before != tool => app.ui.studio.tool = tool,
+        Some((seen, before)) if seen == document && before != tool => app.ui.studio.tool = ArrangeTool::of_engine(tool),
         Some((seen, _)) if seen == document => {}
-        _ if app.ui.studio.tool != tool => {
-            let _ = app.run("edit.tool", json!({"tool": app.ui.studio.tool.id()}));
+        _ if app.ui.studio.tool.engine() != tool => {
+            let _ = app.run("edit.tool", json!({"tool": app.ui.studio.tool.engine().id()}));
         }
         _ => {}
     }
@@ -102,6 +135,7 @@ pub(crate) fn show(app: &mut SoundApp, ui: &mut Ui) {
             .show(ui, |ui| control_bar::toolbar(app, ui));
     }
     crate::edit_window::status_bar(app, ui);
+    midifx_ui::windows(app, ui.ctx());
     let full = ui.available_rect_before_wrap();
     ui.painter().rect_filled(full, 0.0, t.border);
     let p = Places::of(app, full);
@@ -124,6 +158,8 @@ pub(crate) fn show(app: &mut SoundApp, ui: &mut Ui) {
         pane(ui, "studio_bottom", r, |ui| bottom::show(app, ui));
         splitter(app, ui, Edge::Bottom, r, full);
     }
+    loop_browser::drop_overlay(app, ui);
+    clip_grid::drag::overlay(app, ui.ctx());
 }
 
 /// Where this frame's panes go: library, inspector and the right pane from the control bar down, the lower pane between
@@ -180,7 +216,7 @@ fn pane(ui: &mut Ui, id: &str, r: Rect, body: impl FnOnce(&mut Ui)) {
 fn splitter(app: &mut SoundApp, ui: &mut Ui, edge: Edge, r: Rect, full: Rect) {
     let (hit, grows, vertical) = match edge {
         Edge::Library | Edge::Inspector => (Rect::from_x_y_ranges(r.max.x - 2.0..=r.max.x + 3.0, r.y_range()), 1.0, true),
-        Edge::Headers => (Rect::from_x_y_ranges(r.max.x - 3.0..=r.max.x + 2.0, r.y_range()), 1.0, true),
+        Edge::Headers | Edge::Grid => (Rect::from_x_y_ranges(r.max.x - 3.0..=r.max.x + 2.0, r.y_range()), 1.0, true),
         Edge::Right => (Rect::from_x_y_ranges(r.min.x - 3.0..=r.min.x + 2.0, r.y_range()), -1.0, true),
         Edge::Bottom => (Rect::from_x_y_ranges(r.x_range(), r.min.y - 3.0..=r.min.y + 3.0), -1.0, false),
     };
@@ -198,7 +234,7 @@ fn splitter(app: &mut SoundApp, ui: &mut Ui, edge: Edge, r: Rect, full: Rect) {
         && let Some(p) = resp.interact_pointer_pos()
     {
         want = Some(match edge {
-            Edge::Library | Edge::Inspector | Edge::Headers => p.x - r.min.x,
+            Edge::Library | Edge::Inspector | Edge::Headers | Edge::Grid => p.x - r.min.x,
             Edge::Right => full.max.x - p.x,
             Edge::Bottom => r.max.y - p.y,
         });

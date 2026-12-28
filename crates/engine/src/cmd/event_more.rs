@@ -199,7 +199,7 @@ fn move_song_start(e: &mut Engine, p: &Value) -> Result<Value> {
     // Going back takes this much time away at the start of the timeline. A clip in it has nowhere to go.
     let removed = (-delta).max(0);
     let on_ticks = |tr: &soundcraft_model::Track| tr.ticks_timebase;
-    let clips = s.tracks.iter().filter(|t| on_ticks(t)).flat_map(|t| t.playlists.iter().map(move |pl| (t, pl)));
+    let clips = s.tracks.iter().filter(|t| on_ticks(t)).flat_map(|t| t.playlists.iter().filter(|pl| !pl.holds_cells()).map(move |pl| (t, pl)));
     let first = clips.flat_map(|(t, pl)| pl.clips.iter().map(move |c| (c.start, t, pl))).min_by_key(|(start, ..)| *start);
     if let Some((_, track, pl)) = first.filter(|(start, ..)| removed > 0 && *start < removed) {
         // The clip can be out of sight, on a hidden track or another playlist.
@@ -221,7 +221,7 @@ fn move_song_start(e: &mut Engine, p: &Value) -> Result<Value> {
     let mut moved = 0;
     for tr in s.tracks.iter_mut().filter(|t| on_ticks(t)) {
         let active = tr.active_playlist;
-        for (i, pl) in tr.playlists.iter_mut().enumerate() {
+        for (i, pl) in tr.playlists.iter_mut().enumerate().filter(|(_, pl)| !pl.holds_cells()) {
             for c in &mut pl.clips {
                 c.start = c.start.saturating_add(delta);
                 moved += usize::from(i == active);

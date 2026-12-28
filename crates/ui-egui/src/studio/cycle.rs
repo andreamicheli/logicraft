@@ -73,7 +73,7 @@ fn set(app: &mut SoundApp, r: Range) -> Result<(), String> {
 }
 
 /// The time the selected regions, or the selected range, take up.
-fn selected(s: &Session) -> Option<Range> {
+pub(super) fn selected(s: &Session) -> Option<Range> {
     let clips = s.edit.selected_clips.iter().filter_map(|id| s.find_clip(*id)).map(|(_, c)| c.range());
     let clips = clips.reduce(|a, b| Range::new(a.start.min(b.start), a.end.max(b.end)));
     clips.or(Some(s.edit.selection)).filter(|r| !r.is_empty())

@@ -1777,7 +1777,7 @@ pub(super) fn finite_number(value: &Value) -> Option<f32> {
     value.as_f64().filter(|number| number.is_finite()).map(|number| number as f32)
 }
 
-fn insert_param(e: &mut Engine, p: &Value) -> Result<Value> {
+pub(super) fn insert_param(e: &mut Engine, p: &Value) -> Result<Value> {
     let (t, slot) = track_plugin_slot(e, p, "mix.insert_param")?;
     let param = param_id("mix.insert_param", p, "param")?;
     let value = p.get("value").ok_or_else(|| bad("mix.insert_param", "`value` must be a finite number or string"))?;
@@ -2293,7 +2293,7 @@ fn send_level(e: &mut Engine, p: &Value) -> Result<Value> {
     Ok(json!({"send": out}))
 }
 
-fn parsed_lane(p: &Value, cmd: &str) -> Result<AutoParam> {
+pub(super) fn parsed_lane(p: &Value, cmd: &str) -> Result<AutoParam> {
     str_param(p, "param")
         .map_or(Ok(AutoParam::Volume), |s| soundcraft_model::parse_auto_param(s).ok_or_else(|| bad(cmd, format!("unknown automation param `{s}`"))))
 }
@@ -2341,14 +2341,14 @@ pub(super) fn stored_view(tr: &soundcraft_model::Track, view: &str, cmd: &str) -
 }
 
 /// A resolved lane the plug-in doesn't offer for automation is refused, before any track is written.
-fn validate_automation_lanes(e: &Engine, cmd: &str, lanes: &[(TrackId, AutoParam)]) -> Result<()> {
+pub(super) fn validate_automation_lanes(e: &Engine, cmd: &str, lanes: &[(TrackId, AutoParam)]) -> Result<()> {
     for (t, lane) in lanes {
         validate_automation_target(e, cmd, &[*t], lane)?;
     }
     Ok(())
 }
 
-fn resolve_automation_lanes(session: &Session, tracks: &[TrackId], param: &AutoParam, cmd: &str) -> Result<Vec<(TrackId, AutoParam)>> {
+pub(super) fn resolve_automation_lanes(session: &Session, tracks: &[TrackId], param: &AutoParam, cmd: &str) -> Result<Vec<(TrackId, AutoParam)>> {
     let mut out = Vec::with_capacity(tracks.len());
     for id in tracks {
         let tr = session.track(*id).ok_or_else(|| bad(cmd, "no track"))?;
@@ -2360,7 +2360,7 @@ fn resolve_automation_lanes(session: &Session, tracks: &[TrackId], param: &AutoP
 /// An instrument lane (`plugin:instrument:<id>`) needs an instrument on every track. The resolver
 /// lets an empty slot through, so without this the lane would be written and silently drive
 /// nothing (rule 15). An unknown parameter is refused by [`resolve_automation_lanes`].
-fn check_instrument_lane(e: &Engine, cmd: &str, tracks: &[TrackId], param: &AutoParam) -> Result<()> {
+pub(super) fn check_instrument_lane(e: &Engine, cmd: &str, tracks: &[TrackId], param: &AutoParam) -> Result<()> {
     if !matches!(param, AutoParam::Plugin { slot: soundcraft_model::INSTRUMENT_AUTO_SLOT, .. }) {
         return Ok(());
     }

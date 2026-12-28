@@ -31,19 +31,19 @@ mod tracks;
 mod universe;
 
 #[cfg(test)]
-use automation::{automation_id, draw_automation};
-pub(crate) use automation::{shown_automation, value_at};
-pub(crate) use clips::draw_clip_labels;
+use automation::draw_automation;
+pub(crate) use automation::{auto_value, auto_y, automation_id, draw_automation_line, lane_range, shown_automation, value_at};
 pub use clips::strip_silence_stroke;
 #[cfg(test)]
 use clips::{
-    ClipCut, PILL_BG, PILL_HEIGHT, PILL_INSET, PILL_MIN_WIDTH, PILL_PAD, clip_cut, clip_cut_in, clip_cuts, clip_marks, fade_curve_points,
-    marks_pill_left, name_pill_width,
+    ClipCut, PILL_BG, PILL_HEIGHT, PILL_INSET, PILL_MIN_WIDTH, PILL_PAD, clip_cut, clip_cut_in, clip_cuts, clip_marks, marks_pill_left,
+    name_pill_width,
 };
+pub(crate) use clips::{draw_clip_labels, draw_loose, fade_curve_points};
 pub use drag::ClipDrag;
-pub(crate) use drag::drive_drag;
 #[cfg(test)]
 use drag::fade_drag_range;
+pub(crate) use drag::{drive_drag, stroke_curve};
 pub use folder_block::BlockDrag;
 pub(crate) use header::{arrow, folder_button, reset_pan, resize_edge};
 #[cfg(test)]
@@ -51,13 +51,13 @@ use header::{header_column, header_selector};
 pub use input::{CLIP_FADER_TRAVEL, clip_gain_icon};
 #[cfg(test)]
 use input::{clip_at, fade_midpoint};
-#[cfg(test)]
-use layout::lane_rect;
+pub(crate) use input::{midi_clip_span, new_midi_clip, snap_to};
 use layout::{COLUMN_TITLES_H, gutters};
 pub use layout::{
     COLUMN_W, EditLayout, HEADER_W, LANE_H, RULER_H, edit_columns, header_width, meter_channels, meter_width, rect, sample_at, track_header_width,
     track_height, x_of,
 };
+pub(crate) use layout::{Column, lane_rect};
 use overlay::overlay;
 pub(crate) use overlay::playhead_colour;
 pub(crate) use rulers::draw_rulers;
@@ -75,7 +75,7 @@ pub use scroll::{zoom_toggle, zoom_toggle_to_track_area};
 pub(crate) use tracks::track_menu_item_enabled;
 use tracks::track_row;
 pub(crate) use tracks::{click_track, height_targets, track_context_menu, track_context_menu_among};
-pub(crate) use tracks::{folder_depth, in_edit_window, param_label, view_menu};
+pub(crate) use tracks::{folder_depth, in_edit_window, param_label};
 use universe::universe;
 
 pub fn show(app: &mut SoundApp, ui: &mut Ui) {
@@ -348,11 +348,20 @@ pub(crate) fn timeline(app: &mut SoundApp, ui: &mut Ui, area: &TimelineArea<'_>,
     let empty = Rect::from_min_max(pos2(full.min.x, y.max(tl.min.y)), tl.max);
     if empty.height() > 4.0 {
         let resp = ui.interact(empty, ui.scope_id().with("empty"), Sense::CLICK);
-        if resp.double_clicked() {
+        let under_headers = resp.interact_pointer_pos().is_some_and(|p| p.x < tl.min.x);
+        if resp.double_clicked() && under_headers && crate::studio::on(app) {
+            let _ = app.run("studio.new_track", json!({}));
+        } else if resp.double_clicked() {
             let _ = crate::dialogs::open_or_refuse(app, "track.new");
+        } else if resp.clicked() && under_headers && crate::studio::on(app) {
+            // The track stays selected: a second click makes another like it.
+            let _ = app.run("arrange.select", json!({"what": "none"}));
         } else if resp.clicked() {
             let _ = app.run("edit.select_none", json!({}));
         }
+    }
+    if tl.min.x >= full.max.x {
+        return;
     }
     overlay(app, ui, tl, Rect::from_min_max(pos2(tl.min.x, rulers_rect.min.y), tl.max));
     // An empty session offers the ways to start over the timeline.
@@ -362,16 +371,23 @@ pub(crate) fn timeline(app: &mut SoundApp, ui: &mut Ui, area: &TimelineArea<'_>,
     hscrollbar(app, ui, sb, tl);
     // Vertical scrollbar gutter.
     let vs = Rect::from_min_max(pos2(tl.max.x, tl.min.y), pos2(full.max.x, tl.max.y));
+    vscrollbar(app, ui, vs, tl.height());
+}
+
+/// The vertical scrollbar of the tracks, `height` of them in view.
+pub(crate) fn vscrollbar(app: &mut SoundApp, ui: &mut Ui, vs: Rect, height: f32) {
+    let t = Tokens::current();
+    let content_h = app.edit_layout.content_h;
     ui.painter().rect_filled(vs, 0.0, t.panel_bg);
-    if content_h > tl.height() {
-        let frac = tl.height() / content_h;
+    if content_h > height {
+        let frac = height / content_h;
         let off = app.edit_layout.scroll_y / content_h;
         let thumb = Rect::from_min_size(pos2(vs.min.x + 2.0, vs.min.y + vs.height() * off), vec2(vs.width() - 4.0, (vs.height() * frac).max(20.0)));
         let resp = ui.interact(vs, ui.scope_id().with("vscroll"), Sense::DRAG);
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ScrollBar, true, crate::localization::text("Scroll the tracks")));
         ui.painter().rect_filled(thumb, 3.0, t.scroll_thumb(t.panel_bg, resp.hovered() || resp.dragged()));
         if resp.dragged() {
-            app.edit_layout.scroll_by(resp.drag_delta().y / frac, tl.height());
+            app.edit_layout.scroll_by(resp.drag_delta().y / frac, height);
         }
     }
 }

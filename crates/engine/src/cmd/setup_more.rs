@@ -886,7 +886,7 @@ fn import_session_data(e: &mut Engine, p: &Value) -> Result<Value> {
     // Each track with its folder and its VCA Master, by the donor's ids.
     let links: Vec<(TrackId, Option<TrackId>, Option<u64>)> = picked.iter().map(|t| (t.id, t.folder, t.mixer.vca)).collect();
     let mut needed: Vec<SourceId> =
-        picked.iter().flat_map(|t| t.playlists.iter().flat_map(|pl| pl.clips.iter().filter_map(|c| c.source()))).collect();
+        picked.iter().flat_map(|t| t.playlists.iter().flat_map(|pl| pl.clips.iter().flat_map(crate::warp::sources))).collect();
     // What a plugin plays (a Sampler's sample, an IR Reverb's impulse response) is session audio too.
     let samples: Vec<SourceId> = picked.iter().flat_map(crate::plugin_sources).collect();
     needed.extend(samples.iter().copied());
@@ -949,6 +949,9 @@ fn import_session_data(e: &mut Engine, p: &Value) -> Result<Value> {
                     s.midi_originals.insert(c.id.0, played.clone());
                 }
                 effects.give(s, c.id);
+                crate::warp::renumber(c, |id| map.get(&id.0).copied());
+                // The takes of a folder stay with the session they were recorded in.
+                c.extensions.remove(crate::takes::PART_KEY);
                 if let ClipContent::Audio { source, .. } = &mut c.content
                     && let Some(n) = map.get(&source.0)
                 {
@@ -973,6 +976,7 @@ fn import_session_data(e: &mut Engine, p: &Value) -> Result<Value> {
         for plugin in crate::track_plugins_mut(&mut tr) {
             plugin.sample = plugin.sample.and_then(|sid| map.get(&sid.0).copied());
         }
+        soundcraft_model::remap_sampler_sources(&mut tr, |sid| map.get(&sid.0).copied());
         let pos = s.tracks.iter().position(|t| t.kind == TrackKind::Master).unwrap_or(s.tracks.len());
         out.push(tr.id);
         s.tracks.insert(pos, tr);

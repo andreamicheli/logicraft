@@ -202,7 +202,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Create...",
             ["Edit", "Fades"],
             Some("Cmd+F"),
-            "{shape?: linear|equal power|s-curve|exponential|logarithmic, tracks?, start?, end?} or {clip: id, side: in|out, length: samples, shape?, curvature?: -1..1}",
+            "{shape?: linear|equal power|s-curve|exponential|logarithmic, tracks?, start?, end?} or {clip: id, side: in|out, length: samples, shape?, curvature?: -1..1} or {clip, side, remove: true}",
             has_range,
             fades_create
         ),
@@ -821,12 +821,22 @@ fn add_group_members(s: &Session, t: &mut Vec<TrackId>) {
 }
 
 /// Selecting clips also selects their range and tracks (Grabber click).
-fn select_clip_ids(s: &Session, ed: &mut soundcraft_model::EditState, c: Vec<ClipId>) {
+pub(super) fn select_clip_ids(s: &Session, ed: &mut soundcraft_model::EditState, c: Vec<ClipId>) {
     let mut range: Option<soundcraft_time::Range> = None;
     let mut trs = Vec::new();
     for id in &c {
         if let Some((tid, clip)) = s.find_clip(*id) {
-            range = Some(range.map_or(clip.range(), |r| soundcraft_time::Range::new(r.start.min(clip.start), r.end.max(clip.end()))));
+            if soundcraft_mix::Cell::of(&clip.extensions).is_some() {
+                // A cell of the Clip Grid is nowhere on the timeline.
+                range.get_or_insert(Range::new(ed.selection.start, ed.selection.start));
+                if !trs.contains(&tid) {
+                    trs.push(tid);
+                }
+                continue;
+            }
+            range = Some(
+                range.filter(|r| !r.is_empty()).map_or(clip.range(), |r| soundcraft_time::Range::new(r.start.min(clip.start), r.end.max(clip.end()))),
+            );
             if !trs.contains(&tid) {
                 trs.push(tid);
             }
@@ -1026,7 +1036,7 @@ fn separate_at_transients(e: &mut Engine, p: &Value) -> Result<Value> {
     Ok(json!({"separated": n}))
 }
 
-fn heal(e: &mut Engine, p: &Value) -> Result<Value> {
+pub(super) fn heal(e: &mut Engine, p: &Value) -> Result<Value> {
     let tracks = tracks_required(e, "edit.heal", p)?;
     let r = ops::heal_range(range_param(e, "edit.heal", p)?);
     let plan = ops::plan_heal(e.session(), &tracks, r);
@@ -1273,11 +1283,19 @@ fn fades_create(e: &mut Engine, p: &Value) -> Result<Value> {
             Some("out") => false,
             _ => return Err(bad("edit.fades_create", "side must be in or out")),
         };
-        let length = p
-            .get("length")
-            .and_then(Value::as_i64)
-            .filter(|len| *len > 0)
-            .ok_or_else(|| bad("edit.fades_create", "length must be a positive sample count"))?;
+        // Without a length, `remove` takes the clip's fade on that side away.
+        let remove = p.get("remove").is_some_and(|v| v.as_bool() == Some(true));
+        if remove && p.get("length").is_some() {
+            return Err(bad("edit.fades_create", "`remove` takes no length"));
+        }
+        let length = if remove {
+            0
+        } else {
+            p.get("length")
+                .and_then(Value::as_i64)
+                .filter(|len| *len > 0)
+                .ok_or_else(|| bad("edit.fades_create", "length must be a positive sample count"))?
+        };
         let (_, clip) = e.session().find_clip(id).ok_or_else(|| bad("edit.fades_create", "clip not found"))?;
         let available = clip.length.min(clip.end().saturating_sub(clip.start));
         if available <= 0 {
@@ -1571,7 +1589,7 @@ fn trim_clip(e: &mut Engine, p: &Value) -> Result<Value> {
     Ok(json!({"start": c.start, "end": c.end()}))
 }
 
-fn consolidate(e: &mut Engine, p: &Value) -> Result<Value> {
+pub(super) fn consolidate(e: &mut Engine, p: &Value) -> Result<Value> {
     let mut tracks = tracks_required(e, "edit.consolidate", p)?;
     let r = range_param(e, "edit.consolidate", p)?;
     if r.is_empty() {
@@ -1658,6 +1676,18 @@ mod tests {
             assert!(e.redo());
             assert_eq!(e.session(), &expected);
         }
+    }
+
+    #[test]
+    fn a_targeted_fade_is_removed_without_touching_the_other_side() {
+        let mut e = crate::demo::demo_engine();
+        let id = e.session().track_by_name("Kick").unwrap().clips()[0].id;
+        for side in ["in", "out"] {
+            e.execute("edit.fades_create", &json!({"clip": id.0, "side": side, "length": 100})).unwrap();
+        }
+        e.execute("edit.fades_create", &json!({"clip": id.0, "side": "in", "remove": true})).unwrap();
+        let clip = e.session().find_clip(id).unwrap().1;
+        assert!(clip.fade_in.len == 0 && clip.fade_out.len > 0);
     }
 
     #[test]

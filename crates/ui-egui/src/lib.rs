@@ -49,6 +49,7 @@ pub mod plugin_manager;
 pub mod plugin_slot;
 pub mod plugin_windows;
 pub mod preferences;
+pub mod rendering;
 pub mod shortcuts;
 pub mod studio;
 pub mod theme;
@@ -505,6 +506,8 @@ pub(crate) struct WritePass {
     /// The pass has written a point: the pass and what is dragged during it stay one undo step
     /// until Stop, through rounds where nothing is touched.
     pub(crate) wrote: bool,
+    /// The values other than fader levels, as the pass has seen them.
+    pub(crate) watch: app::auto_record::Watch,
 }
 
 /// What an automation pass holds for one send: its entries in [`WritePass`] and whether Latch has it touched.
@@ -636,6 +639,8 @@ pub enum Gesture {
     ZoomBox {
         start: f32,
     },
+    /// A drag in the Studio layout's tracks area.
+    Studio(Box<studio::Drag>),
 }
 
 /// One instrument parameter edited in the plugin's own editor, held until the gesture ends.
@@ -705,6 +710,8 @@ pub struct SoundApp {
     pub plugin_manager: plugin_manager::PluginManager,
     /// The Plugin Browser's filters, cards and keyboard place.
     pub plugin_browser: plugin_browser::PluginBrowser,
+    /// The Studio layout's Loop Browser.
+    pub(crate) loop_browser: studio::loop_browser::Browser,
     pub plugin_slot: plugin_slot::SlotPanel,
     /// The Workspace window's chosen file and the one being listened to.
     pub workspace: panels::workspace::WorkspacePanel,
@@ -718,6 +725,8 @@ pub struct SoundApp {
     /// Input capture, opened on first record.
     pub recorder: Option<soundcraft_playback::record::Recorder>,
     record_start: Samples,
+    /// Where the pass that records a cell was seen last.
+    cell_pass_at: Samples,
     /// How far behind `record_start` the player was hearing when the pass was punched in on the
     /// fly (the output latency, see `Player::heard_lag`); 0 for a pass started from stop. The
     /// MIDI take (and its preview while the pass records) starts that much earlier: MIDI is
@@ -1113,6 +1122,8 @@ pub struct SoundApp {
     pub imports: import::Imports,
     /// The session being read in the background, to open next.
     pub opening: opening::Opening,
+    /// Edits whose audio is being rendered.
+    pub rendering: rendering::Rendering,
     #[cfg(any(unix, windows))]
     pub media: media_catalog::MediaCatalog,
     /// Test-only: owns the process-wide palette lock while this app exists, so frames painted

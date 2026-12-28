@@ -9,4 +9,6 @@ mod param_text;
 mod plugins;
 mod speed_ramp;
 mod transients;
+mod tune;
 mod views;
+mod warp;

@@ -222,6 +222,8 @@ enum Cmd {
     Auditions(Auditions),
     /// Start the loudness measurement of the main mix again from nothing.
     ResetLoudness,
+    /// The Clip Grid is played as this says.
+    Grid(Arc<soundcraft_mix::GridFeed>),
     /// A plugin may have left the session's value of this parameter: it gets that value again.
     ResendParam(TrackId, usize, &'static str),
 }
@@ -1228,6 +1230,13 @@ impl Player {
         let mut side = self.side();
         side.seal_publication();
         let _ = self.tx.send(Cmd::Punch(punch));
+    }
+
+    /// Play the Clip Grid as `feed` asks. It is told what plays.
+    pub fn set_grid(&self, feed: Arc<soundcraft_mix::GridFeed>) {
+        let mut side = self.side();
+        side.seal_publication();
+        let _ = self.tx.send(Cmd::Grid(feed));
     }
 
     /// Stop. Auditions sent before this never sound after it, even when they reach the audio

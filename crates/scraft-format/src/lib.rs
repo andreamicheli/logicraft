@@ -10,6 +10,7 @@ pub mod b64;
 pub mod bundle;
 mod clip;
 mod extensions;
+mod freeze;
 mod ids;
 mod markers;
 mod mixer;
@@ -27,6 +28,7 @@ pub use automation::{AutoParam, AutomationLane, AutomationMode, AutomationPoint}
 pub use bundle::{BUNDLE_EXTENSION, BundleError, BundleLimits, DEFAULT_BUNDLE_LIMITS, check_session_size, read_bundle, write_bundle};
 pub use clip::{Clip, ClipContent, Fade, FadeShape};
 pub use extensions::{Extensions, MAX_EXTENSION_DEPTH, MAX_EXTENSION_KEY_CHARS, MAX_EXTENSION_NODES};
+pub use freeze::{FREEZE_EXTENSION, Freeze};
 pub use ids::{BusId, ClipId, GroupId, MarkerId, SourceId, TrackId};
 pub use markers::{Group, MarkerKind, MemoryLocation};
 pub use mixer::{
@@ -34,11 +36,11 @@ pub use mixer::{
 };
 pub use room_tone::RoomTone;
 pub use session::{
-    AutoName, BitDepthSetting, EditMode, EditState, FEET_FRAMES_START, MAX_COMMENT_CHARS, MAX_NAME_CHARS, SESSION_EXTENSION, Session, SessionError,
-    Tool, TrackView, ZoomState, ZoomToggle, truncate_chars,
+    AutoName, BitDepthSetting, EditMode, EditState, FEET_FRAMES_START, MAX_COMMENT_CHARS, MAX_NAME_CHARS, SESSION_EXTENSION, SNAP_SMART, Session,
+    SessionError, Tool, TrackView, ZoomState, ZoomToggle, truncate_chars,
 };
 pub use source::{FileFormat, MediaIdentity, Source, SourceAudio, SourcePool, SourceReference, VideoSource};
-pub use track::{Playlist, TRACK_COLORS, Track, TrackHeight, TrackKind};
+pub use track::{GRID_CELL_KEY, Playlist, TRACK_COLORS, Track, TrackHeight, TrackKind};
 
 pub use soundcraft_time as time;
 

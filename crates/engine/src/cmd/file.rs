@@ -539,6 +539,7 @@ fn strip_to_template(s: &mut Session) {
         for plugin in crate::track_plugins_mut(t) {
             plugin.sample = None;
         }
+        t.extensions.remove(soundcraft_model::SAMPLER_KEY);
     }
     s.sources.clear();
     s.videos.clear();
@@ -557,8 +558,8 @@ fn keep_used_media(s: &mut Session) {
     let movies: BTreeSet<_> = s.all_clips().filter_map(|c| c.video_source()).collect();
     // A warped clip plays a rendered file and goes back to the one it was rendered from.
     let unwarped = s.all_clips().filter_map(|c| super::clip::warp_original(s, c.id)).map(|orig| orig.source);
-    let played = s.all_clips().filter_map(|c| c.source()).chain(s.tracks.iter().flat_map(crate::plugin_sources));
-    let audio: BTreeSet<_> = played.chain(unwarped).collect();
+    let played = s.all_clips().flat_map(crate::warp::sources).chain(s.tracks.iter().flat_map(crate::plugin_sources));
+    let audio: BTreeSet<_> = played.chain(unwarped).chain(crate::takes::sources(s)).collect();
     for src in s.sources.iter().filter(|src| !audio.contains(&src.id)) {
         // Not `remove`: that hands the audio back, and reads a recording played from disk whole for it.
         s.pool.discard(src.id);
@@ -674,7 +675,7 @@ fn decode_for(e: &Engine, path: &str, to: ImportTo<'_>) -> Result<crate::io::Dec
 /// under the folders it may read, and the reply says when that fails. Without an audio output nothing is
 /// sent, and the reply says so.
 #[cfg(not(target_arch = "wasm32"))]
-fn preview_audio(e: &mut Engine, p: &Value) -> Result<Value> {
+pub(super) fn preview_audio(e: &mut Engine, p: &Value) -> Result<Value> {
     let path = str_param(p, "path").ok_or_else(|| bad("file.preview_audio", "`path` required"))?;
     let at = match p.get("at") {
         None | Some(Value::Null) => 0.0,

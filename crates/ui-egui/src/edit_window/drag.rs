@@ -146,6 +146,10 @@ pub(crate) fn drive_drag(app: &mut SoundApp, ctx: &egui::Context) {
         return;
     }
     let held = ctx.input(|i| i.pointer.any_down());
+    if matches!(app.gesture, Some(Gesture::Studio(_))) {
+        crate::studio::gestures::drive(app, ctx, tl, p, released, held);
+        return;
+    }
     // A Pencil stroke is only a preview until a real release. Escape, even
     // alongside that release, and losing the gesture without a release discard it.
     if matches!(app.gesture, Some(Gesture::Pencil { .. })) && (crate::framework::take_escape(ctx) || released.is_none() && !held) {
@@ -409,7 +413,7 @@ fn finish_drag(app: &mut SoundApp, s: &Session, tl: Rect, p: Option<Pos2>) {
 }
 
 /// The curve that a Pencil stroke leaves: where it went back over itself, only its later part.
-pub(super) fn stroke_curve(points: &[(Samples, f32)]) -> BTreeMap<Samples, f32> {
+pub(crate) fn stroke_curve(points: &[(Samples, f32)]) -> BTreeMap<Samples, f32> {
     let mut curve = BTreeMap::new();
     let mut last = None;
     for &(at, value) in points {
