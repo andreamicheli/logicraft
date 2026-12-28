@@ -114,6 +114,22 @@ pub(crate) fn tracks_changed(before: &Session, after: &Session) -> bool {
     before.tracks.len() != after.tracks.len() || before.tracks.iter().zip(&after.tracks).any(|(a, b)| a.id != b.id || a.folder != b.folder)
 }
 
+/// A member of a folder stack is under the stack's fader, unless a VCA of its own has it; one that left a stack is not.
+pub(crate) fn sync_stack_faders(s: &mut Session) {
+    let stacks: Vec<u64> = s.tracks.iter().filter(|t| soundcraft_mix::is_folder_stack(t)).map(|t| t.id.0).collect();
+    if stacks.is_empty() {
+        return;
+    }
+    for t in &mut s.tracks {
+        let parent = t.folder.map(|f| f.0).filter(|f| stacks.contains(f));
+        match t.mixer.vca {
+            None => t.mixer.vca = parent,
+            Some(v) if stacks.contains(&v) => t.mixer.vca = parent,
+            Some(_) => {}
+        }
+    }
+}
+
 /// Whether every folder's descendants directly follow it.
 pub(crate) fn in_folder_order(s: &Session) -> bool {
     s.tracks.iter().map(|track| track.id).eq(folder_order(s))

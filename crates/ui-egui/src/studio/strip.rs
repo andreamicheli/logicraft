@@ -478,7 +478,7 @@ fn fader_and_meter(app: &mut SoundApp, ui: &mut Ui, track: &Track, read: Rect, r
 
     let fr = Rect::from_min_size(r.min, vec2(r.width() * 0.56, r.height()));
     if let Some(next) = crate::widgets::fader(ui, fr, db, ui.scope_id().with(("studio_fader", id.0)), &format!("{} level", track.name)) {
-        crate::mix_window::move_track_fader(app, id, db, next);
+        super::multi::fader(app, id, db, next);
     }
     let slot = crate::widgets::fader_slot(fr);
     let mr = Rect::from_min_max(pos2(fr.max.x + 5.0, slot.min.y - 5.0), pos2(r.max.x - 3.0, slot.max.y + 1.0));
@@ -491,6 +491,10 @@ fn fader_and_meter(app: &mut SoundApp, ui: &mut Ui, track: &Track, read: Rect, r
     }
     if crate::widgets::clip_light(ui, mr, ui.scope_id().with(("studio_clip", id.0)), md.clip, &track.name) {
         run(app, "track.clear_clip_indicators", json!({}));
+    }
+    // How much the strip's dynamics take off, over the meter.
+    if md.gr > 0.1 {
+        ui.painter().text(pos2(mr.center().x, mr.min.y - 3.0), Align2::CENTER_BOTTOM, format!("-{:.0}", md.gr), regular(8.0), t.meter_yellow);
     }
 }
 
@@ -505,15 +509,19 @@ fn mute_solo(app: &mut SoundApp, ui: &mut Ui, track: &Track, r: Rect) {
     let size = vec2((r.width() - 4.0) / 2.0, ROW);
     let name = crate::localized_format!("Mute for {}", track.name);
     if text_toggle(&mut row, size, "M", track.mixer.mute, t.mute, &name).clicked() {
-        crate::solo_mute::mute_click(app, id, row.input(|i| i.modifiers));
+        let held = row.input(|i| i.modifiers);
+        if !super::multi::toggle(app, id, "mix.mute", track.mixer.mute, held) {
+            crate::solo_mute::mute_click(app, id, held);
+        }
     }
     let name = crate::localized_format!("Solo for {}", track.name);
     let solo = text_toggle(&mut row, size, "S", track.mixer.solo, t.solo, &name);
     if track.mixer.solo_safe {
         crate::solo_mute::mark_solo_safe(&row, &solo, track.mixer.solo);
     }
-    if solo.clicked() {
-        crate::solo_mute::solo_click(app, id, row.input(|i| i.modifiers));
+    let held = row.input(|i| i.modifiers);
+    if solo.clicked() && !super::multi::toggle(app, id, "mix.solo", track.mixer.solo, held) {
+        crate::solo_mute::solo_click(app, id, held);
     }
 }
 

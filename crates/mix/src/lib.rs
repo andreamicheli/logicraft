@@ -138,6 +138,7 @@ use parts::{Offered, bus_channels, new_bus, structure_key};
 #[cfg(target_os = "linux")]
 pub use priority::{PriorityRefused, lower_audio_priority, raise_audio_priority};
 pub use region::{REGION_PARAMS_KEY, RegionParams, Shape, into_bar, tonality_at};
+pub use routing::is_folder_stack;
 use routing::{active_vca, processing_order, solo_muted_tracks};
 pub use routing::{hears_audio_input, plays_live_input, reads_bus, returns_behind, solo_mutes};
 pub use sidechain::{key_of, key_sources, source_exists, source_of, would_loop};
