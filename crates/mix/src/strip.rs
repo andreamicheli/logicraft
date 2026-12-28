@@ -318,7 +318,7 @@ pub(crate) struct Strip {
     pub(crate) clip_fx: HashMap<u64, ClipFx>,
     /// How many clip effects this strip had to make or drop itself.
     pub(crate) clip_fx_made: usize,
-    clipbuf: Vec<Vec<f32>>,
+    pub(crate) clipbuf: Vec<Vec<f32>>,
     /// Total latency of the active inserts (samples).
     pub(crate) latency: usize,
     /// Sample ages of the selected send taps after their actual applied alignment.
@@ -662,6 +662,14 @@ pub(crate) fn place<T>(v: &Vec<T>) -> (usize, usize) {
 }
 
 impl Strip {
+    /// Has room in `clipbuf` for a block. It is there already where the host made the strip's parts.
+    pub(crate) fn make_clipbuf(&mut self, frames: usize) {
+        let nch = self.buf.len();
+        if self.clipbuf.len() != nch || self.clipbuf.first().map_or(0, Vec::len) < frames {
+            self.clipbuf = vec![vec![0.0; frames.max(self.scratch.len())]; nch];
+        }
+    }
+
     /// Puts the track's MIDI effects in place, or takes them away with `None`, and leaves the ones before in `fx`.
     /// Notes go on or end as they should.
     pub(crate) fn place_fx(&mut self, fx: &mut Option<Box<StripFx>>) {
@@ -902,9 +910,8 @@ fn render_timeline_clips(s: &Session, t: &Track, strip: &mut Strip, blk: Block) 
                 if clip.start >= block.end.saturating_add(fx.lookahead()) {
                     continue;
                 }
-                if strip.clipbuf.len() != nch || strip.clipbuf.first().map_or(0, Vec::len) < frames {
-                    strip.clipbuf = vec![vec![0.0; frames.max(strip.scratch.len())]; nch];
-                }
+                strip.make_clipbuf(frames);
+                let Some(fx) = strip.clip_fx.get_mut(&clip.id.0) else { continue };
                 fx.render(s, clip, pos, frames, &mut strip.clipbuf);
                 for (d, c) in strip.buf.iter_mut().zip(strip.clipbuf.iter()) {
                     for (x, y) in d.iter_mut().zip(c.iter()).take(frames) {

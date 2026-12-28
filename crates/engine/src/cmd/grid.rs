@@ -340,7 +340,7 @@ fn scene_duplicate(e: &mut Engine, p: &Value) -> Result<Value> {
     let copies: Vec<(TrackId, Clip, Cell)> =
         s.tracks.iter().filter_map(|t| cell_in(t, from).map(|(c, cell)| (t.id, c.clone(), Cell { scene: id, ..cell }))).collect();
     for (t, mut clip, cell) in copies {
-        clip.id = s.new_clip_id();
+        grid::renew(s, &mut clip);
         grid::put(s, t, clip, cell);
     }
     Ok(json!({"scene": id}))
@@ -427,7 +427,7 @@ fn from_region(e: &mut Engine, p: &Value) -> Result<Value> {
         *at += 1;
         let s = e.session_mut();
         let cell = grid::cell_of(s, &clip, scene);
-        clip.id = s.new_clip_id();
+        grid::renew(s, &mut clip);
         put.push(grid::put(s, t, clip, cell));
     }
     if moved {
@@ -529,7 +529,7 @@ fn cell_move(e: &mut Engine, p: &Value) -> Result<Value> {
     let mut clip = clip.clone();
     let s = e.session_mut();
     if copy {
-        clip.id = s.new_clip_id();
+        grid::renew(s, &mut clip);
     } else {
         grid::clear(s, |c, _| c.id == id);
     }

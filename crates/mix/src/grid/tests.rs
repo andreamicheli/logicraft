@@ -239,3 +239,52 @@ fn a_cell_that_joins_in_plays_as_if_it_had_begun_before() {
         assert_same(&got, &all, Range::new(3 * BAR_LEN, 4 * BAR_LEN), "in its beat");
     }
 }
+
+#[test]
+fn a_cell_plays_through_its_clip_effects() {
+    let mut s = Session::default();
+    let (t, clip) = audio(&mut s);
+    let mut by_hand = s.clone();
+    let settings = [("gain", -6.0), ("comp.threshold", -30.0), ("comp.lookahead", 5.0), ("eq.lf_gain", 6.0)];
+    let affect = |s: &mut Session, id: ClipId| s.edit.values.extend(settings.map(|(k, v)| (format!("clip_fx.{}.{k}", id.0), v)));
+    for bar in 0..3 {
+        add_region(&mut by_hand, t, &clip, bar * BAR_LEN, BAR_LEN);
+        let id = by_hand.track(t).unwrap().clips()[bar as usize].id;
+        affect(&mut by_hand, id);
+    }
+    let cell = add_cell(&mut s, t, clip, Cell::new(1, BAR));
+    affect(&mut s, cell);
+    let range = Range::new(0, 3 * BAR_LEN);
+    let (got, _) = play(&s, range, &[(0, launch(t, cell))]);
+    let want = render_range(&by_hand, range, 512);
+    for bar in 0..3 {
+        // Without the short fade between two rounds.
+        assert_same(&got, &want, Range::new(bar * BAR_LEN + 400, (bar + 1) * BAR_LEN), "through the effects");
+    }
+}
+
+#[test]
+fn the_midi_offset_of_a_track_moves_its_cells_like_its_regions() {
+    for offset in [700, -700] {
+        let mut s = Session::default();
+        let (t, clip) = midi(&mut s);
+        s.edit.values.insert(format!("midi.offset.{}", t.0), offset as f64);
+        let mut by_hand = s.clone();
+        for bar in 1..5 {
+            add_region(&mut by_hand, t, &clip, bar * BAR_LEN, BAR_LEN);
+        }
+        let cell = add_cell(&mut s, t, clip, Cell::new(1, BAR));
+        let range = Range::new(0, 4 * BAR_LEN);
+        let (got, events) = play(&s, range, &[(30_011, launch(t, cell))]);
+        assert_eq!(
+            events,
+            [GridEvent { track: t, at: BAR_LEN, kind: GridEventKind::Start { cell, into: 0 } }],
+            "a performance is written on the bar"
+        );
+        assert_same(&got, &render_range(&by_hand, range, 512), range, "moved");
+        // Begun at once, too late for notes that are ahead: the first one still sounds.
+        let (got, events) = play(&s, range, &[(0, launch(t, cell))]);
+        assert_eq!((events[0].at, events[0].kind), (0, GridEventKind::Start { cell, into: 0 }));
+        assert!(peak(&got, Range::new(700, BAR_LEN / 4)) > 0.01, "the note on the first beat");
+    }
+}

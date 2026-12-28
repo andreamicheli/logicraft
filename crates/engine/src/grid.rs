@@ -5,6 +5,7 @@ use crate::cmd::extension::{self, Scope};
 use crate::cmd::more_util::remove_playlist;
 use crate::edit::{self, TimeCtx, split_clip};
 use crate::pattern::clip_ticks;
+use crate::selection_repeat::copy_settings;
 use crate::{Engine, Result, live_loop};
 use serde::{Deserialize, Serialize};
 use soundcraft_mix::{CELL_KEY, Cell, GRID_KEY, GridEvent, GridEventKind, GridFeed, Quantize, cell_playlist, cells, find_cell, has_cells};
@@ -82,6 +83,13 @@ pub fn refusal(s: &Session, clip: &Clip, t: TrackId) -> Option<String> {
         return Some(format!("{} can't play {}", track.name, clip.name));
     }
     clip.source().and_then(|source| edit::source_refusal(s, source, t))
+}
+
+/// A new number for `clip`, a copy of the clip whose number it had, with the settings of that one.
+pub(crate) fn renew(s: &mut Session, clip: &mut Clip) {
+    let id = s.new_clip_id();
+    copy_settings(s, clip.id, id);
+    clip.id = id;
 }
 
 /// The settings a region gets as a cell. A length close to a sixteenth is one: it was cut in samples.
@@ -203,6 +211,7 @@ fn rounds(s: &mut Session, span: &Span) -> Vec<Clip> {
             }
         }
         c.id = s.new_clip_id();
+        copy_settings(s, span.cell, c.id);
         out.push(c);
     }
     out

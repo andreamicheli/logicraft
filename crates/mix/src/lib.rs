@@ -1209,7 +1209,7 @@ impl MixEngine {
         // The clip effects made ahead are already without them.
         if !self.offered.clip_fx_current {
             for st in self.strips.values_mut() {
-                st.clip_fx.retain(|&clip, _| clips::stored_clip_fx_params(s, clip).is_some());
+                st.clip_fx.retain(|&clip, _| clips::stored_clip_fx_params(s, clip & !clips::OTHER_HAND).is_some());
             }
         }
         for b in self.busses.values_mut() {
