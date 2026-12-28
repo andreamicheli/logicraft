@@ -127,6 +127,8 @@ pub(super) fn plugin_windows(app: &mut SoundApp, ctx: &egui::Context) {
                 collapsing.store(ctx);
             }
         }
+        // In the Studio layout, what is turned here is turned on the other selected strips' same plug-in too.
+        let unturned = crate::studio::on(app).then(|| app.engine.session_arc());
         let shown = window.show(ctx, |ui| {
             ui.horizontal(|ui| {
                 let mut kept = role == Role::Kept;
@@ -341,6 +343,9 @@ pub(super) fn plugin_windows(app: &mut SoundApp, ctx: &egui::Context) {
                 });
             });
         });
+        if let Some(before) = unturned {
+            crate::studio::multi::follow(app, &before, tid);
+        }
         super::escape::window(ctx, &shown, &mut open);
         // Focus moved only if the window's body was drawn; otherwise the next frame tries again.
         let body_drawn = shown.as_ref().is_some_and(|w| w.inner.is_some());

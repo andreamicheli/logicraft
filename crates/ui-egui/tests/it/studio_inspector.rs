@@ -327,3 +327,34 @@ fn dragging_a_selected_strips_pan_turns_the_others_by_as_much() {
     run(&mut h, "edit.undo", json!({}));
     assert_eq!((pan(&h, "Kick"), pan(&h, "Snare")), (0.0, 0.25));
 }
+
+#[test]
+fn a_plugin_turned_or_moved_on_one_selected_strip_follows_on_the_others() {
+    let mut h = harness(vec2(1440.0, 900.0));
+    for track in ["Kick", "Snare"] {
+        run(&mut h, "mix.insert_remove", json!({"track": track, "slot": 0}));
+        run(&mut h, "mix.insert", json!({"track": track, "slot": 0, "plugin": "gain"}));
+    }
+    run(&mut h, "edit.select", json!({"tracks": ["Kick", "Snare"]}));
+    let insert =
+        |h: &Harness<'_, SoundApp>, name: &str, slot: usize| h.state().engine.session().track_by_name(name).unwrap().mixer.inserts[slot].clone();
+    run(&mut h, "window.plugin", json!({"track": "Kick", "slot": 0}));
+    h.get_by_label("Next Preset").click();
+    h.run_steps(3);
+    let level = |h: &Harness<'_, SoundApp>, name: &str| insert(h, name, 0).unwrap().params["gain"];
+    let at = h.get_by_role_and_label(egui::accesskit::Role::Slider, "Gain").rect().center();
+    drag(&mut h, at, at + vec2(20.0, 0.0));
+    assert!(level(&h, "Kick") != 0.0);
+    assert_eq!(level(&h, "Snare"), level(&h, "Kick"));
+    run(&mut h, "edit.undo", json!({}));
+    assert_eq!((level(&h, "Kick"), level(&h, "Snare")), (0.0, 0.0));
+
+    run(&mut h, "window.plugin_close", json!({"track": "Kick", "slot": 0}));
+    run(&mut h, "studio.toggle_pane", json!({"pane": "mixer", "value": true}));
+    let mut slot = |label: &str| h.query_all_by_label_contains(label).last().unwrap().rect().center();
+    let (from, to) = (slot("Insert A for Kick"), slot("Insert C for Kick"));
+    drag(&mut h, from, to);
+    for name in ["Kick", "Snare"] {
+        assert!(insert(&h, name, 0).is_none() && insert(&h, name, 2).is_some(), "{name}'s insert moved");
+    }
+}

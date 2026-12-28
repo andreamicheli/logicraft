@@ -101,7 +101,8 @@ inserts and instruments (from a plugin window or Quick Controls), one undo step 
 ## Mixer
 
 In the mixer pane a fader move or a Mute or Solo click on one of several selected strips does the same to the others,
-and so does a change of its pan, inserts or sends (pans and send levels keep their distance), as one undo step
+and so does a change of its pan, inserts or sends (pans and send levels keep their distance), a plug-in dragged to another
+slot, and a parameter turned in the window of a plug-in the others have in the same slot, as one undo step
 (`studio/multi.rs`). An empty send's menu has "Create New Auxiliary".
 
 ## Control bar extras
