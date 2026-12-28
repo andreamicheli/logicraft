@@ -63,12 +63,17 @@ pub(crate) fn run_plugin(
     (clock, frames, playing): (Clock, usize, bool),
     buf: &mut [Vec<f32>],
     steps: &mut [Vec<f32>],
+    // The side chain of this block, and room for one step of it.
+    mut key: Option<(&[Vec<f32>], &mut [Vec<f32>])>,
 ) -> Ran {
     let (pos, end) = (clock.at(0), clock.at(frames));
     // While stopped the position stands still, and so do the lanes.
     let stepped = playing && frames > 0 && !super::is_third_party(&ins.plugin) && moves(slot.driving(t), pos, end);
     let (Some(steps), true) = (steps.get_mut(..buf.len()), stepped) else {
-        slot.plugin.process(buf, frames);
+        match &key {
+            Some((key, _)) => slot.plugin.process_keyed(buf, key, frames),
+            None => slot.plugin.process(buf, frames),
+        }
         return Ran { latency: slot.plugin.latency(), gain_reduction_db: slot.plugin.gain_reduction_db() };
     };
     // The block was lined up with the latency at its start (`note_insert_latency`).
@@ -87,7 +92,18 @@ pub(crate) fn run_plugin(
                 d.copy_from_slice(s);
             }
         }
-        slot.plugin.process(steps, n);
+        match &mut key {
+            Some((key, step)) => {
+                for (step, c) in step.iter_mut().zip(key.iter()) {
+                    if let (Some(d), Some(s)) = (step.get_mut(..n), c.get(done..done + n)) {
+                        d.copy_from_slice(s);
+                    }
+                }
+                let channels = steps.len().min(step.len());
+                slot.plugin.process_keyed(steps, step.get(..channels).unwrap_or_default(), n);
+            }
+            None => slot.plugin.process(steps, n),
+        }
         gain_reduction_db = gain_reduction_db.max(slot.plugin.gain_reduction_db());
         for (step, c) in steps.iter().zip(buf.iter_mut()) {
             if let (Some(d), Some(s)) = (c.get_mut(done..done + n), step.get(..n)) {
