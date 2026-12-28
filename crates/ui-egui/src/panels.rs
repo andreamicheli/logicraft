@@ -18,7 +18,7 @@ pub(crate) mod keyboard_shortcuts;
 pub(crate) mod list_focus;
 mod memory;
 mod plugin_view;
-mod plugins;
+pub(crate) mod plugins;
 pub(crate) use plugins::{preset_dir, preset_file, preset_name, preset_names, recallable, rename_preset, save_preset_as, typed_preset_name};
 mod step_grid;
 pub(crate) use step_grid::{VELOCITY_GESTURE, has_keyboard as step_grid_has_keyboard, show as step_grid_show};

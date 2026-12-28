@@ -108,9 +108,46 @@ Curve, R Marquee, N Gain.
 | Command-D, Option-Shift-Command-D | A track set up like this one, empty / with its content | `studio.duplicate_track`, `studio.duplicate_track_content` |
 | Shift-Return | Rename the track | `studio.rename_track` |
 | Option-Command-T | Find a track | `track.scroll_to` |
+| Control-Command-P | Search for a plug-in for the first free insert | `studio.add_plugin` |
 | Command-Delete, Shift-Command-Delete | Delete the track, every track without regions | `track.delete`, `studio.delete_unused_tracks` |
 
 ## Commands without a key
 
 *Keyboard Shortcuts* also lists these, to be given one: the single tools (`studio.tool_pencil` and the like), nudging by
 a beat or a bar (`studio.nudge_beat_left` and the like), `studio.toolbar`, `studio.notes` and `studio.step_sequencer`.
+
+## Mouse gestures
+
+These are the gestures of the Studio layout; the Classic layout keeps its own.
+
+| Where | Gesture | What it does |
+|---|---|---|
+| Solo button that is off | Option-click | Solo that track alone |
+| Mute, Solo, Record buttons | Drag across them | Set them all as the first one |
+| Fader, pan, knob, plug-in slider | Shift-drag (or Command-drag) | Fine adjustment |
+| Fader, pan | Option-click | Back to 0 dB, to the centre |
+| Pan knob | Double-click | Type a value, -100 to 100 |
+| Peak read-out | Click | Reset the peak |
+| Mixer | Select a track | The mixer scrolls to its strip |
+| Insert slot | Click, Option-click, Command-Option-click | Open, bypass, remove |
+| Send slot | Option-click, Command-Option-click | Mute, remove |
+
+In the Studio layout the two Option gestures on an insert take the place of the Option bypass gestures on several
+tracks that the Classic layout has.
+
+## Channel setting and plug-in window
+
+A strip's *Setting* menu copies and pastes the whole channel (`strip.copy`, `strip.paste`), and removes all plug-ins,
+all sends, or resets the strip (`strip.clear`). A plug-in window has previous and next preset, Undo and Redo (the
+session's), Copy and Paste of the parameters between windows of the same plug-in, and *Compare* with the parameters the
+window opened with.
+
+## Hardware controls
+
+A Quick Control knob's menu has *Learn Hardware Control*, with or without soft takeover: the next controller message
+(MIDI control change) is assigned to the knob and saved with the session (`controls.midi_learn`,
+`controls.midi_forget`, `controls.midi_map`; `controls.midi` plays one without hardware). With soft takeover the
+controller moves the knob only once it has passed the knob's value. Note pads are not controller messages, so they stay
+free for other uses. The messages also still reach the instruments, as before.
+
+The same menu opens the plug-in window of what the knob drives and renames the knob (`controls.rename`).
