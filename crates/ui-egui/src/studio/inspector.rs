@@ -22,6 +22,7 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
     child.set_clip_rect(top);
     child.spacing_mut().item_spacing.y = 0.0;
     let out = egui::ScrollArea::vertical().id_salt("studio_inspector").auto_shrink([false, false]).show(&mut child, |ui| {
+        super::clip_grid::inspector::show(app, ui, &s);
         super::region_inspector::show(app, ui, &s);
         super::track_inspector::show(app, ui, &s, track);
     });

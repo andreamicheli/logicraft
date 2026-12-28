@@ -376,6 +376,10 @@ pub(crate) fn track_row(app: &mut SoundApp, ui: &mut Ui, id: TrackId, row: Rect,
     } else {
         track_header(app, ui, track, head, selected, head_bg, omitted_rows);
     }
+    // The Clip Grid can be there without the tracks area.
+    if tl.min.x >= ui.clip_rect().max.x {
+        return;
+    }
     // Lane.
     ui.painter().vline(tl.min.x - 0.5, row.y_range(), Stroke::new(1.0, t.border));
     let painter = ui.painter().with_clip_rect(bounds);
@@ -588,7 +592,7 @@ fn playlist_lanes(app: &mut SoundApp, ui: &mut Ui, track: &Track, row: Rect, mai
         _ => None,
     };
     for (i, pl) in track.playlists.iter().enumerate() {
-        if i == track.active_playlist {
+        if i == track.active_playlist || pl.holds_cells() {
             continue;
         }
         let lane = Rect::from_min_max(pos2(tl.min.x, y), pos2(tl.max.x, y + LANE_H));

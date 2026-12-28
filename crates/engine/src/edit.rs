@@ -964,7 +964,7 @@ fn take_out_clips(s: &mut Session, ids: &[ClipId], shuffle: bool) -> usize {
     for id in &gone {
         s.midi_originals.remove(&id.0);
     }
-    gone.len()
+    gone.len() + crate::grid::clear(s, |c, _| ids.contains(&c.id))
 }
 
 /// `c` with each crossfade fade that an edge of `range` cuts turned into points on its clip gain line, to be

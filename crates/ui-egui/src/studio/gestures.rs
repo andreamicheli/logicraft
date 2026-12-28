@@ -646,6 +646,13 @@ pub(crate) fn drive(app: &mut SoundApp, ctx: &egui::Context, tl: Rect, p: Option
         return;
     }
     let m = ctx.input(|i| i.modifiers);
+    if let (Kind::Move { clips, .. }, Some(at)) = (&d.kind, released.or(p))
+        && super::clip_grid::drag::regions_over(app, ctx, clips, at, released.is_some())
+    {
+        (d.p, d.preview, d.made, d.tag) = (at, None, None, String::new());
+        app.gesture = released.is_none().then_some(Gesture::Studio(d));
+        return;
+    }
     if let Some(p) = released.or(p) {
         d.p = p;
         d.follow(app, tl, m);

@@ -419,7 +419,8 @@ pub(super) fn loop_clips(e: &mut Engine, p: &Value) -> Result<Value> {
     let mut made = 0;
     for id in ids {
         let Some((tid, mut c)) = s.find_clip(id).map(|(t, c)| (t, c.clone())) else { continue };
-        if c.length <= 0 {
+        // A cell of the Clip Grid loops by itself.
+        if c.extensions.contains_key(soundcraft_model::GRID_CELL_KEY) || c.length <= 0 {
             continue;
         }
         let len = c.length;

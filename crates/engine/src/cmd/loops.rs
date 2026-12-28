@@ -522,7 +522,7 @@ fn insert_at(e: &Engine, p: &Value) -> Result<Samples> {
     Ok(at.max(0))
 }
 
-fn insert(e: &mut Engine, p: &Value) -> Result<Value> {
+pub(super) fn insert(e: &mut Engine, p: &Value) -> Result<Value> {
     let id = "loops.insert";
     let path = path_param(p, id)?;
     let conform = default_on(p, id, "conform")?;

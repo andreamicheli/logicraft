@@ -22,6 +22,8 @@ pub mod edit;
 pub mod feature_names;
 pub mod file_access;
 pub mod folders;
+pub mod grid;
+pub mod grid_take;
 pub mod inspect;
 pub mod io;
 #[cfg(test)]
@@ -905,6 +907,8 @@ pub struct Engine {
     pub(crate) loops: loops::Library,
     /// Set to stop a library scan ([`Engine::loop_scan_cancel`]).
     loop_cancel: Arc<std::sync::atomic::AtomicBool>,
+    /// What the Clip Grid plays, beside the document ([`grid::Live`]).
+    pub(crate) grid: grid::Live,
     /// The rendered file `loops.preview` is playing.
     #[cfg(any(unix, windows))]
     loop_preview: Option<tempfile::TempPath>,
@@ -1137,6 +1141,7 @@ impl Engine {
             settings_dir: None,
             loops: loops::Library::default(),
             loop_cancel: Arc::default(),
+            grid: grid::Live::default(),
             #[cfg(any(unix, windows))]
             loop_preview: None,
             zoom_fit: ZoomFit::default(),

@@ -220,7 +220,7 @@ pub(super) fn scroll_and_zoom(app: &mut SoundApp, ui: &Ui, area: Rect, tl: Rect)
         let _ = app.engine.execute("view.zoom_by", &json!({"factor": zoom, "x": p.x.clamp(tl.min.x, tl.max.x) - tl.min.x}));
     }
     let horizontal = swipe.x > swipe.y;
-    if horizontal && delta.x != 0.0 {
+    if horizontal && delta.x != 0.0 && !crate::studio::clip_grid::has_wheel(app, p) {
         pan(app, -f64::from(delta.x));
     }
     if !horizontal && delta.y != 0.0 {
