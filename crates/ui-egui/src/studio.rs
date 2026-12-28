@@ -33,6 +33,7 @@ mod region_inspector;
 pub(crate) mod regions;
 mod right;
 pub(crate) mod solo;
+pub(crate) mod stack_dialog;
 mod state;
 mod step_sequencer;
 pub(crate) mod tools;

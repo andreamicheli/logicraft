@@ -89,6 +89,13 @@ fn header_corner(app: &mut SoundApp, ui: &mut Ui, r: Rect) {
     if flat_icon(ui, at(r.min.x + 48.0), Icon::Global, crate::localization::text(Pane::GlobalTracks.label())).clicked() {
         let _ = app.run("studio.toggle_pane", json!({"pane": Pane::GlobalTracks.id()}));
     }
+    let any = app.engine.session().tracks.iter().any(|t| t.mixer.solo);
+    let said = crate::localization::text("Solos: clear or restore");
+    if super::controls::letter(ui, at(r.min.x + 76.0).shrink(2.0), "S", any, false, t.solo, said).on_hover_text(said).clicked()
+        && let Err(e) = app.run("studio.solos", json!({}))
+    {
+        app.ui.say(e);
+    }
 }
 
 /// `at` as Snap leaves it: Control for the finer grid, Control-Shift (or Command on a Mac) free.

@@ -1470,7 +1470,7 @@ pub(super) fn unused_bus_name(base: &str, count: usize, used: impl Fn(&str) -> b
     format!("{base} {}", count.saturating_add(3))
 }
 
-fn move_to_folder(e: &mut Engine, p: &Value) -> Result<Value> {
+pub(super) fn move_to_folder(e: &mut Engine, p: &Value) -> Result<Value> {
     let tracks = tracks_required(e, "track.move_to_new_folder", p)?;
     let name = str_param(p, "name").map(str::to_string);
     let s = e.session_mut();
@@ -1738,7 +1738,7 @@ fn reroute_deleted_bus(s: &mut Session, bus: soundcraft_model::BusId, replacemen
     }
 }
 
-fn delete(e: &mut Engine, p: &Value) -> Result<Value> {
+pub(super) fn delete(e: &mut Engine, p: &Value) -> Result<Value> {
     let tracks = tracks_required(e, "track.delete", p)?;
     let s = e.session_mut();
     let removed_busses: Vec<_> = tracks

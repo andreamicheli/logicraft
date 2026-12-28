@@ -198,3 +198,23 @@ fn a_second_stop_goes_to_the_cycle_start_and_the_position_can_be_typed() {
     h.run_steps(4);
     assert!(h.query_by(|n| n.label().is_some_and(|l| l.starts_with("Position: bar 5, beat 1,"))).is_some());
 }
+
+#[test]
+fn the_solo_key_brings_back_what_it_cleared_and_the_stack_dialog_stacks_the_selection() {
+    let mut h = harness(vec2(1440.0, 900.0));
+    run(&mut h, "mix.solo", json!({"tracks": ["Kick", "Bass"], "value": true}));
+    let solos = |h: &Harness<'_, SoundApp>| h.state().engine.session().tracks.iter().filter(|t| t.mixer.solo).count();
+    click(&mut h, "Solos: clear or restore");
+    assert_eq!(solos(&h), 0);
+    click(&mut h, "Solos: clear or restore");
+    assert_eq!(solos(&h), 2);
+
+    run(&mut h, "edit.select", json!({"tracks": ["Kick", "Snare"]}));
+    h.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::G);
+    h.run_steps(4);
+    click(&mut h, "Create");
+    let s = h.state().engine.session();
+    let stack = s.tracks.iter().find(|t| t.is_folder()).map(|t| t.id);
+    assert!(stack.is_some());
+    assert_eq!(s.track_by_name("Snare").unwrap().folder, stack);
+}

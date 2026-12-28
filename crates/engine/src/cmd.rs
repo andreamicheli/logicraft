@@ -62,6 +62,7 @@ mod sampler_instrument;
 mod sampler_tempo;
 mod setup_more;
 pub mod source_file;
+mod stacks;
 mod steps;
 mod strip_silence;
 mod surround;
@@ -217,6 +218,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(track::specs());
         v.extend(freeze::specs());
         v.extend(patch::specs());
+        v.extend(stacks::specs());
         v.extend(track_rename::specs());
         v.extend(clip::specs());
         v.extend(event::specs());

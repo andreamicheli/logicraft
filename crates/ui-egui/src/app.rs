@@ -634,6 +634,7 @@ impl SoundApp {
         let received_synthetic = self.pass_received_synthetic(&ctx);
         shortcuts::clipboard_keys(&ctx, &self.scripted_key_press_indices());
         crate::studio::solo::frame(self, &ctx);
+        crate::studio::stack_dialog::show(self, &ctx);
         crate::studio::auto_select::keys(self, &ctx);
         shortcuts::handle(self, &ctx);
         self.sample_drop_targets.clear();

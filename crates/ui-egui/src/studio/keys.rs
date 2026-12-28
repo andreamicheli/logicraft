@@ -54,6 +54,8 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Cmd+Up", "studio.tracks_lower"),
     ("Z", "studio.zoom_fit"),
     ("Cmd+G", "studio.snap"),
+    ("Cmd+Shift+G", "studio.new_stack"),
+    ("Cmd+Shift+U", "track.unpack_stack"),
     ("T", "studio.tool_menu"),
     // Selecting.
     ("Left", "studio.previous_region"),

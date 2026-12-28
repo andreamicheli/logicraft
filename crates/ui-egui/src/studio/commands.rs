@@ -33,6 +33,8 @@ pub(crate) fn params_doc(id: &str) -> Option<&'static str> {
         "studio.automation_view" => "{value?: bool} — every track shows its volume automation, or its regions; toggles without `value`",
         "studio.warp_view" => "{value?: bool} — the tracks show the Warp switch, transients and markers; toggles without `value`. Reply: {value}",
         "studio.control_bar" => "{capture?: bool} — whether the control bar has a Capture Recording key; `{}` reads it. Reply: {capture}",
+        "studio.new_stack" => "{kind?: summing|folder} — the dialog that makes a stack of the selected tracks",
+        "studio.solos" => "{} — clears every solo, or brings the cleared ones back. Reply: {soloed}",
         "studio.track_zoom" => "{height: points} — of every track shown",
         "studio.editor" => "{view?: \"piano_roll\"|\"step_grid\"|\"fretboard\"} — opens the editors on that view, or closes them when they show it",
         "studio.mixer_filter" => {
@@ -74,6 +76,8 @@ pub(crate) fn run(app: &mut SoundApp, id: &str, p: &Value) -> Option<Result<Valu
             app.ui.studio.capture_key = p.get("capture").and_then(Value::as_bool).unwrap_or(app.ui.studio.capture_key);
             Ok(json!({"capture": app.ui.studio.capture_key}))
         }
+        "studio.new_stack" => super::stack_dialog::open(app, p),
+        "studio.solos" => solos(app),
         "studio.track_zoom" => track_zoom(app, p),
         "studio.midifx_window" => midifx_window(app, p),
         "studio.mixer_filter" => mixer_filter(app, p),
@@ -272,4 +276,19 @@ fn editor(app: &mut SoundApp, p: &Value) -> Result<Value, String> {
     app.ui.studio.set_shown(editors, !(open && same));
     super::hand_midi_editor_over(app);
     Ok(json!({"value": !(open && same)}))
+}
+
+/// Clears all solos, keeping which tracks had them; with none soloed, brings those back.
+fn solos(app: &mut SoundApp) -> Result<Value, String> {
+    let soloed: Vec<soundcraft_model::TrackId> = app.engine.session().tracks.iter().filter(|t| t.mixer.solo).map(|t| t.id).collect();
+    if soloed.is_empty() {
+        let back: Vec<u64> = app.ui.studio.solos_before.iter().filter(|id| app.engine.session().track(**id).is_some()).map(|id| id.0).collect();
+        if !back.is_empty() {
+            app.run("mix.solo", json!({"tracks": back, "value": true, "follow_groups": false}))?;
+        }
+        return Ok(json!({"soloed": back.len()}));
+    }
+    app.run("mix.clear_solos", json!({}))?;
+    app.ui.studio.solos_before = soloed;
+    Ok(json!({"soloed": 0}))
 }
