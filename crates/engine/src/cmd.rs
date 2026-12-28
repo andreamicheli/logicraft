@@ -30,6 +30,7 @@ mod edit_more;
 mod event;
 pub(crate) mod event_more;
 pub mod extension;
+mod external_midi;
 mod file;
 pub mod folder_block;
 pub(crate) mod freeze;
@@ -240,6 +241,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(patch::specs());
         v.extend(stacks::specs());
         v.extend(strip_setting::specs());
+        v.extend(external_midi::specs());
         v.extend(track_rename::specs());
         v.extend(clip::specs());
         v.extend(event::specs());

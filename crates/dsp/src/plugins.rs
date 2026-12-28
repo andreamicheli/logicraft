@@ -7,6 +7,7 @@ pub mod convolution;
 pub mod drums;
 pub mod dynamics;
 pub mod eq;
+pub mod external_midi;
 pub mod freq_shifter;
 pub mod harmonic;
 pub mod modulation;
@@ -56,6 +57,7 @@ pub(crate) static REGISTRY: &[&PluginInfo] = &[
     &synth::SYNTH_INFO,
     &drums::DRUM_INFO,
     &sampler::SAMPLER_INFO,
+    &external_midi::INFO,
 ];
 
 /// Constructs an (unprepared) plugin by id.
@@ -95,6 +97,7 @@ pub(crate) fn instantiate(id: &str) -> Option<Box<dyn Plugin>> {
         "subtractive_synth" => Box::new(synth::SubtractiveSynth::new()),
         "drum_synth" => Box::new(drums::DrumSynth::new()),
         "sampler" => Box::new(sampler::Sampler::new()),
+        external_midi::ID => Box::new(external_midi::ExternalMidi::default()),
         _ => return None,
     })
 }

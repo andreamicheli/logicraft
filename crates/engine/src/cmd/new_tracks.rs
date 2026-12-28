@@ -15,7 +15,7 @@ pub fn specs() -> Vec<CommandSpec> {
         "New Tracks with a Setup",
         [],
         None,
-        "{kind: audio|instrument|sampler|pattern (a drum instrument with a step pattern), count?: 1..32, name?, format?: mono|stereo (audio), input? (audio), output?, patch?: a library patch name (not for sampler or pattern), at?: where a pattern region starts} → {tracks}",
+        "{kind: audio|instrument|sampler|pattern (a drum instrument with a step pattern)|external (External MIDI; then port?, channel?, clock? as in midi.external_set), count?: 1..32, name?, format?: mono|stereo (audio), input? (audio), output?, patch?: a library patch name (not for sampler or pattern), at?: where a pattern region starts} → {tracks}",
         always,
         new_setup
     )]
@@ -34,7 +34,8 @@ fn new_setup(e: &mut Engine, p: &Value) -> Result<Value> {
         "instrument" => ("instrument", None),
         "sampler" => ("instrument", Some("sampler")),
         "pattern" => ("instrument", Some("drum_synth")),
-        _ => return Err(bad(ID, "`kind` must be audio, instrument, sampler or pattern")),
+        "external" => ("instrument", Some(soundcraft_dsp::plugins::external_midi::ID)),
+        _ => return Err(bad(ID, "`kind` must be audio, instrument, sampler, pattern or external")),
     };
     let patch = str_param(p, "patch").filter(|n| !n.is_empty());
     if patch.is_some() && instrument.is_some() {
@@ -47,6 +48,7 @@ fn new_setup(e: &mut Engine, p: &Value) -> Result<Value> {
     }
     let fallback = match kind {
         "sampler" => Some("Sampler"),
+        "external" => Some("External MIDI"),
         "pattern" => Some("Drums"),
         _ => None,
     };
@@ -73,6 +75,15 @@ fn new_setup(e: &mut Engine, p: &Value) -> Result<Value> {
     for t in &tracks {
         if let Some(name) = patch {
             part(e, "patch.load", &json!({"name": name, "track": t}))?;
+        }
+        if kind == "external" {
+            let mut set = json!({"track": t});
+            for key in ["port", "channel", "clock"] {
+                if let Some(v) = p.get(key) {
+                    set[key] = v.clone();
+                }
+            }
+            part(e, "midi.external_set", &set)?;
         }
         if kind == "pattern" {
             let at = p.get("at").cloned().unwrap_or(json!(0));

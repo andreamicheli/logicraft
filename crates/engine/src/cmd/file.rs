@@ -901,6 +901,7 @@ fn bounce(e: &mut Engine, p: &Value) -> Result<Value> {
     }
     crate::io::report_missing_audio(&mut out, &done.missing_audio);
     crate::io::report_failed_plugins(&mut out, &done.failed_plugins);
+    super::external_midi::report_skipped(&mut out, e.session());
     Ok(out)
 }
 
