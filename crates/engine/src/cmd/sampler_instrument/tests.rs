@@ -136,6 +136,59 @@ fn notes_are_read_from_names() {
 }
 
 #[test]
+fn a_sample_that_follows_the_tempo_keeps_its_slices_and_its_pitch() {
+    let d = dir("follow");
+    wav(&d.join("loop.wav"), hits());
+    let mut e = Engine::default();
+    e.execute("event.tempo", &json!({"bpm": 120})).unwrap();
+    let made = e.execute("sampler.create_track", &json!({"path": d.join("loop.wav"), "mode": "slice"})).unwrap();
+    let t = id(&made, "track");
+    let slices = e.execute("sampler.slice", &json!({"track": t, "by": "transients"})).unwrap()["slices"].clone();
+    let on = e.execute("sampler.follow_tempo", &json!({"track": t})).unwrap();
+    assert_eq!(on["follow_tempo"]["bpm"], 120.0, "four hits half a second apart");
+    let get = |e: &mut Engine| e.execute("sampler.get", &json!({"track": t})).unwrap();
+    assert_eq!(get(&mut e)["sample"]["source"], made["source"], "at its own tempo the sample plays as it is");
+
+    let files = e.session().sources.len();
+    e.execute("event.tempo", &json!({"bpm": 60})).unwrap();
+    let slow = get(&mut e);
+    assert_eq!((id(&slow["sample"], "frames"), &slow["slices"]), (192_000, &slices));
+    // The second hit still sounds where its slice begins, as high as before.
+    let audio = |e: &Engine, source: &Value| {
+        let all = e.session().pool.get(soundcraft_model::SourceId(source.as_u64().unwrap())).unwrap().channel(0).unwrap().to_vec();
+        let from = (slices[1].as_f64().unwrap() * all.len() as f64) as usize;
+        all[from..from + 4000].to_vec()
+    };
+    let crossings = |a: &[f32]| a.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count() as i64;
+    let (as_was, stretched) = (audio(&e, &made["source"]), audio(&e, &slow["sample"]["source"]));
+    assert!(stretched.iter().fold(0.0f32, |a, x| a.max(x.abs())) > 0.4);
+    assert!((crossings(&as_was) - crossings(&stretched)).abs() <= 3, "{} {}", crossings(&as_was), crossings(&stretched));
+
+    // Other tempos leave no files behind, and one undo step has both the tempo and the sample.
+    e.execute("event.tempo", &json!({"bpm": 90})).unwrap();
+    assert_eq!(e.session().sources.len(), files + 1);
+    e.undo();
+    assert_eq!(get(&mut e)["sample"], slow["sample"]);
+    // A preset holds the sample as it was loaded, and how it follows.
+    let preset = d.join("loop.json").to_string_lossy().into_owned();
+    e.execute("track.save_preset", &json!({"path": preset, "track": t})).unwrap();
+    let other = id(&e.execute("sampler.create_track", &json!({})).unwrap(), "track");
+    e.execute("track.load_preset", &json!({"path": preset, "tracks": [other]})).unwrap();
+    let copy = e.execute("sampler.get", &json!({"track": other})).unwrap();
+    assert_eq!((&copy["follow_tempo"]["bpm"], &copy["sample"]["frames"]), (&json!(120.0), &slow["sample"]["frames"]));
+    e.execute("track.delete", &json!({"tracks": [other]})).unwrap();
+    e.execute("sampler.follow_tempo", &json!({"track": t, "on": false})).unwrap();
+    assert_eq!((get(&mut e)["sample"]["source"].clone(), e.session().sources.len()), (made["source"].clone(), files));
+
+    // A new sample in its place does not follow, and takes the old one's audio with it.
+    e.execute("sampler.follow_tempo", &json!({"track": t, "bpm": 120})).unwrap();
+    let new = e.execute("sampler.load", &json!({"track": t, "source": made["source"]})).unwrap();
+    let now = get(&mut e);
+    assert_eq!((&now["sample"]["source"], &now["follow_tempo"], e.session().sources.len()), (&new["source"], &Value::Null, files));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
 fn a_track_preset_keeps_the_sampler_zones_and_slices() {
     let d = dir("preset");
     let file = d.join("loop.wav");

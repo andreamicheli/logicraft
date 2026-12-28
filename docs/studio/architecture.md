@@ -13,6 +13,7 @@ Interface Layout) switches between it and the Edit and Mix windows. Code: `crate
 | `ui.layout` and the `studio.*` commands | `studio/commands.rs`, `studio/cycle.rs` |
 | Control bar, display, toolbar row | `studio/control_bar.rs` |
 | Tracks: local menus, cycle strip, ruler, playhead | `studio/arrange.rs` |
+| [Clip Grid](clip-grid.md): cells, scenes, drags, its inspector section | `studio/clip_grid.rs`, `studio/clip_grid/` |
 | Track headers | `studio/track_header.rs` |
 | What the pointer does on regions: zones, drags, cursors, the tag beside the pointer | `studio/gestures.rs` |
 | The tools: names, keys, icons, and why one is disabled | `studio/tools.rs` |
@@ -20,6 +21,8 @@ Interface Layout) switches between it and the Edit and Mix windows. Code: `crate
 | Commands without parameters that keys and menus run, and those on tracks, cycle and zoom | `studio/actions.rs` |
 | The main menu bar | `studio/menus.rs` |
 | How a region is drawn | `studio/regions.rs` |
+| Warp: switch, lines on the waveforms, inspector rows ([warp.md](warp.md)) | `studio/warp.rs`, `studio/warp/points.rs` |
+| Audio Track and Audio File tabs: waveform, Warp, Tune's notes ([tune.md](tune.md)), file operations | `studio/audio_editor.rs`, `studio/audio_editor/*.rs` |
 | Inspector: the sections above and the two channel strips below | `studio/inspector.rs` |
 | Region section, track section, track icons | `studio/region_inspector.rs`, `studio/track_inspector.rs`, `studio/track_icons.rs` |
 | Draggable numbers, tri-state boxes and menus of the inspector | `studio/value.rs` |
@@ -42,9 +45,23 @@ are their own, built from the Classic mixer's slots, faders and menus; the Class
 - `track.icon {tracks?, icon|null}` — the icon a track shows.
 - `controls.get|set_value|map|unmap|reset` — the Quick Controls knobs of a track. A knob drives up to eight plugin
   parameters, each over its own range and direction. A track with no assignments of its own gets a default map built from
-  its plugins (`crates/engine/src/cmd/controls.rs`). Turning a knob does not record automation: the app records only
-  volume and send rides.
+  its plugins (`crates/engine/src/cmd/controls.rs`).
 - `studio.midifx_window {track, id, open}` and `studio.mixer_filter {all?, kind?, value?}` — view state of this layout.
+
+- `track.freeze {tracks?, value?}` — renders an audio or instrument track through trim, instrument and inserts
+  (`crates/engine/src/cmd/freeze.rs`, `io::freeze_track`). The render is an audio source of the session, recorded in the
+  track's extensions; the mixer plays it and makes no plugins for the track. Commands that would change the sound are
+  refused until it is unfrozen. Volume, pan, mute and sends stay live. The render rings on for at most 10 seconds.
+- `patch.list|get|load|save|rename|delete` — patches (`crates/engine/src/cmd/patch.rs`): a track's kind, instrument, MIDI
+  effects, inserts, sends, Quick Controls and icon. Factory patches are in `patch_factory.rs`; the user's are JSON files
+  in `patches/` of the settings folder. Loading keeps the regions and is one undo step; save, rename and delete change
+  files and are not undone. A send to a bus the session lacks makes the bus and an aux that returns it.
+
+## Automation
+
+In Touch, Latch or Write, playing records moves of volume, pan, mute, send level, pan and mute, and the parameters of
+inserts and instruments (from a plugin window or Quick Controls), one undo step per pass
+(`crates/ui-egui/src/app/auto_record.rs`). MIDI effect settings have no automation lane.
 
 ## How it behaves
 

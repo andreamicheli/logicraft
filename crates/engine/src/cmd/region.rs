@@ -42,7 +42,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Get Region Parameters",
             [],
             None,
-            "{clip?/clips?} — {regions: [{clip, kind, params?, muted, gain_db, fade_in, fade_out, loop: {on, of?, repeats, end, stopped_by}}]}; params only for MIDI regions",
+            "{clip?/clips?} — {regions: [{clip, kind, params?, muted, gain_db, fade_in, fade_out, loop: {on, of?, repeats, end, stopped_by}}]}; params only for MIDI regions and, those that quantize, audio regions with Warp on",
             always,
             get
         ),
@@ -51,7 +51,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Set Region Parameters",
             [],
             None,
-            "MIDI regions; the notes stay as they are. {clip?/clips?, grid?: \"off\"|\"1/1\"..\"1/64\", \"t\" for triplets, or ticks, swing?: 0..100, strength?: 0..100, transpose?: semitones, velocity?: -127..127, dynamics?: percent, gate?: percent, delay?: ticks, follow?: \"off\"|\"chords\"|\"bass\"|\"scale\" (the chord track)}; null resets one — {regions}",
+            "MIDI regions; the notes stay as they are. Audio regions with Warp on take grid, swing and strength, which move their transients. {clip?/clips?, grid?: \"off\"|\"1/1\"..\"1/64\", \"t\" for triplets, or ticks, swing?: 0..100, strength?: 0..100, transpose?: semitones, velocity?: -127..127, dynamics?: percent, gate?: percent, delay?: ticks, follow?: \"off\"|\"chords\"|\"bass\"|\"scale\" (the chord track)}; null resets one — {regions}",
             always,
             set
         ),
@@ -136,17 +136,28 @@ fn describe(s: &Session, track: TrackId, c: &Clip) -> Value {
         "fade_out": c.fade_out.len,
         "loop": loop_status(s, track, c),
     });
-    if kind == "midi" {
+    if kind == "midi" || takes_quantize(s, track, c) {
         let p = RegionParams::of(&c.extensions);
         let mut params = serde_json::to_value(p).unwrap_or_default();
         if let Some(grid) = params.get_mut("grid") {
             *grid = grid_name(p.grid);
+        }
+        if let Some(params) = params.as_object_mut().filter(|_| kind == "audio") {
+            params.retain(|name, _| FOR_AUDIO.contains(&name.as_str()));
         }
         if let Some(out) = out.as_object_mut() {
             out.insert("params".into(), params);
         }
     }
     out
+}
+
+/// The parameters of an audio region on a track with Warp on.
+const FOR_AUDIO: [&str; 3] = ["grid", "swing", "strength"];
+
+/// Whether `c` is an audio region that Warp can move to a grid.
+fn takes_quantize(s: &Session, track: TrackId, c: &Clip) -> bool {
+    s.track(track).and_then(crate::warp::algorithm).is_some() && crate::warp::WarpClip::of(s, c).is_some_and(|w| !w.off)
 }
 
 fn loop_status(s: &Session, track: TrackId, c: &Clip) -> Value {
@@ -224,13 +235,15 @@ fn set(e: &mut Engine, p: &Value) -> Result<Value> {
     let patch = patch(p)?;
     let targets = targets(e, SET, p)?;
     let mut changed = Vec::new();
-    for (_, id) in &targets {
+    for (track, id) in &targets {
         let Some((_, c)) = e.session().find_clip(*id) else { continue };
-        if !matches!(c.content, ClipContent::Midi { .. }) {
+        let quantizes = patch.iter().all(|(name, _)| FOR_AUDIO.contains(name)) && takes_quantize(e.session(), *track, c);
+        if !quantizes && !matches!(c.content, ClipContent::Midi { .. }) {
             return Err(bad(
                 SET,
                 format!(
-                    "“{}” is not a MIDI region, and these parameters change notes. SoundCraft can't transpose or fine-tune an audio region while it plays; \
+                    "“{}” is not a MIDI region, and these parameters change notes. An audio region takes `grid`, `swing` and `strength` when Warp is on for its \
+                     track (`warp.track`). SoundCraft can't transpose or fine-tune an audio region while it plays; \
                      `audiosuite.process` with pitch shift makes new audio. Gain, fades and mute are clip settings (`clip.gain`, `edit.fades_create`, `edit.mute_clips`)",
                     c.name
                 ),

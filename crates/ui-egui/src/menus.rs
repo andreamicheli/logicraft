@@ -38,6 +38,8 @@ pub const UI_COMMANDS: &[(&str, &str, &str, Option<&str>)] = &[
     ("studio.midifx_window", "MIDI Effect Editor", "", None),
     ("studio.mixer_filter", "Filter the Mixer Pane", "", None),
     ("studio.automation_view", "Show Automation on Every Track", "", None),
+    ("studio.audio_editor", "Audio Track Editor", "", None),
+    ("studio.warp_view", "Show Warp on the Tracks", "", None),
     ("studio.track_zoom", "Height of Every Track", "", None),
     ("studio.editor", "Open a Studio Editor", "", None),
     ("studio.cycle_move", "Move the Cycle by Its Length", "", None),
@@ -63,6 +65,9 @@ pub const UI_COMMANDS: &[(&str, &str, &str, Option<&str>)] = &[
     ("studio.list_editors", "Show or Hide the List Editors", "", None),
     ("studio.notes", "Show or Hide the Notes", "", None),
     ("studio.global_tracks", "Show or Hide the Global Tracks", "", None),
+    ("studio.clip_grid", "Show or Hide the Clip Grid", "", None),
+    ("studio.tracks_area", "Show or Hide the Tracks Area", "", None),
+    ("studio.clip_grid_style", "Look of the Clip Grid's Cells", "", None),
     ("studio.bar_back", "Back One Bar", "", None),
     ("studio.bar_forward", "Forward One Bar", "", None),
     ("studio.bars_back", "Back Eight Bars", "", None),
@@ -136,6 +141,7 @@ pub const UI_COMMANDS: &[(&str, &str, &str, Option<&str>)] = &[
     ("window.narrow_mix", "Narrow Mix", "View > Narrow Mix", Some("Cmd+Alt+M")),
     ("file.import_audio.cancel", "Cancel Import", "", None),
     ("session.open.cancel", "Cancel Opening Session", "", None),
+    ("render.cancel", "Cancel Rendering", "", None),
     ("window.session_info", "Session Info", "", None),
     ("window.audio_health", "Session Audio Health", "", None),
     ("window.about", "About SoundCraft", "", None),
@@ -1360,6 +1366,7 @@ pub fn run_ui_command(app: &mut SoundApp, id: &str, p: &Value) -> Option<Result<
             crate::import::cancel_imports(app);
             json!({"cancelled": busy})
         }
+        "render.cancel" => json!({"cancelled": crate::rendering::cancel(app)}),
         "session.open.cancel" => json!({"cancelled": crate::opening::cancel(app)}),
         "window.session_info" => toggle(&mut app.ui.show_session_info),
         "window.audio_health" => {

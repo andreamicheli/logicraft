@@ -1,0 +1,588 @@
+//! Playing the grid. A block never crosses a start, a stop or the end of a cell: the host asks
+//! [`MixEngine::grid_ahead`] how far the next block may go, and every strip then has one thing to play in it.
+//!
+//! The grid counts ticks on its own clock, which goes on when the timeline jumps back at the end of a cycle:
+//! `clock = tick of the timeline + shift`.
+
+use super::{Cell, GridAsk, GridEvent, GridEventKind, GridFeed, PlayFrom, Quantize, TrackState, find_cell, global_quantize, ticks_long};
+use crate::clips::{Ramp, render_clip_ramped};
+use crate::live_midi::LiveNotes;
+use crate::midi::ctrl_message;
+use crate::region::{Rtp, Shape};
+use crate::strip::{Block, HELD_NOTES, Strip};
+use crate::{ClipContent, CtrlKind, MixEngine, Plugin, Samples, Session, Track, TrackId};
+use soundcraft_model::ClipId;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// How long what a start or stop cuts off fades, in seconds.
+const FADE_SECONDS: f64 = 0.004;
+/// Blocks a launch waits for its cell: the session that has it may still be on its way.
+const PATIENCE: usize = 400;
+/// Cells a track knows the last stop of.
+const STOPS: usize = 16;
+const NOT_HELD: i64 = i64::MIN;
+
+/// A cell that plays.
+#[derive(Debug, Clone, Copy)]
+struct Voice {
+    id: ClipId,
+    cell: Cell,
+    /// The clock when this round of it began.
+    began: i64,
+    /// Where in the clip the block starts, in samples.
+    at: Samples,
+    level: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Next {
+    Cell(ClipId),
+    Silence,
+    Regions,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Queued {
+    next: Next,
+    quantize: Quantize,
+    /// On the clock. Worked out when the transport runs.
+    at: Option<i64>,
+}
+
+/// What a strip knows of the grid.
+#[derive(Debug)]
+pub(crate) struct StripGrid {
+    cells: bool,
+    voice: Option<Voice>,
+    /// The cell before, fading out.
+    tail: Option<Voice>,
+    /// How loud the regions are: they fade when the cells take over.
+    regions: f32,
+    queued: Option<Queued>,
+    /// The tick the cell that waits is taken to have begun at.
+    join: Option<i64>,
+    /// Something else plays from this block on.
+    turn: bool,
+    /// The cell starts over in this block.
+    round: bool,
+    shift: i64,
+    /// The ticks of the block, on the clock.
+    from: i64,
+    to: i64,
+    /// When the notes of the cell that sound end, by pitch.
+    offs: [i64; 128],
+    pedal: bool,
+    stops: [(ClipId, i64); STOPS],
+    next_stop: usize,
+}
+
+impl StripGrid {
+    pub(crate) fn new() -> Self {
+        StripGrid {
+            cells: false,
+            voice: None,
+            tail: None,
+            regions: 1.0,
+            queued: None,
+            join: None,
+            turn: false,
+            round: false,
+            shift: 0,
+            from: 0,
+            to: 0,
+            offs: [NOT_HELD; 128],
+            pedal: false,
+            stops: [(ClipId(0), 0); STOPS],
+            next_stop: 0,
+        }
+    }
+
+    /// The track plays its cells and not its regions.
+    pub(crate) fn cells(&self) -> bool {
+        self.cells
+    }
+
+    /// A cell plays, which a jump of the timeline doesn't stop.
+    pub(crate) fn goes_on(&self) -> bool {
+        self.voice.is_some()
+    }
+
+    /// The audio of the track is not just its regions.
+    pub(crate) fn mixes(&self) -> bool {
+        self.cells || self.regions < 1.0 || self.tail.is_some()
+    }
+
+    /// What played before has to be let go of. The controllers are those of the cell again, too.
+    pub(crate) fn start_over(&mut self) {
+        self.turn = true;
+    }
+
+    pub(crate) fn turns(&self) -> bool {
+        self.turn
+    }
+
+    fn step(&mut self, frames: usize, fade: f32) {
+        let by = frames as f32 / fade;
+        let on = i64::try_from(frames).unwrap_or(0);
+        if let Some(v) = &mut self.voice {
+            v.at = v.at.saturating_add(on);
+            v.level = (v.level + by).min(1.0);
+        }
+        if let Some(v) = &mut self.tail {
+            v.at = v.at.saturating_add(on);
+            v.level -= by;
+        }
+        self.tail = self.tail.filter(|v| v.level > 0.0);
+        self.regions = (self.regions + if self.cells { -by } else { by }).clamp(0.0, 1.0);
+        (self.turn, self.round) = (false, false);
+    }
+
+    fn remember_stop(&mut self, v: &Voice) {
+        let into = self.from.saturating_sub(v.began).rem_euclid(v.cell.length.max(1));
+        let known = self.stops.iter().position(|(id, _)| *id == v.id).unwrap_or_else(|| {
+            self.next_stop = (self.next_stop + 1) % STOPS;
+            self.next_stop
+        });
+        if let Some(stop) = self.stops.get_mut(known) {
+            *stop = (v.id, into);
+        }
+    }
+
+    /// Stopped: what played waits to go on with the transport.
+    fn halt(&mut self) -> bool {
+        let played = self.voice.take();
+        if let Some(v) = played
+            && self.queued.is_none()
+        {
+            self.queued = Some(Queued { next: Next::Cell(v.id), quantize: Quantize::Global, at: None });
+        }
+        if let Some(q) = &mut self.queued {
+            q.at = None;
+        }
+        self.tail = None;
+        self.regions = if self.cells { 0.0 } else { 1.0 };
+        self.offs = [NOT_HELD; 128];
+        self.pedal = false;
+        self.turn = true;
+        played.is_some()
+    }
+}
+
+/// The grid of a [`MixEngine`].
+#[derive(Default)]
+pub(crate) struct GridPlayer {
+    feed: Option<Arc<GridFeed>>,
+    /// Something was asked for once: until then a block costs nothing.
+    used: bool,
+    shift: i64,
+    /// The clock at the end of the last block.
+    to: i64,
+    /// Where the last block ended, `None` when the transport starts anew.
+    end: Option<Samples>,
+    frames: usize,
+    waited: usize,
+}
+
+/// The first tick of the timeline that falls on `at` or later.
+fn tick_at(s: &Session, at: Samples) -> i64 {
+    let sample = |tick| s.tempo.tick_to_samples(tick, s.sample_rate);
+    let near = s.tempo.samples_to_ticks(at, s.sample_rate);
+    // More than one tick a sample only happens at tempos nobody plays.
+    let mut tick = near.saturating_sub(4);
+    while sample(tick) < at && tick < near.saturating_add(4) {
+        tick = tick.saturating_add(1);
+    }
+    tick
+}
+
+impl GridPlayer {
+    pub(crate) fn restart(&mut self, strips: &mut HashMap<TrackId, Strip>) {
+        if !self.used {
+            return;
+        }
+        for (id, strip) in strips.iter_mut() {
+            if strip.grid.halt()
+                && let (Some(feed), Some(at)) = (&self.feed, self.end)
+            {
+                feed.say(GridEvent { track: *id, at, kind: GridEventKind::Stop });
+            }
+        }
+        self.end = None;
+        self.frames = 0;
+    }
+
+    fn take(&mut self, strips: &mut HashMap<TrackId, Strip>, s: &Session, playing: bool) {
+        let Some(feed) = &self.feed else { return };
+        while let Some(ask) = feed.next_ask() {
+            let cell = |id| s.track(ask.track()).and_then(|t| find_cell(t, id)).map(|(_, cell)| cell);
+            let strip = strips.get_mut(&ask.track());
+            let ready = strip.is_some() && !matches!(ask, GridAsk::Launch { cell: id, .. } | GridAsk::Join { cell: id, .. } if cell(id).is_none());
+            if !ready && self.waited < PATIENCE {
+                self.waited += 1;
+                return;
+            }
+            self.waited = 0;
+            feed.taken();
+            let Some(strip) = strip.filter(|_| ready) else { continue };
+            self.used = true;
+            let g = &mut strip.grid;
+            let own = |id| cell(id).map_or(Quantize::Global, |c| c.quantize);
+            let current = g.voice.map_or(Quantize::Global, |v| own(v.id));
+            let queue = |next, quantize| Some(Queued { next, quantize, at: None });
+            g.join = None;
+            match ask {
+                GridAsk::Join { cell: id, began, .. } => {
+                    g.queued = queue(Next::Cell(id), Quantize::Off);
+                    g.join = Some(began);
+                }
+                GridAsk::Launch { cell: id, quantize, .. } => {
+                    g.queued = queue(Next::Cell(id), if quantize == Quantize::Global { own(id) } else { quantize });
+                }
+                GridAsk::Cancel { .. } => g.queued = None,
+                GridAsk::Stop { quantize, .. } => {
+                    let quantize = if quantize == Quantize::Global { current } else { quantize };
+                    g.queued = if g.voice.is_some() { queue(Next::Silence, quantize) } else { None };
+                }
+                GridAsk::Regions { quantize, .. } => {
+                    g.queued = if g.cells { queue(Next::Regions, quantize) } else { None };
+                }
+                GridAsk::Cells { quantize, .. } if !g.cells => g.queued = queue(Next::Silence, quantize),
+                GridAsk::Cells { .. } => {}
+            }
+            // Nothing to wait for while stopped.
+            if !playing && let Some(Queued { next: next @ (Next::Silence | Next::Regions), .. }) = g.queued {
+                g.queued = None;
+                g.cells = next == Next::Silence;
+                g.regions = if g.cells { 0.0 } else { 1.0 };
+                g.turn = true;
+            }
+        }
+    }
+
+    /// Brings every strip to `pos`, and gives how many of the `n` frames from there on the next block may have.
+    pub(crate) fn ahead(&mut self, strips: &mut HashMap<TrackId, Strip>, s: &Session, pos: Samples, n: usize, playing: bool) -> usize {
+        if self.feed.is_none() && !self.used {
+            return n;
+        }
+        let fade = (s.sample_rate.as_f64() * FADE_SECONDS).max(1.0) as f32;
+        let played = std::mem::take(&mut self.frames);
+        if played > 0 {
+            strips.values_mut().for_each(|strip| strip.grid.step(played, fade));
+        }
+        self.take(strips, s, playing);
+        if !self.used || !playing {
+            self.tell(strips, s);
+            return n;
+        }
+        let here = tick_at(s, pos);
+        match self.end {
+            Some(end) if end == pos => {}
+            Some(end) if strips.values().any(|strip| strip.grid.goes_on()) => {
+                // The end of a cycle: the cells keep their beat, and a performance goes on where the timeline does.
+                self.shift = self.to.saturating_sub(here);
+                self.say_jump(strips, end, pos);
+            }
+            _ => {
+                self.shift = 0;
+                strips.values_mut().filter_map(|strip| strip.grid.queued.as_mut()).for_each(|q| q.at = None);
+            }
+        }
+        let from = here.saturating_add(self.shift);
+        let mut next: Option<i64> = None;
+        for (id, strip) in strips.iter_mut() {
+            strip.grid.from = from;
+            strip.grid.shift = self.shift;
+            self.bring(s, *id, strip, pos, here);
+            let g = &strip.grid;
+            let ends = g.voice.map(|v| v.began.saturating_add(v.cell.length));
+            for at in ends.into_iter().chain(g.queued.and_then(|q| q.at)) {
+                next = Some(next.map_or(at, |n| n.min(at)));
+            }
+        }
+        let limit = next.map(|at| s.tempo.tick_to_samples(at.saturating_sub(self.shift), s.sample_rate).saturating_sub(pos).max(1));
+        let n = limit.and_then(|l| usize::try_from(l).ok()).map_or(n, |l| l.min(n)).max(1);
+        let end = pos.saturating_add(i64::try_from(n).unwrap_or(0));
+        self.to = tick_at(s, end).saturating_add(self.shift);
+        strips.values_mut().for_each(|strip| strip.grid.to = self.to);
+        self.end = Some(end);
+        self.frames = n;
+        self.tell(strips, s);
+        n
+    }
+
+    /// What starts and stops on `strip` at the start of the block, which is at `here`.
+    fn bring(&self, s: &Session, id: TrackId, strip: &mut Strip, pos: Samples, here: i64) {
+        let Some(t) = s.track(id) else { return };
+        let say = |kind| {
+            if let Some(feed) = &self.feed {
+                feed.say(GridEvent { track: id, at: pos, kind });
+            }
+        };
+        let g = &mut strip.grid;
+        // The cell may have been edited, or be gone.
+        if let Some(v) = &mut g.voice {
+            match find_cell(t, v.id) {
+                Some((_, cell)) => v.cell = cell,
+                None => {
+                    g.voice = None;
+                    g.turn = true;
+                    say(GridEventKind::Stop);
+                }
+            }
+        }
+        if let Some(q) = &mut g.queued {
+            let quantize = if q.quantize == Quantize::Global { global_quantize(s) } else { q.quantize };
+            let bar = s.tempo.meter_at_tick(here).ticks_per_bar().max(1);
+            let bars = self.shift.saturating_add(bar / 2).div_euclid(bar);
+            let at = *q.at.get_or_insert_with(|| quantize.line(s, here, bars).saturating_add(self.shift));
+            if at <= g.from {
+                let next = q.next;
+                g.queued = None;
+                match next {
+                    Next::Cell(cell) => {
+                        if let Some((clip, cell)) = find_cell(t, cell) {
+                            say(GridEventKind::Start { cell: clip.id, into: start(s, g, clip.id, cell, here) });
+                        }
+                    }
+                    Next::Silence => {
+                        g.end_voice();
+                        g.cells = true;
+                        say(GridEventKind::Stop);
+                    }
+                    Next::Regions => {
+                        g.end_voice();
+                        g.cells = false;
+                        strip.chase = true;
+                        say(GridEventKind::Regions);
+                    }
+                }
+            }
+        }
+        let g = &mut strip.grid;
+        let Some(v) = &mut g.voice else { return };
+        let past = g.from.saturating_sub(v.began);
+        if past >= v.cell.length {
+            if v.cell.looped {
+                v.began = g.from.saturating_sub(past.rem_euclid(v.cell.length.max(1)));
+                v.at = ticks_long(s, here, v.cell.start);
+                g.round = true;
+            } else {
+                g.end_voice();
+                say(GridEventKind::Stop);
+            }
+        }
+    }
+
+    fn say_jump(&self, strips: &HashMap<TrackId, Strip>, end: Samples, pos: Samples) {
+        let Some(feed) = &self.feed else { return };
+        for (id, strip) in strips {
+            if let Some(v) = strip.grid.voice {
+                feed.say(GridEvent { track: *id, at: end, kind: GridEventKind::Stop });
+                feed.say(GridEvent { track: *id, at: pos, kind: GridEventKind::Start { cell: v.id, into: self.to.saturating_sub(v.began) } });
+            }
+        }
+    }
+
+    fn tell(&self, strips: &HashMap<TrackId, Strip>, s: &Session) {
+        let Some(feed) = &self.feed else { return };
+        for (i, t) in s.tracks.iter().enumerate() {
+            let state = strips.get(&t.id).map_or(TrackState::default(), |strip| {
+                let g = &strip.grid;
+                let next = g.queued.map(|q| q.next);
+                TrackState {
+                    cells: g.cells,
+                    playing: g.voice.map(|v| v.id),
+                    into: g.voice.map_or(0, |v| g.from.saturating_sub(v.began)),
+                    queued: next.and_then(|n| if let Next::Cell(id) = n { Some(id) } else { None }),
+                    stopping: g.voice.is_some() && matches!(next, Some(Next::Silence | Next::Regions)),
+                    switching: next == Some(Next::Regions) || next == Some(Next::Silence) && !g.cells,
+                }
+            });
+            feed.tell(i, t.id, state);
+        }
+        feed.tell_tracks(s.tracks.len());
+    }
+}
+
+impl StripGrid {
+    /// The cell stops: it fades out, or its notes end.
+    fn end_voice(&mut self) {
+        if let Some(v) = self.voice.take() {
+            self.remember_stop(&v);
+            self.tail = Some(v);
+        }
+        self.turn = true;
+    }
+}
+
+/// Starts `cell` at `here` on the timeline, and gives how far in.
+fn start(s: &Session, g: &mut StripGrid, id: ClipId, cell: Cell, here: i64) -> i64 {
+    let into = match cell.from {
+        _ if g.join.is_some() => g.join.take().map_or(0, |began| here.saturating_sub(began)),
+        PlayFrom::Start => 0,
+        PlayFrom::StopPosition => g.stops.iter().find(|(stopped, _)| *stopped == id).map_or(0, |(_, into)| *into),
+        PlayFrom::PlayingPosition => g.voice.map_or(0, |v| g.from.saturating_sub(v.began)),
+    };
+    let into = into.rem_euclid(cell.length.max(1));
+    g.end_voice();
+    g.cells = true;
+    let at = ticks_long(s, here, cell.start.saturating_add(into));
+    g.voice = Some(Voice { id, cell, began: g.from.saturating_sub(into), at, level: if at == 0 { 1.0 } else { 0.0 } });
+    into
+}
+
+/// Mixes the cells of an audio track into the strip, which holds its regions already.
+pub(crate) fn mix_audio(s: &Session, t: &Track, strip: &mut Strip, blk: Block) {
+    let g = &strip.grid;
+    let step = (1.0 / (s.sample_rate.as_f64() * FADE_SECONDS).max(1.0)) as f32;
+    let regions = Ramp { from: g.regions, step: if g.cells { -step } else { step } };
+    if g.cells || g.regions < 1.0 {
+        for c in &mut strip.buf {
+            c.iter_mut().take(blk.frames).enumerate().for_each(|(i, x)| *x *= regions.at(i));
+        }
+    }
+    let voices = g.tail.map(|v| (v, -step)).into_iter().chain(g.voice.map(|v| (v, step)));
+    for (v, step) in voices {
+        if let Some((clip, _)) = find_cell(t, v.id).filter(|(clip, _)| !clip.muted) {
+            let ramp = Ramp { from: v.level, step };
+            render_clip_ramped(s, clip, clip.start.saturating_add(v.at), blk.frames, &mut strip.buf, ramp);
+        }
+    }
+}
+
+/// The clips of an audio track whose cell comes next or starts over soon: their audio is read ahead.
+pub(crate) fn hint(s: &Session, t: &Track, g: &StripGrid) {
+    let queued = g.queued.and_then(|q| if let Next::Cell(id) = q.next { Some(id) } else { None });
+    let again =
+        g.voice.filter(|v| v.cell.looped && v.began.saturating_add(v.cell.length).saturating_sub(g.from) < soundcraft_time::TICKS_PER_QUARTER);
+    for id in queued.into_iter().chain(again.map(|v| v.id)) {
+        if let Some((clip, _)) = find_cell(t, id) {
+            crate::stream::hint_upcoming(s, clip);
+        }
+    }
+}
+
+/// The notes of a track's cells in a block.
+pub(crate) struct CellBlock<'a> {
+    pub(crate) s: &'a Session,
+    pub(crate) t: &'a Track,
+    pub(crate) pos: Samples,
+    pub(crate) frames: usize,
+    pub(crate) grid: &'a mut StripGrid,
+}
+
+impl CellBlock<'_> {
+    /// The frame of the block a tick of the clock falls on.
+    fn frame(&self, clock: i64) -> usize {
+        let at = self.s.tempo.tick_to_samples(clock.saturating_sub(self.grid.shift), self.s.sample_rate).saturating_sub(self.pos);
+        usize::try_from(at).unwrap_or(0).min(self.frames.saturating_sub(1))
+    }
+
+    /// Sends the notes and controllers to `out`. On the instrument itself, `hand` has the notes that sound on it, and what
+    /// is played on it by hand: a pitch still held there does not end with the cell's note.
+    pub(crate) fn play(&mut self, out: &mut dyn Plugin, mut hand: Option<(&mut Vec<u8>, &mut LiveNotes)>) {
+        // What sounds may be of the regions.
+        let sounding: [bool; 128] = std::array::from_fn(|p| hand.as_ref().is_some_and(|(held, _)| held.iter().any(|h| usize::from(*h) == p)));
+        let mut end = |out: &mut dyn Plugin, at: usize, pitch: u8| {
+            if let Some((held, live)) = &mut hand {
+                held.retain(|p| *p != pitch);
+                if live.holds(pitch) {
+                    live.clip_off_held_back(pitch, at);
+                    return;
+                }
+            }
+            out.note_off(at, pitch);
+        };
+        let turn = std::mem::take(&mut self.grid.turn);
+        if turn {
+            for ((pitch, off), sounds) in (0..128u8).zip(&mut self.grid.offs).zip(sounding) {
+                if std::mem::replace(off, NOT_HELD) != NOT_HELD || sounds {
+                    end(out, 0, pitch);
+                }
+            }
+        }
+        for pitch in 0..128u8 {
+            let off = self.grid.offs.get(usize::from(pitch)).copied().unwrap_or(NOT_HELD);
+            if off != NOT_HELD && off < self.grid.to {
+                end(out, self.frame(off), pitch);
+                if let Some(off) = self.grid.offs.get_mut(usize::from(pitch)) {
+                    *off = NOT_HELD;
+                }
+            }
+        }
+        if (turn || self.grid.round) && std::mem::take(&mut self.grid.pedal) {
+            out.midi(0, [0xB0, 64, 0]);
+        }
+        let Some(v) = self.grid.voice else { return };
+        let Some((clip, cell)) = find_cell(self.t, v.id).filter(|(c, _)| !c.muted) else { return };
+        let ClipContent::Midi { sequence } = &clip.content else { return };
+        let shape = Shape::new(self.s, clip, Rtp::of(self.s, self.t.id));
+        // From the clock to ticks of the clip.
+        let into_clip = cell.start.saturating_sub(v.began);
+        let from = self.grid.from.saturating_add(into_clip);
+        let last = cell.start.saturating_add(cell.length);
+        let to = self.grid.to.saturating_add(into_clip).min(last);
+        if turn {
+            out.midi(0, [0xB0, 121, 0]);
+            for c in sequence.ctrls.iter().filter(|c| c.tick >= 0 && shape.tick(c.tick) < from && !matches!(c.kind, CtrlKind::PolyPressure(_))) {
+                // In order of time, so the last value stays.
+                self.control(out, 0, c, &shape);
+            }
+        }
+        for c in sequence.ctrls.iter().filter(|c| c.tick >= 0 && (from..to).contains(&shape.tick(c.tick))) {
+            self.control(out, self.frame(shape.tick(c.tick).saturating_sub(into_clip)), c, &shape);
+        }
+        for n in &sequence.notes {
+            let n = shape.note(n);
+            if n.start < from || n.start >= to {
+                continue;
+            }
+            let on = self.frame(n.start.saturating_sub(into_clip));
+            let off = n.start.saturating_add(n.length.max(1)).min(last).saturating_sub(into_clip);
+            let Some(sounding) = self.grid.offs.get(usize::from(n.pitch)) else { continue };
+            if *sounding != NOT_HELD {
+                end(out, on, n.pitch);
+            }
+            out.note_on(on, n.pitch, n.velocity);
+            // One that is over on the sample it began ends with the next block.
+            let ends = off < self.grid.to && self.frame(off) > on;
+            if ends {
+                end(out, self.frame(off), n.pitch);
+            }
+            if let Some(sounding) = self.grid.offs.get_mut(usize::from(n.pitch)) {
+                *sounding = if ends { NOT_HELD } else { off };
+            }
+        }
+        if let Some((held, _)) = hand {
+            held.clear();
+            held.extend((0..128u8).zip(&self.grid.offs).filter(|(_, off)| **off != NOT_HELD).map(|(pitch, _)| pitch).take(HELD_NOTES));
+        }
+    }
+
+    fn control(&mut self, out: &mut dyn Plugin, at: usize, c: &soundcraft_midi::CtrlEvent, shape: &Shape<'_>) {
+        if matches!(c.kind, CtrlKind::Cc(64)) {
+            self.grid.pedal = c.value >= 64;
+        }
+        out.midi(at, ctrl_message(c.kind, c.value, |key| shape.key(key)));
+    }
+}
+
+impl MixEngine {
+    /// Plays the grid as `feed` asks, and tells there what it does. Gives back the feed from before.
+    pub fn set_grid(&mut self, feed: Arc<GridFeed>) -> Option<Arc<GridFeed>> {
+        feed.attach(true);
+        self.grid.feed.replace(feed)
+    }
+
+    /// Goes on with the feed of `old`. What plays there stops.
+    pub fn take_grid(&mut self, old: &mut MixEngine) {
+        self.grid.feed = old.grid.feed.take();
+    }
+
+    /// How many of the `n` frames from `pos` the next block may have, so that nothing in the grid changes within it.
+    /// To be asked right before [`MixEngine::render`], with whether the transport runs.
+    pub fn grid_ahead(&mut self, s: &Session, pos: Samples, n: usize, playing: bool) -> usize {
+        self.grid.ahead(&mut self.strips, s, pos, n, playing)
+    }
+}

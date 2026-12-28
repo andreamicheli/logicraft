@@ -45,7 +45,7 @@ fn percent(v: f64) -> String {
 }
 
 /// A command for a value being edited: drags merge into one undo step.
-fn edit(app: &mut SoundApp, step: &str, change: &Change, cmd: impl Fn(f64) -> Vec<(&'static str, Value)>) {
+pub(super) fn edit(app: &mut SoundApp, step: &str, change: &Change, cmd: impl Fn(f64) -> Vec<(&'static str, Value)>) {
     let v = match change {
         Change::Live(v) | Change::Set(v) => *v,
         Change::Done => return app.engine.end_merge(),
@@ -61,17 +61,17 @@ fn edit(app: &mut SoundApp, step: &str, change: &Change, cmd: impl Fn(f64) -> Ve
     }
 }
 
-/// One MIDI region parameter as a row.
-fn param(app: &mut SoundApp, ui: &mut Ui, midi: &[&Clip], name: &str, key: &'static str, spec: &Spec<'_>) {
-    let ids: Vec<u64> = midi.iter().map(|c| c.id.0).collect();
-    let now = common(midi.iter().map(|c| {
+/// One region parameter as a row.
+fn param(app: &mut SoundApp, ui: &mut Ui, clips: &[&Clip], name: &str, key: &'static str, spec: &Spec<'_>) {
+    let ids: Vec<u64> = clips.iter().map(|c| c.id.0).collect();
+    let now = common(clips.iter().map(|c| {
         let mut p = RegionParams::of(&c.extensions);
         p.slot(key).map_or(0, |v| *v)
     }));
     field(ui, name, |ui| {
         let w = ui.available_width();
         let spoken = crate::localized_format!("Region {name}", name = name);
-        if let Some(change) = value::drag_value(ui, egui::Id::unique(("region", key)), &spoken, now.map(|v| v as f64), w, spec) {
+        if let Some(change) = value::drag_value(ui, ui.scope_id().with(("region", key)), &spoken, now.map(|v| v as f64), w, spec) {
             edit(app, &format!("studio_region_{key}"), &change, |v| vec![("region.set_params", json!({"clips": ids, key: v as i64}))]);
         }
     });
@@ -197,10 +197,11 @@ pub(super) fn palette_grid(ui: &mut Ui) -> Option<[u8; 3]> {
     picked
 }
 
-fn midi_rows(app: &mut SoundApp, ui: &mut Ui, midi: &[&Clip]) {
+/// Quantize with its swing and strength, for regions that take it: MIDI, and audio with Warp on.
+pub(super) fn quantize_rows(app: &mut SoundApp, ui: &mut Ui, clips: &[&Clip]) {
     let text = crate::localization::text;
-    let ids: Vec<u64> = midi.iter().map(|c| c.id.0).collect();
-    let grid = common(midi.iter().map(|c| RegionParams::of(&c.extensions).grid));
+    let ids: Vec<u64> = clips.iter().map(|c| c.id.0).collect();
+    let grid = common(clips.iter().map(|c| RegionParams::of(&c.extensions).grid));
     // A grid with no name (set in ticks by a script) shows as ticks.
     let custom = grid.filter(|g| !GRIDS.iter().any(|(_, t)| t == g)).map(|g| crate::localized_format!("{n} ticks", n = g));
     let mut items: Vec<(&str, String)> =
@@ -213,7 +214,7 @@ fn midi_rows(app: &mut SoundApp, ui: &mut Ui, midi: &[&Clip]) {
     let mut more = ui.ctx().data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
     field(ui, text("Quantize"), |ui| {
         let w = ui.available_width();
-        if let Some(picked) = value::choose(ui, egui::Id::unique("region_grid"), text("Quantize"), current, &items, w)
+        if let Some(picked) = value::choose(ui, ui.scope_id().with("region_grid"), text("Quantize"), current, &items, w)
             && picked != "custom"
         {
             let _ = app.run("region.set_params", json!({"clips": ids, "grid": picked}));
@@ -229,10 +230,14 @@ fn midi_rows(app: &mut SoundApp, ui: &mut Ui, midi: &[&Clip]) {
     });
     if more {
         let spec = Spec { min: 0.0, max: 100.0, default: 0.0, per_point: 0.5, step: 1.0, show: &percent };
-        param(app, ui, midi, text("Swing"), "swing", &spec);
+        param(app, ui, clips, text("Swing"), "swing", &spec);
         let spec = Spec { min: 0.0, max: 100.0, default: 100.0, per_point: 0.5, step: 1.0, show: &percent };
-        param(app, ui, midi, text("Strength"), "strength", &spec);
+        param(app, ui, clips, text("Strength"), "strength", &spec);
     }
+}
+
+fn midi_rows(app: &mut SoundApp, ui: &mut Ui, midi: &[&Clip]) {
+    let text = crate::localization::text;
     let spec = Spec { min: -96.0, max: 96.0, default: 0.0, per_point: 0.2, step: 1.0, show: &signed };
     param(app, ui, midi, text("Transpose"), "transpose", &spec);
     let spec = Spec { min: -127.0, max: 127.0, default: 0.0, per_point: 0.5, step: 1.0, show: &signed };
@@ -243,6 +248,7 @@ fn midi_rows(app: &mut SoundApp, ui: &mut Ui, midi: &[&Clip]) {
     param(app, ui, midi, text("Gate Time"), "gate", &spec);
     let spec = Spec { min: -9600.0, max: 9600.0, default: 0.0, per_point: 2.0, step: 1.0, show: &signed };
     param(app, ui, midi, text("Delay"), "delay", &spec);
+    let ids: Vec<u64> = midi.iter().map(|c| c.id.0).collect();
     follow_row(app, ui, midi, &ids);
 }
 
@@ -283,27 +289,37 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, s: &Session) {
             }
         });
         let looped = |c: &Clip| c.extensions.contains_key("region.loop") || c.extensions.contains_key("region.loop_of") || c.loop_id.is_some();
-        field(ui, text("Loop"), |ui| {
-            if let Some(on) = value::tri_check(ui, egui::Id::unique("region_loop"), text("Loop region"), "", common(clips.iter().map(|c| looped(c))))
-            {
-                // Loops made by the classic Clip > Loop command are taken off by the command that made them.
-                let classic: Vec<u64> = clips.iter().filter(|c| c.loop_id.is_some()).map(|c| c.id.0).collect();
-                let made = if !on && !classic.is_empty() {
-                    app.run("clip.unloop", json!({"clips": classic}))
-                } else {
-                    app.run("region.loop", json!({"clips": ids, "on": on}))
-                };
-                match made {
-                    Ok(v) if on && v["regions"].as_array().is_some_and(|r| r.iter().all(|r| r["repeats"] == 0)) => {
-                        app.ui.say(text("Nothing to loop up to: another region follows, or the session ends here").to_owned());
+        // A cell has a section of its own for how it plays.
+        let cell = clips.iter().any(|c| c.extensions.contains_key(soundcraft_model::GRID_CELL_KEY));
+        if !cell {
+            field(ui, text("Loop"), |ui| {
+                if let Some(on) =
+                    value::tri_check(ui, egui::Id::unique("region_loop"), text("Loop region"), "", common(clips.iter().map(|c| looped(c))))
+                {
+                    // Loops made by the classic Clip > Loop command are taken off by the command that made them.
+                    let classic: Vec<u64> = clips.iter().filter(|c| c.loop_id.is_some()).map(|c| c.id.0).collect();
+                    let made = if !on && !classic.is_empty() {
+                        app.run("clip.unloop", json!({"clips": classic}))
+                    } else {
+                        app.run("region.loop", json!({"clips": ids, "on": on}))
+                    };
+                    match made {
+                        Ok(v) if on && v["regions"].as_array().is_some_and(|r| r.iter().all(|r| r["repeats"] == 0)) => {
+                            app.ui.say(text("Nothing to loop up to: another region follows, or the session ends here").to_owned());
+                        }
+                        Ok(_) => {}
+                        Err(e) => app.ui.say(e),
                     }
-                    Ok(_) => {}
-                    Err(e) => app.ui.say(e),
                 }
-            }
-        });
+            });
+        }
         let midi: Vec<&Clip> = clips.iter().copied().filter(|c| matches!(c.content, ClipContent::Midi { .. })).collect();
         let audio: Vec<&Clip> = clips.iter().copied().filter(|c| c.is_audio()).collect();
+        super::warp::follow_row(app, ui, &audio);
+        let quantized: Vec<&Clip> = clips.iter().copied().filter(|c| midi.iter().any(|m| m.id == c.id) || super::warp::follows(s, c)).collect();
+        if !quantized.is_empty() {
+            quantize_rows(app, ui, &quantized);
+        }
         if !midi.is_empty() {
             midi_rows(app, ui, &midi);
         }
@@ -321,7 +337,9 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, s: &Session) {
             fade(app, ui, s, &audio, false);
         }
         colour(app, ui, s, &clips);
-        if let [clip] = clips.as_slice() {
+        if let [clip] = clips.as_slice()
+            && !cell
+        {
             field(ui, text("Position"), |ui| shown(ui, s.format_position(clip.start, s.edit.main_counter)));
             field(ui, text("End"), |ui| shown(ui, s.format_position(clip.end(), s.edit.main_counter)));
         }

@@ -55,7 +55,7 @@ impl SampleSource for Programmed {
 pub(crate) fn source(t: &Track, want: &Insert, s: &Session, audio: &Arc<SourceAudio>) -> Arc<dyn SampleSource> {
     let main = PoolSample(Arc::clone(audio));
     let program = if want.plugin == SAMPLER { SamplerProgram::of(&t.extensions) } else { SamplerProgram::default() };
-    if program.is_empty() {
+    if program.zones.is_empty() && program.slices.is_empty() {
         return Arc::new(main);
     }
     let zones = program

@@ -22,10 +22,18 @@ prepares samples, zones and slices off the audio thread and hands them over whol
 - **Map** (zones) takes over from the main sample: each zone has its keys, velocities, root,
   tuning, gain, pan, start, end, loop, reverse, one-shot and choke group.
 
+## Following the tempo
+
+**Follow Tempo** stretches the main sample, for Classic, One Shot and Slice, from its own tempo to
+the session's, at the same pitch, with Warp's algorithms (`crates/engine/src/warp/samplers.rs`).
+Slices, loops, start and end are fractions of the sample, so they stay at the same sound. The
+stretched audio is a file of the session, made anew in the undo step of each edit that needs it;
+the audio thread only plays it. Without `bpm` the sample's tempo is a guess from its length.
+
 ## Commands
 
 `sampler.create_track`, `load`, `get`, `set`, `add_zone`, `set_zone`, `remove_zone`, `slice`,
-`slices_to_region` and `auto_map`. Each change is one undo step. Their parameters are listed by
+`slices_to_region`, `follow_tempo` and `auto_map`. Each change is one undo step. Their parameters are listed by
 `engine.commands`.
 
 ```sh
@@ -44,6 +52,6 @@ dropped above the zone ask: one track each, or one sampler track with a key per 
 
 ## Not supported
 
-- Slices do not follow the tempo by time-stretching. `slices_to_region` with `bars` moves the
-  notes to fit the session tempo; the audio keeps its own speed.
+- Zones do not follow the tempo, and a sample that follows it takes one tempo: the one at the
+  start of the session. Later tempo changes do not reach it.
 - Several files cannot be dropped on the map at once; use **Map a Folder…** or `sampler.auto_map`.

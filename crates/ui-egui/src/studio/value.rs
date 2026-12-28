@@ -167,7 +167,7 @@ pub(super) fn tri_check(ui: &mut Ui, id: egui::Id, name: &str, caption: &str, on
     let p = ui.painter();
     let filled = on != Some(false);
     let fill = if filled { t.accent } else { t.slot_bg };
-    p.rect(b, 3.0, fill, Stroke::new(1.0, if resp.hovered() { t.text_dim } else { t.button_border }), StrokeKind::Inside);
+    p.rect(b, 3.0, fill, Stroke::new(1.0, if resp.hovered() { t.text } else { t.text_dim }), StrokeKind::Inside);
     let ink = Stroke::new(1.8, t.ink_on(t.accent));
     match on {
         Some(true) => {

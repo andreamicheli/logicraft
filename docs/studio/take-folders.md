@@ -64,6 +64,7 @@ soundcraft-cli run --demo --cmd 'take.preferences={"audio":"folder"}' --cmd 'tak
 
 - A folder comped from several regions cannot loop live. Dragging its loop corner repeats it as
   independent copies.
+- Warp and Tune leave the regions of a folder alone; flatten it to use them.
 - Video regions, and locked regions, cannot be packed into a folder.
 - Take lanes and comping are drawn in the Studio layout only. The other layout shows the comp as
   regions.

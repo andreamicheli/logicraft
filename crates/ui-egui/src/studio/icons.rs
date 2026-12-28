@@ -29,6 +29,13 @@ pub(super) enum Icon {
     Sum,
     Folder,
     Film,
+    Warp,
+    ClipGrid,
+    TracksArea,
+    Disc,
+    ToTracks,
+    Play,
+    Stop,
 }
 
 /// The icon a track shows until it can have one of its own.
@@ -57,6 +64,17 @@ pub(super) fn draw(painter: &Painter, r: Rect, icon: Icon, c: Color32) {
         painter.rect_filled(Rect::from_min_max(a, b), 1.0, c);
     };
     match icon {
+        Icon::Warp => {
+            // A wave that gets wider, between two markers.
+            let pts = (0..=40).map(|i| {
+                let x = i as f32 / 40.0;
+                at(0.16 + 0.68 * x, 0.56 - 0.2 * (std::f32::consts::TAU * 2.0 * x.powf(1.7)).sin())
+            });
+            painter.add(Shape::line(pts.collect(), s));
+            for x in [0.16, 0.84] {
+                line(at(x, 0.14), at(x, 0.86));
+            }
+        }
         Icon::Library => {
             for (x, top) in [(0.2, 0.18), (0.38, 0.18), (0.56, 0.26)] {
                 frame(at(x, top), at(x + 0.12, 0.82));
@@ -197,6 +215,31 @@ pub(super) fn draw(painter: &Painter, r: Rect, icon: Icon, c: Color32) {
             ));
         }
         Icon::Folder => crate::icons::draw(painter, r, "folder", c),
+        Icon::ClipGrid => {
+            for (x, y) in [(0.16, 0.16), (0.56, 0.16), (0.16, 0.56)] {
+                frame(at(x, y), at(x + 0.28, y + 0.28));
+            }
+            fill(at(0.54, 0.54), at(0.86, 0.86));
+        }
+        Icon::TracksArea => {
+            for (y, a, b) in [(0.16, 0.12, 0.6), (0.42, 0.34, 0.88), (0.68, 0.12, 0.46)] {
+                fill(at(a, y), at(b, y + 0.17));
+            }
+        }
+        Icon::Disc => {
+            painter.circle_stroke(at(0.5, 0.5), r.width() * 0.36, s);
+            painter.circle_filled(at(0.5, 0.5), r.width() * 0.08, c);
+            line(at(0.5, 0.5), at(0.5, 0.16));
+        }
+        Icon::ToTracks => {
+            line(at(0.14, 0.5), at(0.6, 0.5));
+            painter.add(Shape::convex_polygon(vec![at(0.52, 0.3), at(0.76, 0.5), at(0.52, 0.7)], c, Stroke::NONE));
+            line(at(0.86, 0.2), at(0.86, 0.8));
+        }
+        Icon::Play => {
+            painter.add(Shape::convex_polygon(vec![at(0.28, 0.16), at(0.84, 0.5), at(0.28, 0.84)], c, Stroke::NONE));
+        }
+        Icon::Stop => fill(at(0.22, 0.22), at(0.78, 0.78)),
         Icon::Film => {
             frame(at(0.14, 0.24), at(0.86, 0.76));
             for y in [0.32, 0.68] {

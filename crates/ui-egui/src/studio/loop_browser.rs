@@ -31,7 +31,7 @@ pub(crate) struct Browser {
     folder: Option<String>,
     sort: &'static str,
     descending: bool,
-    selected: Option<String>,
+    pub(super) selected: Option<String>,
     /// The loop being listened to, and whether it repeats.
     auditioning: Option<Audition>,
     /// The last thing that could not be done, shown at the bottom of the pane.

@@ -10,7 +10,7 @@ use soundcraft_dsp::Category;
 use soundcraft_midi::CtrlKind;
 use soundcraft_model::{
     AutoParam, AutomationLane, AutomationMode, AutomationPoint, ChannelFormat, Clip, ClipContent, Insert, Route, SAMPLER_KEY, SEND_SLOTS,
-    SamplerProgram, Session, SourceId, Track, TrackId, TrackKind,
+    SamplerFollow, SamplerProgram, Session, SourceId, Track, TrackId, TrackKind,
 };
 use soundcraft_time::Samples;
 
@@ -307,7 +307,9 @@ fn save_preset(e: &mut Engine, p: &Value) -> Result<Value> {
     let first = *t.first().ok_or_else(|| bad("track.save_preset", "no track"))?;
     let tr = e.session().track(first).ok_or_else(|| bad("track.save_preset", "no track"))?;
     let mut incomplete = Vec::new();
-    let sample = tr.instrument.as_ref().and_then(|i| i.sample).map_or(Value::Null, |id| describe_source(e, id, SAMPLE, &mut incomplete));
+    // A sample that follows the tempo is saved as it was loaded, and stretched where the preset is loaded.
+    let loaded = SamplerProgram::of(&tr.extensions).follow.map(|f| f.source);
+    let sample = loaded.or(tr.instrument.as_ref().and_then(|i| i.sample)).map_or(Value::Null, |id| describe_source(e, id, SAMPLE, &mut incomplete));
     // One per insert slot, null where the slot plays no source.
     let mut responses = Vec::new();
     let insert_samples: Vec<Value> = tr
@@ -452,6 +454,8 @@ fn load_preset(e: &mut Engine, p: &Value) -> Result<Value> {
             }
         }
         program.zones = kept;
+        let sample = instrument.as_ref().and_then(|i| i.sample);
+        program.follow = program.follow.take().zip(sample).map(|(f, source)| SamplerFollow { source, made: None, ..f });
         if let (Some(ins), Some(zone)) = (instrument.as_mut(), program.zones.first()) {
             ins.sample = ins.sample.or(Some(zone.source));
         }
@@ -1157,7 +1161,7 @@ fn designate_target(e: &mut Engine, p: &Value) -> Result<Value> {
     for t in &tracks {
         let Some(tr) = s.track(*t) else { continue };
         let i = index.unwrap_or(tr.active_playlist);
-        if i >= tr.playlists.len() {
+        if tr.playlists.get(i).is_none_or(soundcraft_model::Playlist::holds_cells) {
             return Err(bad(id, "no such playlist"));
         }
         s.edit.values.insert(format!("playlist.target.{}", t.0), i as f64);

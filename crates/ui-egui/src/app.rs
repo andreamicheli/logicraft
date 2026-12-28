@@ -8,6 +8,8 @@ use super::{
 };
 
 mod audio;
+pub(crate) mod auto_record;
+mod cell_take;
 mod commands;
 mod control;
 mod files;
@@ -40,6 +42,7 @@ impl SoundApp {
         let engine = {
             let mut engine = engine;
             engine.defer_catalog = true;
+            engine.defer_renders(true);
             engine
         };
         let mut app = SoundApp {
@@ -77,6 +80,7 @@ impl SoundApp {
             midi_preview: Default::default(),
             midi_take_inputs: Vec::new(),
             play_loop: None,
+            cell_pass_at: 0,
             lost_shown: 0,
             take_plan: None,
             take_tail: None,
@@ -235,6 +239,7 @@ impl SoundApp {
             stems: None,
             imports: import::Imports::default(),
             opening: opening::Opening::default(),
+            rendering: Default::default(),
             #[cfg(any(unix, windows))]
             media: Default::default(),
             #[cfg(test)]
@@ -296,6 +301,7 @@ impl SoundApp {
         if let Some(player) = player {
             audio::install_live_plugins(&mut self.engine, &player);
             player.set_auditions(self.engine.auditions());
+            player.set_grid(std::sync::Arc::clone(self.engine.grid_feed()));
             self.last_audition_rev = self.engine.auditions_rev();
             self.player = Some(player);
         }
@@ -418,6 +424,7 @@ impl SoundApp {
         if ctx.current_pass_index() == 0 {
             bounce::step(self, ctx);
             opening::step(self);
+            crate::rendering::step(self, ctx);
             import::step(self, ctx);
             #[cfg(any(unix, windows))]
             crate::media_catalog::step(self, ctx);
@@ -443,6 +450,8 @@ impl SoundApp {
         self.watch_signal();
         // Stop the old playback before sending a replacement session to the audio thread.
         self.handle_transport(dt);
+        self.engine.grid_poll();
+        self.poll_cell_take();
         // A Stop just handled can have started a punch's tail: its frame is asked for now, or an
         // idle or hidden window would finish the take only at the next idle tick, up to a second on.
         if let Some(left) = self.poll_take_tail() {
@@ -624,6 +633,8 @@ impl SoundApp {
         // the batch pending, and inject the same edit/navigation/cut again next frame.
         let received_synthetic = self.pass_received_synthetic(&ctx);
         shortcuts::clipboard_keys(&ctx, &self.scripted_key_press_indices());
+        crate::studio::solo::frame(self, &ctx);
+        crate::studio::auto_select::keys(self, &ctx);
         shortcuts::handle(self, &ctx);
         self.sample_drop_targets.clear();
         self.file_drops.begin_frame();
@@ -675,6 +686,7 @@ impl SoundApp {
         dialogs::show(self, ui);
         aaf_import::show(self, &ctx);
         opening::show(self, &ctx, window_open);
+        crate::rendering::show(self, &ctx);
         updates_ui::show(self, &ctx);
         self.run_framework_dialogs(ui);
         mix_window::announce_send_pre_fader_changes(self, &ctx);

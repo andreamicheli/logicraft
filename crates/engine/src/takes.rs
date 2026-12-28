@@ -35,7 +35,7 @@ pub const COLOURS: [[u8; 3]; 8] =
 
 /// Every audio source a take of any folder plays, comped in or not. These stay in the session.
 pub fn sources(s: &Session) -> std::collections::BTreeSet<SourceId> {
-    folders(s).values().flat_map(|f| &f.takes).flat_map(|t| &t.clips).filter_map(|c| c.clip.source()).collect()
+    folders(s).values().flat_map(|f| &f.takes).flat_map(|t| &t.clips).flat_map(|c| crate::warp::sources(&c.clip)).collect()
 }
 
 /// Takes the files in `gone` out of every folder's takes.

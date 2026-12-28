@@ -14,6 +14,7 @@ pub mod catalog_more;
 mod clip_effects;
 pub mod clip_group_file;
 pub mod cmd;
+pub mod deferred;
 pub mod demo;
 mod dirty;
 mod disk_cache;
@@ -21,6 +22,8 @@ pub mod edit;
 pub mod feature_names;
 pub mod file_access;
 pub mod folders;
+pub mod grid;
+pub mod grid_take;
 pub mod inspect;
 pub mod io;
 #[cfg(test)]
@@ -37,8 +40,11 @@ pub mod record_safe;
 pub mod recovery;
 pub mod score;
 mod selection_repeat;
+pub mod solo_region;
 pub mod takes;
+pub mod tune;
 mod undo_options;
+pub mod warp;
 
 use serde_json::{Value, json};
 use soundcraft_model::{Clip, ClipId, Session, SourceId, Track, TrackHeight, TrackId, ZoomState};
@@ -436,7 +442,7 @@ impl Clipboard {
     pub fn keep_sources(&mut self, s: &Session) {
         self.sources.clear();
         self.source_rate = self.tracks.iter().flatten().any(|c| c.source().is_some()).then(|| s.sample_rate.hz());
-        for id in self.tracks.iter().flatten().filter_map(Clip::source) {
+        for id in self.tracks.iter().flatten().flat_map(warp::sources) {
             if self.sources.iter().any(|c| c.source.id == id) {
                 continue;
             }
@@ -477,7 +483,7 @@ impl Clipboard {
     /// The sources of the audio clips that a paste onto `dest` tracks places, of those that start
     /// less than `until` after the paste point.
     fn placed_sources(&self, dest: usize, until: Samples) -> std::collections::BTreeSet<soundcraft_model::SourceId> {
-        self.placed_tracks(dest).flat_map(|i| self.tracks[i].iter().filter(|c| c.start < until).filter_map(Clip::source)).collect()
+        self.placed_tracks(dest).flat_map(|i| self.tracks[i].iter().filter(|c| c.start < until).flat_map(warp::sources)).collect()
     }
 
     /// Why the audio that a paste onto `dest` tracks places can't go into `s`, the session of the
@@ -549,6 +555,7 @@ impl Clipboard {
             ids.insert(old, copied.source.id);
         }
         for c in self.tracks.iter_mut().flatten() {
+            warp::renumber(c, |id| ids.get(&id).copied());
             if let soundcraft_model::ClipContent::Audio { source, .. } = &mut c.content {
                 *source = *ids.entry(*source).or_insert_with(|| soundcraft_model::SourceId(s.alloc()));
             }
@@ -768,6 +775,8 @@ pub struct Engine {
     /// Recording over a region makes a take folder unless the session says otherwise. The window
     /// sets it in the layout that shows folders.
     pub prefers_take_folders: bool,
+    /// The region the Solo tool is playing alone ([`solo_region`]).
+    pub region_solo: Option<solo_region::RegionSolo>,
     /// That output has stopped asking for audio, and has not asked since: `file.preview_audio` then
     /// says that nothing was sent. The window sets it.
     pub output_stalled: bool,
@@ -841,6 +850,20 @@ pub struct Engine {
     impulses_tried: HashMap<soundcraft_model::SourceId, std::sync::Weak<soundcraft_model::SourceAudio>>,
     /// The undo label the running command chose for this call (see [`Engine::name_undo`]).
     undo_name: Option<&'static str>,
+    /// Edits wait for audio rendered by the host ([`deferred`]): whether they do, those that do, the audio handed in
+    /// for the first of them, and that one while it is made.
+    defers: bool,
+    pending: std::collections::VecDeque<deferred::Pending>,
+    made: Vec<(u64, Result<Value>)>,
+    stock: Vec<(warp::Task, std::result::Result<warp::Made, String>)>,
+    again: Option<deferred::Pending>,
+    /// The edit made again was set aside again.
+    set_aside: bool,
+    serials: u64,
+    /// How many commands run, one inside the other.
+    depth: u32,
+    /// The gesture the command that runs is a tick of.
+    merge_tick: Option<String>,
     /// What the current gesture's step displaced; dropped when the gesture ends or the history
     /// changes otherwise.
     merge_start: Option<MergeStart>,
@@ -884,6 +907,8 @@ pub struct Engine {
     pub(crate) loops: loops::Library,
     /// Set to stop a library scan ([`Engine::loop_scan_cancel`]).
     loop_cancel: Arc<std::sync::atomic::AtomicBool>,
+    /// What the Clip Grid plays, beside the document ([`grid::Live`]).
+    pub(crate) grid: grid::Live,
     /// The rendered file `loops.preview` is playing.
     #[cfg(any(unix, windows))]
     loop_preview: Option<tempfile::TempPath>,
@@ -1053,6 +1078,7 @@ impl Engine {
             note_clipboard: NoteClipboard::default(),
             transport_requests: Vec::new(),
             prefers_take_folders: false,
+            region_solo: None,
             transport: TransportStatus::default(),
             live_audio: false,
             output_stalled: false,
@@ -1087,6 +1113,15 @@ impl Engine {
             impulse_run: None,
             impulses_tried: HashMap::new(),
             undo_name: None,
+            defers: false,
+            pending: Default::default(),
+            made: Vec::new(),
+            stock: Vec::new(),
+            again: None,
+            set_aside: false,
+            serials: 0,
+            depth: 0,
+            merge_tick: None,
             merge_start: None,
             merge_steps: 0,
             merge_capture: None,
@@ -1106,6 +1141,7 @@ impl Engine {
             settings_dir: None,
             loops: loops::Library::default(),
             loop_cancel: Arc::default(),
+            grid: grid::Live::default(),
             #[cfg(any(unix, windows))]
             loop_preview: None,
             zoom_fit: ZoomFit::default(),
@@ -1397,6 +1433,7 @@ impl Engine {
         self.inserts_retaken += 1;
         self.undo.clear();
         self.redo.clear();
+        self.pending.clear();
         self.renew_state_generations();
         self.merge_key = None;
         self.merge_start = None;
@@ -1441,7 +1478,7 @@ impl Engine {
     /// don't count, and undoing back to the saved state makes it clean again, unless its file was
     /// replaced since ([`Self::wrote_other_session`]).
     pub fn is_dirty(&self) -> bool {
-        if self.file_replaced {
+        if self.file_replaced || !self.pending.is_empty() {
             return true;
         }
         if !self.dirty {
@@ -1812,6 +1849,10 @@ impl Engine {
     /// Restore the previous document while retaining current edit mode, tool, view, Options settings, tracks' MIDI
     /// settings and live input flags.
     pub fn undo(&mut self) -> bool {
+        // An edit that still waits for its audio is the newest: it isn't made.
+        if self.pending.pop_back().is_some() {
+            return true;
+        }
         self.part_undone_states();
         let Some(mut h) = self.undo.pop() else { return false };
         // The newest step is now another edit's: the gesture's next tick starts a step of its own.
@@ -2131,7 +2172,14 @@ impl Engine {
         let side_effects = (self.clipboard.clone(), self.messages.clone(), self.transport_requests.clone(), self.last_selection.clone());
         let messages_total = self.messages_total;
         let rendered = io::begin_rendered();
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (spec.run)(self, params)));
+        let again = self.again.take();
+        self.depth += 1;
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match again.as_ref().and_then(|p| self.redo_aside(p)) {
+            Some(v) => Ok(v),
+            None => (spec.run)(self, params),
+        }));
+        self.depth -= 1;
+        let outermost = self.depth == 0;
         // Asking for the document copies it, so a command that then finds nothing to do leaves an equal copy. That is no
         // change: its step would undo nothing, and making it would drop Redo. A plug-in given its state anew is one.
         // A drag that goes on drops the step of each tick itself, so its many ticks are spared the comparison. A new
@@ -2153,6 +2201,13 @@ impl Engine {
                 return Err(EngineError::Internal(id.to_string(), panic_message(&*p)));
             }
         };
+        // A frozen track plays its render: what would change the sound it was rendered from is refused.
+        let result = result.and_then(|reply| {
+            if spec.undoable && !Arc::ptr_eq(&before, &self.doc) {
+                cmd::freeze::guard(id, &before, &self.doc)?;
+            }
+            Ok(reply)
+        });
         // A locate that adds no undo step of its own, while a step is held (an automation pass),
         // leaves it to the host: the pass writes where the playhead leaves into the step it ends,
         // then calls `end_merge`. Ending it here would put those points in the step after.
@@ -2221,6 +2276,14 @@ impl Engine {
                     if pattern::follow(&before, &mut self.doc) {
                         self.message(pattern::DETACHED_MESSAGE);
                     }
+                    // Warped regions are rendered anew where the edit calls for it, in the same step too.
+                    let tasks = self.follow_warp(&before, outermost, Self::goes(again.as_ref()));
+                    if !tasks.is_empty() {
+                        let aside =
+                            deferred::Aside { id: id.into(), params: params.clone(), label: spec.label, before, gens, value: v.clone(), tasks };
+                        self.put_aside(aside, again, dirty);
+                        return Ok(v);
+                    }
                     let label = self.undo_name.take().unwrap_or(spec.label);
                     self.push_history(label, before, gens);
                 }
@@ -2260,6 +2323,10 @@ impl Engine {
     pub fn execute_merged(&mut self, id: &str, params: &Value, key: &str) -> Result<Value> {
         let key = self.merge_hold.clone().unwrap_or_else(|| key.to_string());
         let continuing = self.merge_key.as_ref() == Some(&key);
+        // A tick that still waits for its audio is overtaken by this one.
+        if self.again.is_none() {
+            self.pending.retain(|p| p.ended || p.key.as_ref() != Some(&key));
+        }
         let before_len = self.undo.len();
         // No tick's push trims the oldest entry itself: a continuing tick's step is dropped again
         // below, and what a first tick's step pushes out is kept for a cancel.
@@ -2292,7 +2359,9 @@ impl Engine {
         self.merge_continuing = continuing && before_len > 0;
         // The gesture's saved start is out of `self` while the command runs: hand the backup over.
         self.merge_backup = start.as_mut().and_then(|s| s.undo_before_zoom_cancel.take());
+        let tick = self.merge_tick.replace(key.clone());
         let r = self.execute(id, params);
+        self.merge_tick = tick;
         if let (Some(s), Some(backup)) = (&mut start, self.merge_backup.take()) {
             s.undo_before_zoom_cancel = Some(backup);
         }
@@ -2400,6 +2469,7 @@ impl Engine {
 
     /// End a gesture started with `execute_merged`.
     pub fn end_merge(&mut self) {
+        self.pending.iter_mut().for_each(|p| p.ended = true);
         self.merge_key = None;
         self.merge_start = None;
     }
@@ -2411,6 +2481,7 @@ impl Engine {
     /// pushed no step, or it is joined into a held step (see `hold_merge`); the caller then puts the
     /// value back itself.
     pub fn cancel_merge(&mut self, key: &str) -> bool {
+        self.pending.retain(|p| p.ended || p.key.as_deref() != Some(key));
         let ours = self.merge_hold.is_none() && self.merge_key.as_deref() == Some(key);
         if !ours || !self.merge_start.as_ref().is_some_and(|m| m.key == key && m.at + 1 == self.undo.len()) {
             return false;

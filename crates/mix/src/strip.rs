@@ -1,5 +1,6 @@
 use super::automation::{FaderEnd, Level, SendEnd, apply_gain, fader_ramp, transport_at, trim_level, volume_level};
 use super::clips::{ClipFx, clip_fx_params, render_clip, within_lookahead};
+use super::grid::play::CellBlock;
 use super::instances::{INSTRUMENT_SLOT, PluginFailures, PreparedInstance, create_instance_for, is_third_party, made_outside};
 use super::live_midi::{AUDITION_QUIET_SECS, AUDITION_RING_CAP_SECS, AUDITION_TAIL_SECS, Audition, LiveMidi, LiveNotes, MidiPorts, midi_thru};
 use super::midi::{chase_controllers, release_edited_notes, schedule_notes};
@@ -353,6 +354,8 @@ pub(crate) struct Strip {
     pub(crate) keys: Vec<Option<Box<KeyState>>>,
     /// Another track listens to this one, so its pre-fader sound is kept.
     pub(crate) tapped: bool,
+    /// The cells of the track that play or wait.
+    pub(crate) grid: crate::grid::play::StripGrid,
 }
 
 /// Most clip notes a strip keeps track of for their note-offs.
@@ -655,6 +658,7 @@ impl Strip {
             // Room for every insert slot, so sizing it takes nothing while playing.
             keys: Vec::with_capacity(16),
             tapped: false,
+            grid: crate::grid::play::StripGrid::new(),
         }
     }
 }
@@ -869,8 +873,36 @@ fn silence_span(strip: &mut Strip, from: usize, to: usize) {
     }
 }
 
-/// Render the audio clips overlapping the block into the strip, through their clip effects.
+/// The gain of trim and phase. A frozen track has them in its render already.
+fn input_gain(t: &Track) -> f32 {
+    if t.freeze().is_some() {
+        return 1.0;
+    }
+    db_to_gain(t.mixer.trim_db) * if t.mixer.phase_invert { -1.0 } else { 1.0 }
+}
+
+/// A frozen track's render, played from the start of the timeline while the transport runs.
+fn render_freeze(s: &Session, freeze: Option<soundcraft_model::Freeze>, strip: &mut Strip, blk: Block, stopped: bool) {
+    let Some(f) = freeze.filter(|_| !stopped) else { return };
+    let Block { pos, frames, .. } = blk;
+    let clip = soundcraft_model::Clip::audio(soundcraft_model::ClipId(0), String::new(), f.source, 0, 0, f.length);
+    if clip.range().overlaps(&Range { start: pos, end: pos.saturating_add(frames as i64) }) {
+        render_clip(s, &clip, pos, frames, &mut strip.buf, &mut strip.scratch);
+    }
+}
+
+/// Render the audio of the track into the strip: its clips, or the cells of the Clip Grid that play in their place.
 fn render_audio_clips(s: &Session, t: &Track, strip: &mut Strip, blk: Block) {
+    // The regions behind the cells are rendered too, silenced, so their audio is there when they come back.
+    render_timeline_clips(s, t, strip, blk);
+    crate::grid::play::hint(s, t, &strip.grid);
+    if strip.grid.mixes() {
+        crate::grid::play::mix_audio(s, t, strip, blk);
+    }
+}
+
+/// Render the audio clips overlapping the block into the strip, through their clip effects.
+fn render_timeline_clips(s: &Session, t: &Track, strip: &mut Strip, blk: Block) {
     let Block { pos, frames, .. } = blk;
     let block = Range { start: pos, end: pos.saturating_add(frames as i64) };
     for clip in t.clips() {
@@ -959,8 +991,13 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
         // Whether the clips' controller values were sent to the instrument for this block.
         // A start or seek: notes already sounding are struck again too (not when only a live
         // source went away, below; those notes are still held).
-        let chase = std::mem::take(&mut strip.chase);
-        let mut chased = chase | std::mem::take(&mut strip.restore_controllers);
+        let mut chase = std::mem::take(&mut strip.chase);
+        // Cells of the Clip Grid play in place of the clips: they send the controllers.
+        let cells = strip.grid.cells();
+        if cells && std::mem::take(&mut chase) {
+            strip.grid.start_over();
+        }
+        let mut chased = !cells && chase | std::mem::take(&mut strip.restore_controllers);
         if chased {
             chase_with_live(s, t, pos, inst, &mut strip.live, &mut strip.fx);
         }
@@ -977,7 +1014,7 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
             Some(fx) => fx.begin_block(t, live, inst.plugin.as_mut()),
             None => midi_thru(t) && strip.live.reconcile(t, live.midi_lost, live.ports, inst.plugin.as_mut()),
         };
-        if gone {
+        if gone && !cells {
             chase_with_live(s, t, pos, inst, &mut strip.live, &mut strip.fx);
             chased = true;
         }
@@ -998,12 +1035,20 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
             if strip.live.touched() && strip.live.release(inst.plugin.as_mut()) {
                 strip.restore_controllers = true;
             }
-            strip.restore_controllers |= fx.play(&PlayBlock { s, t, pos, frames, live, jumped: chase, strike }, inst, &strip.live);
+            let mut cell = (cells || strip.grid.turns()).then_some(CellBlock { s, t, pos, frames, grid: &mut strip.grid });
+            let cell = cell.as_mut().filter(|_| !live.monitor_only);
+            strip.restore_controllers |= fx.play(&PlayBlock { s, t, pos, frames, live, jumped: chase, strike, cells }, inst, &strip.live, cell);
         } else if !live.monitor_only {
-            if edited && !strike {
-                release_edited_notes(s, t, pos, inst, &mut strip.held, &strip.live);
+            if cells || strip.grid.turns() {
+                let mut cell = CellBlock { s, t, pos, frames, grid: &mut strip.grid };
+                cell.play(inst.plugin.as_mut(), Some((&mut strip.held, &mut strip.live)));
             }
-            schedule_notes(s, t, pos, frames, inst, &mut strip.held, &mut strip.live, strike);
+            if !cells {
+                if edited && !strike {
+                    release_edited_notes(s, t, pos, inst, &mut strip.held, &strip.live);
+                }
+                schedule_notes(s, t, pos, frames, inst, &mut strip.held, &mut strip.live, strike);
+            }
         }
         if !live.monitor_only {
             strip.clips_played = true;
@@ -1364,7 +1409,9 @@ pub(crate) fn process_strip(
     let mut input_age = SignalAge::Known(0);
     strip.resting = false;
     let transport = transport_at(s, pos, !live.monitor_only, live.recording);
+    let frozen = t.freeze();
     match t.kind {
+        TrackKind::Audio | TrackKind::Instrument | TrackKind::Midi if frozen.is_some() => render_freeze(s, frozen, strip, blk, live.monitor_only),
         TrackKind::Audio if hears_input => {
             // While playing, its clips are rendered under the input that replaces them, as below.
             if !live.monitor_only {
@@ -1438,7 +1485,7 @@ pub(crate) fn process_strip(
     }
     strip.listening = ends_on_input;
     strip.heard = heard;
-    let trim = db_to_gain(t.mixer.trim_db) * if t.mixer.phase_invert { -1.0 } else { 1.0 };
+    let trim = input_gain(t);
     if (trim - 1.0).abs() > f32::EPSILON {
         for c in strip.buf.iter_mut() {
             c.iter_mut().take(frames).for_each(|x| *x *= trim);

@@ -21,8 +21,8 @@ copied to both sides of a split.
 They apply in this order: quantize, dynamics, velocity, transpose, gate, delay. The track's MIDI real-time
 properties come next, then its [MIDI effects](midi-effects.md).
 
-Audio regions have none of these: SoundCraft can't transpose or fine-tune audio while it plays, so
-`region.set_params` refuses. Pitch shift (`audiosuite.process`) makes new audio. Gain, fades and mute stay the
+Audio regions on a track with [Warp](warp.md) on take `grid`, `swing` and `strength`, which move their transients. They have
+none of the others, and without Warp none at all: `region.set_params` refuses. Pitch shift (`audiosuite.process`) makes new audio. Gain, fades and mute stay the
 clip settings they are.
 
 Limits:

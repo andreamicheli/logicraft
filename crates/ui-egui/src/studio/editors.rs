@@ -1,5 +1,5 @@
 //! The Editors under the tracks: a tab strip over the Piano Roll, the Step Sequencer, the Score and, for an audio region,
-//! the Audio Track view. It also keeps what the editors remember (`studio.roll`).
+//! the Audio Track editor. It also keeps what the editors remember (`studio.roll`).
 
 use super::piano_roll;
 use crate::SoundApp;
@@ -157,7 +157,7 @@ impl Lane {
     }
 }
 
-fn parse<T: Copy>(all: &[T], id: fn(T) -> &'static str, name: &str, key: &str) -> Result<T, String> {
+pub(super) fn parse<T: Copy>(all: &[T], id: fn(T) -> &'static str, name: &str, key: &str) -> Result<T, String> {
     all.iter().copied().find(|x| id(*x) == name).ok_or_else(|| {
         let names: Vec<&str> = all.iter().map(|x| id(*x)).collect();
         format!("`{key}` must be one of {}", names.join(", "))
@@ -186,6 +186,7 @@ pub struct EditorsState {
     pub swing: f32,
     pub root: u8,
     pub scale: String,
+    pub(super) audio: super::audio_editor::AudioEditor,
     /// The pattern region whose notes were asked for: the others open in the step sequencer.
     #[serde(skip)]
     pub(super) pattern_as_notes: Option<ClipId>,
@@ -210,6 +211,7 @@ impl Default for EditorsState {
             swing: 0.0,
             root: 0,
             scale: "major".to_owned(),
+            audio: super::audio_editor::AudioEditor::default(),
             pattern_as_notes: None,
             run: piano_roll::Run::default(),
         }
@@ -320,6 +322,7 @@ enum Tab {
     StepSequencer,
     Score,
     AudioTrack,
+    AudioFile,
 }
 
 impl Tab {
@@ -329,6 +332,7 @@ impl Tab {
             Self::StepSequencer => "step_sequencer",
             Self::Score => "score",
             Self::AudioTrack => "audio_track",
+            Self::AudioFile => "audio_file",
         }
     }
 
@@ -338,6 +342,7 @@ impl Tab {
             Self::StepSequencer => "Step Sequencer",
             Self::Score => "Score",
             Self::AudioTrack => "Audio Track",
+            Self::AudioFile => "Audio File",
         }
     }
 }
@@ -356,7 +361,7 @@ pub(super) fn pattern_shown(app: &SoundApp) -> bool {
 
 fn tab_of(app: &SoundApp) -> Tab {
     if audio_region(app).is_some() {
-        return Tab::AudioTrack;
+        return if app.ui.studio.editor.audio.file { Tab::AudioFile } else { Tab::AudioTrack };
     }
     if pattern_shown(app) {
         return Tab::StepSequencer;
@@ -385,7 +390,11 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
         Tab::Score => {
             egui::Frame::NONE.inner_margin(egui::Margin::symmetric(10, 4)).show(&mut child, |ui| crate::score_editor::content(app, ui));
         }
-        Tab::AudioTrack => audio_track(app, &mut child),
+        Tab::AudioTrack | Tab::AudioFile => {
+            if let Some(id) = audio_region(app) {
+                super::audio_editor::show(app, &mut child, id);
+            }
+        }
     }
 }
 
@@ -393,7 +402,11 @@ fn tab_strip(app: &mut SoundApp, ui: &mut Ui, r: Rect, shown: Tab) {
     let t = Tokens::current();
     ui.painter().rect_filled(r, 0.0, t.toolbar_bg);
     ui.painter().hline(r.x_range(), r.max.y - 0.5, egui::Stroke::new(1.0, t.border));
-    let tabs: &[Tab] = if shown == Tab::AudioTrack { &[Tab::AudioTrack] } else { &[Tab::PianoRoll, Tab::StepSequencer, Tab::Score] };
+    let tabs: &[Tab] = if matches!(shown, Tab::AudioTrack | Tab::AudioFile) {
+        &[Tab::AudioTrack, Tab::AudioFile]
+    } else {
+        &[Tab::PianoRoll, Tab::StepSequencer, Tab::Score]
+    };
     let mut x = r.min.x + 8.0;
     for &tab in tabs {
         let name = crate::localization::text(tab.label());
@@ -414,49 +427,12 @@ fn tab_strip(app: &mut SoundApp, ui: &mut Ui, r: Rect, shown: Tab) {
         let ink = if on { t.ink_on(t.accent) } else { t.text };
         ui.painter().text(at.center(), Align2::CENTER_CENTER, name, crate::theme::bold(11.5), ink);
         show_focus(ui.painter(), at, &resp);
-        if resp.clicked() && tab != Tab::AudioTrack {
-            let _ = app.run("studio.roll", json!({"tab": tab.id()}));
+        if resp.clicked() {
+            let _ = match tab {
+                Tab::AudioTrack => app.run("studio.audio_editor", json!({"tab": "track"})),
+                Tab::AudioFile => app.run("studio.audio_editor", json!({"tab": "file"})),
+                _ => app.run("studio.roll", json!({"tab": tab.id()})),
+            };
         }
     }
-}
-
-/// The waveform of the selected audio region, as it lies in the region. Nothing is edited here yet.
-fn audio_track(app: &mut SoundApp, ui: &mut Ui) {
-    let t = Tokens::current();
-    let r = ui.max_rect();
-    ui.painter().rect_filled(r, 0.0, t.playlist_bg);
-    let Some(id) = audio_region(app) else { return };
-    let s = app.engine.session_arc();
-    let Some((track, clip)) = s.find_clip(id).and_then(|(tid, c)| s.track(tid).map(|t| (t, c))) else { return };
-    let ClipContent::Audio { source, .. } = &clip.content else { return };
-    let text = crate::localization::text;
-    let note = crate::localized_format!("{name} — waveform only; edit audio regions in the tracks", name = clip.name);
-    ui.painter().text(pos2(r.min.x + 10.0, r.min.y + 12.0), Align2::LEFT_CENTER, &note, crate::theme::regular(11.5), t.text_dim);
-    let body = Rect::from_min_max(pos2(r.min.x + 10.0, r.min.y + 24.0), r.max - vec2(10.0, 8.0));
-    if !body.is_positive() {
-        return;
-    }
-    let resp = ui.interact(body, ui.scope_id().with("studio_audio_track"), Sense::hover());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, &note));
-    let Some(audio) = s.pool.get(*source) else {
-        ui.painter().text(body.center(), Align2::CENTER_CENTER, text("media offline"), crate::theme::regular(12.0), t.text_dim);
-        return;
-    };
-    // The waveform draws through the session's timeline zoom: a copy zoomed to the region alone.
-    let key = egui::Id::unique("studio_audio_track_view");
-    let stamp = (app.engine.revision, id.0, body.width().to_bits());
-    type View = std::sync::Arc<(u64, u64, u32, soundcraft_model::Session)>;
-    let cached = ui.ctx().data(|d| d.get_temp::<View>(key)).filter(|v| (v.0, v.1, v.2) == stamp);
-    let view = cached.unwrap_or_else(|| {
-        let mut copy = (*s).clone();
-        copy.edit.zoom.scroll = clip.start;
-        copy.edit.zoom.samples_per_px = (clip.range().len() as f64 / f64::from(body.width().max(1.0))).max(0.01);
-        let v: View = std::sync::Arc::new((stamp.0, stamp.1, stamp.2, copy));
-        ui.ctx().data_mut(|d| d.insert_temp(key, std::sync::Arc::clone(&v)));
-        v
-    });
-    let (body_fill, _, wave) = super::regions::colours(clip.color.unwrap_or(track.color), false);
-    super::regions::draw_body(ui.painter(), body, body_fill);
-    let canvas = crate::waveform::Canvas { painter: &ui.painter().with_clip_rect(body), s: &view.3, tl: body };
-    crate::waveform::draw(canvas, clip, audio, track.channels(), body.shrink2(vec2(0.0, 4.0)), wave);
 }

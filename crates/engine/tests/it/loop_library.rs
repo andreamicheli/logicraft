@@ -216,7 +216,8 @@ fn a_preview_renders_and_leaves_the_session_alone() {
     let mut e = Engine::default();
     for path in [loop_, line] {
         let r = run(&mut e, "loops.preview", json!({"path": path}));
-        assert_eq!((&r["sent"], &r["path"]), (&json!(false), &json!(path)), "there is no audio output here: {r}");
+        assert_eq!(r["sent"], false, "there is no audio output here: {r}");
+        assert_eq!(std::fs::canonicalize(r["path"].as_str().unwrap()).unwrap(), PathBuf::from(&path));
     }
     run(&mut e, "loops.preview_stop", json!({}));
     assert!(!e.can_undo() && !e.is_dirty() && e.session().tracks.is_empty());

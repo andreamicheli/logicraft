@@ -27,6 +27,8 @@ pub(crate) mod event_more;
 pub mod extension;
 mod file;
 pub mod folder_block;
+pub(crate) mod freeze;
+mod grid;
 mod health;
 pub(crate) mod impulse;
 mod impulse_library;
@@ -45,6 +47,8 @@ mod mix;
 pub(crate) mod more_util;
 mod options;
 mod param_key;
+pub mod patch;
+mod patch_factory;
 mod pattern;
 mod plugin_params;
 mod plugin_presets;
@@ -55,8 +59,10 @@ mod region;
 mod room_tone;
 pub(crate) mod sampler;
 mod sampler_instrument;
+mod sampler_tempo;
 mod setup_more;
 pub mod sidechain;
+pub mod source_file;
 mod steps;
 mod strip_silence;
 mod surround;
@@ -68,10 +74,12 @@ pub(crate) mod track_more;
 mod track_paths;
 mod track_rename;
 mod transport;
+mod tune;
 mod video;
 pub(crate) mod view;
 mod view_more;
 mod vst3;
+mod warp;
 mod width_pan;
 mod zoom_toggle;
 
@@ -208,6 +216,8 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(arrange::specs());
         v.extend(view::specs());
         v.extend(track::specs());
+        v.extend(freeze::specs());
+        v.extend(patch::specs());
         v.extend(track_rename::specs());
         v.extend(clip::specs());
         v.extend(event::specs());
@@ -244,6 +254,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(instrument::specs());
         v.extend(sampler::specs());
         v.extend(sampler_instrument::specs());
+        v.extend(sampler_tempo::specs());
         v.extend(take::specs());
         v.extend(impulse::specs());
         v.extend(impulse_library::specs());
@@ -260,6 +271,10 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(controls::specs());
         v.extend(pattern::specs());
         v.extend(loops::specs());
+        v.extend(source_file::specs());
+        v.extend(tune::specs());
+        v.extend(warp::specs());
+        v.extend(grid::specs());
         #[cfg(test)]
         v.extend(panic_probe::specs());
         v
@@ -279,11 +294,14 @@ pub const WINDOW_ONLY: &[&str] = &["window.plugin", "window.plugin_close", "wind
 const STARTS_TRANSPORT: &[&str] =
     &["transport.play", "transport.toggle", "transport.record", "transport.half_speed", "transport.play_selection", "edit.play_timeline"];
 
+/// Commands that ask the Clip Grid's player for something. `grid.render` plays the grid without one.
+const PLAYS_GRID: &[&str] = &["grid.launch", "grid.trigger", "grid.launch_scene", "grid.stop", "grid.stop_all", "grid.activate", "grid.record"];
+
 /// Whether `id` does nothing without the open window: one of [`WINDOW_ONLY`], or a command that starts
 /// playback or recording. A caller without the window (the CLI, headless MCP) says so instead of calling
 /// it an unknown command or answering as if it had played; any other unknown id stays unknown.
 pub fn needs_window(id: &str) -> bool {
-    WINDOW_ONLY.contains(&id) || STARTS_TRANSPORT.contains(&id)
+    WINDOW_ONLY.contains(&id) || STARTS_TRANSPORT.contains(&id) || PLAYS_GRID.contains(&id)
 }
 
 // ---- enablement --------------------------------------------------------------------------

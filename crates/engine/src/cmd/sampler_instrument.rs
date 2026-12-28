@@ -13,7 +13,7 @@ use soundcraft_model::{
 use soundcraft_time::TICKS_PER_QUARTER;
 
 use super::extension::{self, Scope};
-use super::{CommandSpec, always, bad, position_param, str_param, tracks_required};
+use super::{CommandSpec, always, bad, position_param, sampler_tempo, str_param, tracks_required};
 use crate::{Engine, EngineError, Result, cmd};
 
 const SAMPLER: &str = "sampler";
@@ -58,7 +58,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Get Sampler",
             [],
             None,
-            "{track?} → {track, mode, params: every parameter, sample: {source, name, frames, sample_rate} | null, zones, slices: fractions of the sample}",
+            "{track?} → {track, mode, params: every parameter, sample: {source, name, frames, sample_rate} | null, zones, slices: fractions of the sample, follow_tempo: {source, bpm, algorithm} | null}",
             always,
             get
         ),
@@ -104,7 +104,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Slices to MIDI Region",
             [],
             None,
-            "{track?, at?, bars?: fit the sample to this many bars of the session tempo, velocity?: 1..127}: a MIDI region that plays the slices in order, each at its place in the sample (or scaled to `bars`, which follows the session tempo; the audio itself is not time-stretched) → {clip, notes}",
+            "{track?, at?, bars?: fit the sample to this many bars of the session tempo, velocity?: 1..127}: a MIDI region that plays the slices in order, each at its place in the sample (or scaled to `bars`, which follows the session tempo; only sampler.follow_tempo time-stretches the audio) → {clip, notes}",
             always,
             to_region
         ),
@@ -121,7 +121,7 @@ pub fn specs() -> Vec<CommandSpec> {
 }
 
 /// The instrument track a command names (or the selected one) whose instrument is the Sampler.
-fn sampler_track(e: &Engine, cmd: &str, p: &Value) -> Result<TrackId> {
+pub(super) fn sampler_track(e: &Engine, cmd: &str, p: &Value) -> Result<TrackId> {
     let t = tracks_required(e, cmd, p)?.first().copied().ok_or_else(|| bad(cmd, "no track"))?;
     let is = e.session().track(t).and_then(|x| x.instrument.as_ref()).is_some_and(|i| i.plugin == SAMPLER);
     if !is {
@@ -130,19 +130,19 @@ fn sampler_track(e: &Engine, cmd: &str, p: &Value) -> Result<TrackId> {
     Ok(t)
 }
 
-fn insert<'a>(e: &'a Engine, cmd: &str, t: TrackId) -> Result<&'a Insert> {
+pub(super) fn insert<'a>(e: &'a Engine, cmd: &str, t: TrackId) -> Result<&'a Insert> {
     e.session().track(t).and_then(|x| x.instrument.as_ref()).ok_or_else(|| bad(cmd, "the track has no instrument"))
 }
 
-fn insert_mut<'a>(e: &'a mut Engine, cmd: &str, t: TrackId) -> Result<&'a mut Insert> {
+pub(super) fn insert_mut<'a>(e: &'a mut Engine, cmd: &str, t: TrackId) -> Result<&'a mut Insert> {
     e.session_mut().track_mut(t).and_then(|x| x.instrument.as_mut()).ok_or_else(|| bad(cmd, "the track has no instrument"))
 }
 
-fn program(e: &Engine, t: TrackId) -> SamplerProgram {
+pub(super) fn program(e: &Engine, t: TrackId) -> SamplerProgram {
     e.session().track(t).map(|x| SamplerProgram::of(&x.extensions)).unwrap_or_default()
 }
 
-fn store(e: &mut Engine, t: TrackId, mut p: SamplerProgram) -> Result<()> {
+pub(super) fn store(e: &mut Engine, t: TrackId, mut p: SamplerProgram) -> Result<()> {
     p.sanitize();
     let first = p.zones.first().map(|z| z.source);
     extension::set(e.session_mut(), Scope::Track(t), SAMPLER_KEY, p.to_value().as_ref())?;
@@ -317,7 +317,9 @@ fn get(e: &mut Engine, p: &Value) -> Result<Value> {
     let sample =
         ins.sample.and_then(|id| s.source(id)).map(|x| json!({"source": x.id, "name": x.name, "frames": x.frames, "sample_rate": x.sample_rate}));
     let prog = program(e, t);
-    Ok(json!({"track": t, "mode": mode, "params": params, "sample": sample, "zones": prog.zones, "slices": prog.slices}))
+    Ok(
+        json!({"track": t, "mode": mode, "params": params, "sample": sample, "zones": prog.zones, "slices": prog.slices, "follow_tempo": sampler_tempo::told(prog.follow.as_ref())}),
+    )
 }
 
 fn set(e: &mut Engine, p: &Value) -> Result<Value> {
@@ -440,7 +442,7 @@ fn remove_zone(e: &mut Engine, p: &Value) -> Result<Value> {
 }
 
 /// Where `start`..`end` of the sample is, in frames of its source.
-fn region(e: &Engine, cmd: &str, t: TrackId) -> Result<(SourceId, usize, usize, usize)> {
+pub(super) fn region(e: &Engine, cmd: &str, t: TrackId) -> Result<(SourceId, usize, usize, usize)> {
     let ins = insert(e, cmd, t)?;
     let id = ins.sample.ok_or_else(|| bad(cmd, "the sampler has no sample"))?;
     let frames = e.session().pool.get(id).map(|a| a.frames()).filter(|n| *n > 0).ok_or_else(|| bad(cmd, "the sample's audio is not available"))?;
@@ -497,7 +499,9 @@ fn slice(e: &mut Engine, p: &Value) -> Result<Value> {
             }
             "beats" => {
                 let division = quarters(SLICE, str_param(p, "division").unwrap_or("1/8"))?;
-                let bpm = p.get("bpm").and_then(Value::as_f64).unwrap_or_else(|| e.session().tempo.tempo_at_tick(0));
+                // A sample that follows the session is at its tempo.
+                let given = p.get("bpm").and_then(Value::as_f64).filter(|_| prog.follow.is_none());
+                let bpm = given.unwrap_or_else(|| e.session().tempo.tempo_at_tick(0));
                 if !(bpm.is_finite() && (20.0..=999.0).contains(&bpm)) {
                     return Err(bad(SLICE, "`bpm` must be 20 to 999"));
                 }
@@ -710,7 +714,7 @@ fn auto_map(e: &mut Engine, p: &Value) -> Result<Value> {
         give(e, AUTO_MAP, t, first)?;
     }
     let count = zones.len();
-    store(e, t, SamplerProgram { zones, slices: Vec::new() })?;
+    store(e, t, SamplerProgram { zones, ..Default::default() })?;
     Ok(json!({"track": t, "zones": count, "unpitched": unpitched}))
 }
 

@@ -5,6 +5,7 @@
 use super::ChainConfig;
 use super::chain::{Chain, Ev};
 use super::program::Program;
+use crate::grid::play::CellBlock;
 use crate::live_midi::LiveNotes;
 use crate::midi::schedule_ctrls;
 use crate::strip::{LiveInput, PluginSlot};
@@ -113,6 +114,8 @@ pub(crate) struct PlayBlock<'a> {
     pub(crate) jumped: bool,
     /// The clips' notes that began before the block are struck. So they are after a jump.
     pub(crate) strike: bool,
+    /// The clips are silent: cells of the Clip Grid play.
+    pub(crate) cells: bool,
 }
 
 /// Takes the live notes for the chain; everything else goes on to the instrument.
@@ -237,10 +240,13 @@ impl StripFx {
 
     /// Plays a block, after [`Self::begin_block`]. `auditions` holds the editor's notes on the same instrument. True
     /// when live input that ended had moved the instrument's controllers.
-    pub(crate) fn play(&mut self, b: &PlayBlock<'_>, inst: &mut PluginSlot, auditions: &LiveNotes) -> bool {
+    ///
+    /// The notes of `cell` go into the live chain: when they come is only known as they start.
+    pub(crate) fn play(&mut self, b: &PlayBlock<'_>, inst: &mut PluginSlot, auditions: &LiveNotes, cell: Option<&mut CellBlock<'_>>) -> bool {
         let StripFx { cfg, program, state, .. } = self;
         let st = &mut **state;
         let playing = !b.live.monitor_only;
+        let clips = playing && !b.cells;
         if b.jumped {
             st.sounds = [[false; 128]; 2];
         }
@@ -250,7 +256,7 @@ impl StripFx {
 
         // The clock moves to somewhere else, or the effects are others: held keys start over.
         let restart = b.jumped || st.playing != playing || std::mem::take(&mut st.changed);
-        if !playing {
+        if !clips {
             st.block.release_all(CLIPS);
         }
         st.playing = playing;
@@ -262,17 +268,25 @@ impl StripFx {
             st.input.play(b.t, into, b.live.midi, b.live.ports, b.frames);
         } else {
             moved_controllers = st.input.touched() && st.input.release(into);
-            if !st.chain.idle() {
+            if b.cells {
+                // Their notes stay.
+            } else if !st.chain.idle() {
                 st.chain.set_up(cfg);
             }
-            st.live.clear();
-            st.block.release_all(LIVE);
+            if !b.cells {
+                st.live.clear();
+                st.block.release_all(LIVE);
+            }
+        }
+        if let Some(cell) = cell {
+            cell.play(&mut Into { live: &mut st.live, inst: inst.plugin.as_mut() }, None);
+            st.live.sort_unstable_by_key(|(at, ev)| (*at, ev.velocity > 0));
         }
 
         let strike = b.strike || b.jumped;
         let edited = std::mem::take(&mut st.edited);
         let from = b.pos.saturating_sub(midi_offset(b.s, b.t));
-        if playing {
+        if clips {
             clip_notes(program, &Clock { s: b.s, pos: from, free: None }, b.frames, strike, edited, &mut st.block);
         }
         live_notes(st, cfg, b, restart);
@@ -303,7 +317,7 @@ impl StripFx {
         for n in notes.iter().filter(|n| n.send == Send::Early) {
             inst.plugin.note_off(n.at, n.ev.pitch);
         }
-        if playing {
+        if clips {
             schedule_ctrls(b.s, b.t, from, end, inst, false);
         }
         for n in notes.iter().filter(|n| n.send == Send::Late) {
@@ -313,7 +327,7 @@ impl StripFx {
                 inst.plugin.note_off(n.at, n.ev.pitch);
             }
         }
-        if playing {
+        if clips {
             schedule_ctrls(b.s, b.t, from, end, inst, true);
         }
         moved_controllers

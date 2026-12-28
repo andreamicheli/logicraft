@@ -2,7 +2,8 @@ use super::clips::{ClipFx, clip_fx_params, render_clip};
 use super::pan::itu_stereo_fold;
 use super::send_automation::SignalAge;
 use super::strip::strip_channels;
-use super::{AutoParam, BusId, ChannelFormat, MixEngine, Range, Route, Samples, Session, TrackId, main_channels};
+use super::{AutoParam, BusId, ChannelFormat, GridAsk, GridFeed, MixEngine, Range, Route, Samples, Session, TrackId, main_channels};
+use std::sync::Arc;
 
 /// Ceiling on one in-memory offline render (samples summed over channels): 2^29 f32 = 2 GiB, about
 /// 93 minutes of stereo at 48 kHz. Longer requests are truncated rather than exhausting memory;
@@ -96,6 +97,9 @@ pub struct RangeRender {
     done: usize,
     total: usize,
     latency: usize,
+    /// What is asked of the Clip Grid, each at its place on the timeline ([`RangeRender::play_grid`]).
+    grid: std::collections::VecDeque<(Samples, GridAsk)>,
+    feed: Option<Arc<GridFeed>>,
 }
 
 impl RangeRender {
@@ -127,13 +131,35 @@ impl RangeRender {
         eng.set_offline(true);
         let tmp = vec![vec![0.0f32; eng.max_block()]; nch];
         let len = if nch == 0 { 0 } else { usize::try_from(range.len().max(0)).unwrap_or(0) };
-        RangeRender { eng, bus, tmp, start: range.start, done: 0, total: len, latency: 0 }
+        RangeRender { eng, bus, tmp, start: range.start, done: 0, total: len, latency: 0, grid: Default::default(), feed: None }
     }
 
     /// Delay compensation waits at least as long as `a` says, so a session with some tracks left out plays the
     /// rest exactly as the whole session `a` was taken from does.
     pub fn set_alignment(&mut self, a: Alignment) {
         self.eng.least = a;
+    }
+
+    /// Plays the Clip Grid along: each ask, in order of time, is made where it says. The feed tells what happened.
+    pub fn play_grid(&mut self, asks: impl IntoIterator<Item = (Samples, GridAsk)>) -> Arc<GridFeed> {
+        let feed = Arc::new(GridFeed::default());
+        self.eng.set_grid(Arc::clone(&feed));
+        self.grid = asks.into_iter().collect();
+        self.feed = Some(Arc::clone(&feed));
+        feed
+    }
+
+    /// How long the block at `pos` may be, `n` at most, for nothing in the grid to change within it.
+    fn grid_ahead(&mut self, s: &Session, pos: Samples, n: usize) -> usize {
+        let Some(feed) = &self.feed else { return n };
+        while let Some((_, ask)) = self.grid.front().filter(|(at, _)| *at <= pos) {
+            if !feed.ask(*ask) {
+                break;
+            }
+            self.grid.pop_front();
+        }
+        let next = self.grid.front().and_then(|(at, _)| usize::try_from(at.saturating_sub(pos)).ok()).unwrap_or(n);
+        self.eng.grid_ahead(s, pos, n.min(next.max(1)), true)
     }
 
     /// The engine, for tests that hand it fake hosted plugins.
@@ -169,7 +195,7 @@ impl RangeRender {
         if self.done >= self.total {
             return None;
         }
-        let n = (self.total - self.done).min(self.eng.max_block());
+        let mut n = (self.total - self.done).min(self.eng.max_block());
         // No UI idle loop reaches a bounce: before the warm-up or first block renders anything,
         // sync the fresh engine (its plugins only come into existence here) and flush each
         // plugin's UI-thread work, so a queued VST3 connection message is delivered first (#1358).
@@ -183,6 +209,7 @@ impl RangeRender {
             warm_up_changed_latency = self.eng.idle_plugins();
             warm_up_changed_latency |= self.warm_up(s);
         }
+        n = self.grid_ahead(s, self.start + self.done as i64, n);
         self.render(s, self.start + self.done as i64, n);
         // Hosted plugins may only find their latency once they process, and apply it when they
         // are restarted. If one did on the first block, start over from a clean state, so that
@@ -196,6 +223,7 @@ impl RangeRender {
             for _ in 0..FIRST_BLOCK_TRIES {
                 self.eng.reset_and_reprepare();
                 let warm_up_changed_latency = self.warm_up(s);
+                n = self.grid_ahead(s, self.start, n);
                 self.render(s, self.start, n);
                 if !(self.eng.idle_plugins() || warm_up_changed_latency) {
                     settled = true;

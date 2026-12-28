@@ -106,6 +106,27 @@ impl SamplerZone {
     }
 }
 
+/// The main sample stretched to the session tempo. The insert's `sample` is then the stretched audio.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SamplerFollow {
+    /// The audio as it was loaded.
+    pub source: SourceId,
+    /// Its own tempo.
+    pub bpm: f64,
+    /// How to stretch it, by the ids of Warp's algorithms.
+    pub algorithm: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made: Option<SamplerStretched>,
+}
+
+/// The stretched audio, and what it was made with.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SamplerStretched {
+    pub source: SourceId,
+    pub ratio: f64,
+    pub algorithm: String,
+}
+
 /// A Sampler's zones, and where the slices of its sample start.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -115,11 +136,13 @@ pub struct SamplerProgram {
     /// Ascending fractions of the sample's length.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub slices: Vec<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub follow: Option<SamplerFollow>,
 }
 
 impl SamplerProgram {
     pub fn is_empty(&self) -> bool {
-        self.zones.is_empty() && self.slices.is_empty()
+        self.zones.is_empty() && self.slices.is_empty() && self.follow.is_none()
     }
 
     pub fn sanitize(&mut self) {
@@ -144,14 +167,26 @@ impl SamplerProgram {
     }
 }
 
-/// The audio a track's zones play. Reads the extension data as it is, without allocating.
+/// The audio a track's zones play, then the audio its stretched sample is made from. Reads the extension data as it is, without allocating.
 pub fn sampler_sources(t: &Track) -> impl Iterator<Item = SourceId> + '_ {
-    let zones = t.extensions.get(SAMPLER_KEY).and_then(|v| v.get("zones")).and_then(Value::as_array);
-    zones.into_iter().flatten().filter_map(|z| z.get("source").and_then(Value::as_u64).map(SourceId))
+    let program = t.extensions.get(SAMPLER_KEY);
+    let zones = program.and_then(|v| v.get("zones")).and_then(Value::as_array);
+    let follow = program.and_then(|v| v.get("follow"));
+    zones.into_iter().flatten().chain(follow).filter_map(|z| z.get("source").and_then(Value::as_u64).map(SourceId))
 }
 
-/// Gives each zone the source `to` says; a zone it gives none goes.
+/// Gives each zone the source `to` says; a zone it gives none goes. So does the stretching of the sample.
 pub fn remap_sampler_sources(t: &mut Track, to: impl Fn(SourceId) -> Option<SourceId>) {
+    if let Some(follow) = SamplerProgram::of(&t.extensions).follow {
+        let made = follow.made.and_then(|m| Some(SamplerStretched { source: to(m.source)?, ..m }));
+        let follow = to(follow.source).map(|source| SamplerFollow { source, made, ..follow });
+        if let Some(v) = t.extensions.get_mut(SAMPLER_KEY).and_then(Value::as_object_mut) {
+            match follow.and_then(|f| serde_json::to_value(f).ok()) {
+                Some(f) => v.insert("follow".into(), f),
+                None => v.remove("follow"),
+            };
+        }
+    }
     let Some(zones) = t.extensions.get_mut(SAMPLER_KEY).and_then(|v| v.get_mut("zones")).and_then(Value::as_array_mut) else { return };
     zones.retain_mut(|z| {
         let new = z.get("source").and_then(Value::as_u64).and_then(|id| to(SourceId(id)));

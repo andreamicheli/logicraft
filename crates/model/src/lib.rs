@@ -16,5 +16,6 @@ pub use live::{LivePlugins, LiveSlot};
 pub use midi_input::MidiInput;
 pub use palette::{PALETTE_COLUMNS, PALETTE_LEN, PALETTE_ROWS, palette_color, palette_index_color};
 pub use sampler::{
-    MAX_SLICES, MAX_ZONES, SAMPLER_KEY, SamplerLoop, SamplerProgram, SamplerZone, hash_sampler, remap_sampler_sources, sampler_sources,
+    MAX_SLICES, MAX_ZONES, SAMPLER_KEY, SamplerFollow, SamplerLoop, SamplerProgram, SamplerStretched, SamplerZone, hash_sampler,
+    remap_sampler_sources, sampler_sources,
 };

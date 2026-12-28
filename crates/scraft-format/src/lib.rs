@@ -11,6 +11,7 @@ pub mod bundle;
 pub mod chords;
 mod clip;
 mod extensions;
+mod freeze;
 mod ids;
 mod markers;
 mod mixer;
@@ -29,6 +30,7 @@ pub use automation::{AutoParam, AutomationLane, AutomationMode, AutomationPoint}
 pub use bundle::{BUNDLE_EXTENSION, BundleError, BundleLimits, DEFAULT_BUNDLE_LIMITS, check_session_size, read_bundle, write_bundle};
 pub use clip::{Clip, ClipContent, Fade, FadeShape};
 pub use extensions::{Extensions, MAX_EXTENSION_DEPTH, MAX_EXTENSION_KEY_CHARS, MAX_EXTENSION_NODES};
+pub use freeze::{FREEZE_EXTENSION, Freeze};
 pub use ids::{BusId, ClipId, GroupId, MarkerId, SourceId, TrackId};
 pub use markers::{Group, MarkerKind, MemoryLocation};
 pub use mixer::{
@@ -41,7 +43,7 @@ pub use session::{
 };
 pub use sidechain::{InsertKey, KeySource};
 pub use source::{FileFormat, MediaIdentity, Source, SourceAudio, SourcePool, SourceReference, VideoSource};
-pub use track::{Playlist, TRACK_COLORS, Track, TrackHeight, TrackKind};
+pub use track::{GRID_CELL_KEY, Playlist, TRACK_COLORS, Track, TrackHeight, TrackKind};
 
 pub use soundcraft_time as time;
 

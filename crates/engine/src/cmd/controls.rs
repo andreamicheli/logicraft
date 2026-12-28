@@ -12,7 +12,7 @@ use crate::{Engine, Result, cmd};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use soundcraft_dsp::{ParamInfo, PluginInfo, Unit};
-use soundcraft_model::{Insert, Track, TrackId};
+use soundcraft_model::{AutoParam, INSTRUMENT_AUTO_SLOT, Insert, Track, TrackId};
 
 /// Where a track keeps its own knob assignments.
 pub const CONTROLS_KEY: &str = "controls.map";
@@ -65,7 +65,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Get Quick Controls",
             [],
             None,
-            "{track?} — {track, custom, knobs: [{index, name, group, value: 0..1 or null, text, available, targets: [{slot, plugin, param, name, min, max, invert, available}]}]}",
+            "{track?, at?: samples (show what the track's automation plays there)} — {track, custom, knobs: [{index, name, group, value: 0..1 or null, text, available, targets: [{slot, plugin, param, name, min, max, invert, available}]}]}",
             has_selection,
             get
         ),
@@ -222,9 +222,17 @@ fn resolve<'a>(t: &'a Track, target: &Target) -> Option<Live<'a>> {
     Some(Live { slot, insert, param })
 }
 
-/// Where the knob stands, read from one of its parameters.
-fn position(target: &Target, live: &Live) -> f32 {
-    let value = live.insert.params.get(live.param.id).copied().unwrap_or(live.param.default);
+/// What the parameter is set to, or what its automation plays at `at` on a track that reads it.
+fn shown_value(t: &Track, live: &Live, at: Option<i64>) -> f32 {
+    let held = live.insert.params.get(live.param.id).copied().unwrap_or(live.param.default);
+    let Some(at) = at.filter(|_| t.mixer.automation_mode.reads()) else { return held };
+    let slot = live.slot.unwrap_or(INSTRUMENT_AUTO_SLOT);
+    let lane = t.lane(&AutoParam::Plugin { slot, param: live.param.id.to_string() });
+    lane.filter(|l| l.enabled && !l.points.is_empty()).map_or(held, |l| l.value_at(at, held))
+}
+
+/// Where the knob stands with its parameter at `value`.
+fn position(target: &Target, live: &Live, value: f32) -> f32 {
     let (lo, hi) = (live.param.to_normalized(target.min), live.param.to_normalized(target.max));
     let at = if (hi - lo).abs() < f32::EPSILON { 0.0 } else { ((live.param.to_normalized(value) - lo) / (hi - lo)).clamp(0.0, 1.0) };
     if target.invert { 1.0 - at } else { at }
@@ -254,7 +262,7 @@ fn knob_index(cmd: &str, p: &Value, len: usize) -> Result<usize> {
         .ok_or_else(|| bad(cmd, format!("`knob` must be an index below {len}")))
 }
 
-fn describe(t: &Track, index: usize, knob: &Knob) -> Value {
+fn describe(t: &Track, index: usize, knob: &Knob, at: Option<i64>) -> Value {
     let targets: Vec<Value> = knob
         .targets
         .iter()
@@ -275,8 +283,8 @@ fn describe(t: &Track, index: usize, knob: &Knob) -> Value {
         (Some((_, l)), _) => l.param.name.to_string(),
         (None, _) => knob.targets.first().map(|x| x.param.clone()).unwrap_or_default(),
     };
-    let value = first.as_ref().map(|(x, l)| position(x, l));
-    let text = first.as_ref().map(|(_, l)| l.param.format(l.insert.params.get(l.param.id).copied().unwrap_or(l.param.default)));
+    let value = first.as_ref().map(|(x, l)| position(x, l, shown_value(t, l, at)));
+    let text = first.as_ref().map(|(_, l)| l.param.format(shown_value(t, l, at)));
     json!({"index": index, "name": name, "group": knob.group, "value": value, "text": text, "available": first.is_some(), "targets": targets})
 }
 
@@ -284,7 +292,7 @@ fn get(e: &mut Engine, p: &Value) -> Result<Value> {
     let t = track_of(e, "controls.get", p)?;
     let (knobs, custom) = knobs_of(e, t)?;
     let track = e.session().track(t).ok_or_else(|| bad("controls.get", "no track"))?;
-    let knobs: Vec<Value> = knobs.iter().enumerate().map(|(i, k)| describe(track, i, k)).collect();
+    let knobs: Vec<Value> = knobs.iter().enumerate().map(|(i, k)| describe(track, i, k, p.get("at").and_then(Value::as_i64))).collect();
     Ok(json!({"track": t, "custom": custom, "knobs": knobs}))
 }
 
@@ -440,6 +448,18 @@ mod tests {
         e.execute("edit.undo", &json!({})).unwrap();
         e.execute("edit.undo", &json!({})).unwrap();
         assert_eq!((param(&e, t, "cutoff"), param(&e, t, "resonance")), before);
+    }
+
+    #[test]
+    fn a_knob_stands_where_its_automation_plays() {
+        let mut e = Engine::default();
+        let t = synth(&mut e);
+        for (at, value) in [(0, 200.0), (48_000, 8000.0)] {
+            e.execute("automation.set_point", &json!({"track": t.0, "param": "plugin:instrument:cutoff", "at": at, "value": value})).unwrap();
+        }
+        let at =
+            |e: &mut Engine, at: i64| e.execute("controls.get", &json!({"track": t.0, "at": at})).unwrap()["knobs"][0]["value"].as_f64().unwrap();
+        assert!(at(&mut e, 48_000) > at(&mut e, 0));
     }
 
     #[test]

@@ -133,10 +133,12 @@ pub enum Edge {
     Bottom,
     Right,
     Headers,
+    /// The Clip Grid beside the tracks area.
+    Grid,
 }
 
 impl Edge {
-    pub const ALL: [Self; 5] = [Self::Library, Self::Inspector, Self::Bottom, Self::Right, Self::Headers];
+    pub const ALL: [Self; 6] = [Self::Library, Self::Inspector, Self::Bottom, Self::Right, Self::Headers, Self::Grid];
 
     pub const fn id(self) -> &'static str {
         match self {
@@ -145,6 +147,7 @@ impl Edge {
             Self::Bottom => "bottom",
             Self::Right => "right",
             Self::Headers => "headers",
+            Self::Grid => "grid",
         }
     }
 
@@ -155,6 +158,7 @@ impl Edge {
             Self::Bottom => "Height of the lower pane",
             Self::Right => "Width of the right pane",
             Self::Headers => "Track header width",
+            Self::Grid => "Clip Grid width",
         }
     }
 
@@ -170,6 +174,7 @@ impl Edge {
             Self::Bottom => 160.0..=900.0,
             Self::Right => 220.0..=720.0,
             Self::Headers => 190.0..=420.0,
+            Self::Grid => 130.0..=2400.0,
         }
     }
 }
@@ -210,8 +215,12 @@ pub struct StudioState {
     /// The Loop Browser's audition level in dB, and whether it plays loops in their own key.
     pub loop_volume: f32,
     pub loop_original_key: bool,
+    /// The tracks show the Warp switch, transients and markers.
+    pub warp_view: bool,
     /// The editors under the tracks.
     pub editor: super::editors::EditorsState,
+    /// The Clip Grid.
+    pub grid: super::clip_grid::GridState,
     /// The document and its Edit tool when the shell last looked, so a tool chosen elsewhere is told from the one a
     /// document was saved with.
     #[serde(skip)]
@@ -237,6 +246,12 @@ pub struct StudioState {
     /// An automation value being typed.
     #[serde(skip)]
     pub(super) entry: Option<super::automation::Entry>,
+    /// The Solo tool is held on a region.
+    #[serde(skip)]
+    pub(super) holding_solo: bool,
+    /// The Automation Select tool's points.
+    #[serde(skip)]
+    pub(super) picked: Option<super::auto_select::Picked>,
     /// The views the Zoom tool left, to go back to.
     #[serde(skip)]
     pub(super) zooms: Vec<(f64, i64)>,
@@ -253,7 +268,7 @@ impl Default for StudioState {
             right: None,
             library_w: 240.0,
             inspector_w: 236.0,
-            bottom_h: 400.0,
+            bottom_h: 470.0,
             right_w: 320.0,
             header_w: 316.0,
             tool: ArrangeTool::Pointer,
@@ -265,7 +280,9 @@ impl Default for StudioState {
             fx_open: Vec::new(),
             loop_volume: 0.0,
             loop_original_key: false,
+            warp_view: false,
             editor: Default::default(),
+            grid: Default::default(),
             tool_seen: None,
             tool_menu: false,
             tool_letters: false,
@@ -274,6 +291,8 @@ impl Default for StudioState {
             clips_seen: None,
             press_added: false,
             entry: None,
+            holding_solo: false,
+            picked: None,
             zooms: Vec::new(),
         }
     }
@@ -315,6 +334,7 @@ impl StudioState {
                 Edge::Bottom => self.bottom_h,
                 Edge::Right => self.right_w,
                 Edge::Headers => self.header_w,
+                Edge::Grid => self.grid.width,
             },
         );
         // A saved size may be anything a file can hold.
@@ -330,6 +350,7 @@ impl StudioState {
             Edge::Bottom => self.bottom_h = size,
             Edge::Right => self.right_w = size,
             Edge::Headers => self.header_w = size,
+            Edge::Grid => self.grid.width = size,
         }
     }
 }

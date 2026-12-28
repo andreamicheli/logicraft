@@ -34,35 +34,41 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
     };
     let ruler_h = CYCLE_H + BARS_H + global_h;
     let header_w = app.ui.studio.size(Edge::Headers).min((body.width() - 160.0).max(190.0));
-    let tl = Rect::from_min_max(body.min + vec2(header_w, ruler_h), body.max - vec2(12.0, 14.0));
+    let grid = super::clip_grid::Place::of(app, body, header_w, ruler_h);
+    let (whole, body) = (body, grid.over_foot(body));
+    let tl = grid.lanes(body);
     let top = body.with_max_y(tl.min.y);
     // Zoom Toggle works out the track area from the Edit window's body: give it the one that has these lanes.
-    let columns = crate::edit_window::edit_columns(app.engine.session());
     let probe = Rect::from_min_size(egui::Pos2::ZERO, vec2(4000.0, 4000.0));
     let inner = crate::edit_window::track_area(app.engine.session(), probe);
     let zoom_body = Rect::from_min_max(tl.min - inner.min.to_vec2(), tl.max + (probe.max - inner.max));
-    let area = TimelineArea { full: body, body: zoom_body, top, tl, cols: &columns[..0] };
+    let area = TimelineArea { full: body, body: zoom_body, top, tl, cols: &grid.column() };
     crate::edit_window::timeline(app, ui, &area, |app, ui| {
         ui.painter().rect_filled(top, 0.0, t.ruler_bg);
         let bars = Rect::from_min_max(pos2(tl.min.x, top.min.y), pos2(tl.max.x, top.min.y + CYCLE_H + BARS_H));
-        ruler(app, ui, tl, bars);
-        if !global.is_empty() {
-            let chords = Rect::from_min_max(pos2(tl.min.x, top.max.y - super::chord_track::HEIGHT), pos2(tl.max.x, top.max.y));
-            crate::edit_window::draw_rulers(app, ui, top.with_min_y(bars.max.y).with_max_y(chords.min.y), tl, &global);
+        if grid.tracks {
+            ruler(app, ui, tl, bars);
+            if !global.is_empty() {
+                let chords = Rect::from_min_max(pos2(tl.min.x, top.max.y - super::chord_track::HEIGHT), pos2(tl.max.x, top.max.y));
+                crate::edit_window::draw_rulers(app, ui, top.with_min_y(bars.max.y).with_max_y(chords.min.y), tl, &global);
+            }
         }
-        header_corner(app, ui, Rect::from_min_max(top.min, pos2(tl.min.x, bars.max.y)));
+        header_corner(app, ui, Rect::from_min_max(top.min, pos2(top.min.x + header_w, bars.max.y)));
         ui.painter().hline(top.x_range(), top.max.y - 0.5, Stroke::new(1.0, t.border));
         ui.painter().vline(tl.min.x - 0.5, top.y_range(), Stroke::new(1.0, t.border));
     });
-    // After the timeline, whose overlay over the rulers would otherwise take the lane's clicks.
-    if !global.is_empty() {
-        let chords = Rect::from_min_max(pos2(tl.min.x, top.max.y - super::chord_track::HEIGHT), pos2(tl.max.x, top.max.y));
-        super::chord_track::lane(app, ui, top.with_min_y(chords.min.y), tl, chords);
+    super::clip_grid::show(app, ui, &grid, tl);
+    if grid.tracks {
+        // After the timeline, whose overlay over the rulers would otherwise take the lane's clicks.
+        if !global.is_empty() {
+            let chords = Rect::from_min_max(pos2(tl.min.x, top.max.y - super::chord_track::HEIGHT), pos2(tl.max.x, top.max.y));
+            super::chord_track::lane(app, ui, top.with_min_y(chords.min.y), tl, chords);
+        }
+        playhead(app, ui, tl, top);
+        super::gestures::overlay(app, ui, tl);
+        super::automation::entry(app, ui);
     }
-    playhead(app, ui, tl, top);
-    super::gestures::overlay(app, ui, tl);
-    super::automation::entry(app, ui);
-    super::splitter(app, ui, Edge::Headers, Rect::from_min_max(body.min, pos2(tl.min.x, tl.max.y)), body);
+    super::splitter(app, ui, Edge::Headers, Rect::from_min_max(body.min, pos2(body.min.x + header_w, tl.max.y)), whole);
 }
 
 /// The playhead: its line down the lanes while stopped (playing, the Edit window's overlay draws it) and its handle.
@@ -96,7 +102,7 @@ fn header_corner(app: &mut SoundApp, ui: &mut Ui, r: Rect) {
 }
 
 /// `at` as Snap leaves it: Control for the finer grid, Control-Shift (or Command on a Mac) free.
-fn snapped(app: &SoundApp, ui: &Ui, at: Samples) -> Samples {
+pub(super) fn snapped(app: &SoundApp, ui: &Ui, at: Samples) -> Samples {
     let m = ui.input(|i| i.modifiers);
     let at = at.max(0);
     if m.ctrl && m.shift || m.command && !m.ctrl {
@@ -332,6 +338,7 @@ const FUNCTIONS: Items = &[
     ("Convert Loops to Regions", "region.loop_to_copies", "{}"),
     ("Mute/Unmute", "edit.mute_clips", "{}"),
     ("Quantize", "region.quantize", "{}"),
+    ("Solo Region", "transport.solo_region", "{}"),
     ("Rename...", "clip.rename", "{}"),
     ("Color Palette", "window.color_palette", "{}"),
     ("", "", ""),
@@ -347,6 +354,7 @@ const FUNCTIONS: Items = &[
     ("", "", ""),
     ("Group", "clip.group", "{}"),
     ("Ungroup", "clip.ungroup", "{}"),
+    ("Slice at Transients", "warp.slice", "{}"),
     ("", "", ""),
     ("Set Cycle to Selection", "studio.cycle_selection", "{}"),
 ];
@@ -359,6 +367,7 @@ const REGION: Items = &[
     ("Delete", "edit.clear", "{}"),
     ("", "", ""),
     ("Quantize", "region.quantize", "{}"),
+    ("Solo Region", "transport.solo_region", "{}"),
     ("Rename...", "clip.rename", "{}"),
     ("Color Palette", "window.color_palette", "{}"),
     ("Mute/Unmute", "edit.mute_clips", "{}"),
@@ -388,6 +397,9 @@ fn edit_items(app: &mut SoundApp, ui: &mut Ui) {
 /// The items for the regions selected; the caller has the clicked one among them.
 pub(crate) fn region_menu(app: &mut SoundApp, ui: &mut Ui) {
     items(app, ui, REGION);
+    if let Some(scene) = super::clip_grid::free_scene(app) {
+        command_item(app, ui, "Copy to the Clip Grid", "grid.cell_from_region", json!({"scene": scene}));
+    }
     ui.menu_button(crate::localization::text("Select"), |ui| items(app, ui, SELECT));
     super::takes::region_items(app, ui);
     ui.separator();
@@ -450,22 +462,17 @@ fn tool_menu(app: &mut SoundApp, ui: &mut Ui, r: Rect, alternate: bool) {
     let open = popup.show(|ui| {
         // T again goes back to the Pointer; the letter beside a tool chooses it.
         let pressed = |k: egui::Key| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
-        let typed = ArrangeTool::ALL.into_iter().filter(|t| !opened && t.refusal().is_none()).find(|t| pressed(t.key()));
+        let typed = ArrangeTool::ALL.into_iter().filter(|_| !opened).find(|t| pressed(t.key()));
         if let Some(tool) = typed {
             let _ = app.run("studio.tool", json!({"tool": tool.id(), "alternate": alternate}));
             ui.close();
         }
         for tool in ArrangeTool::ALL {
             ui.horizontal(|ui| {
-                let refusal = tool.refusal();
                 let (at, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
-                tools::draw(ui.painter(), at, tool, if refusal.is_some() { t.text_dim } else { t.text });
+                tools::draw(ui.painter(), at, tool, t.text);
                 let item = egui::Button::selectable(tool == now, crate::localization::text(tool.label())).shortcut_text(tool.key().name());
-                let mut resp = ui.add_enabled(refusal.is_none(), item);
-                if let Some(why) = refusal {
-                    resp = resp.on_disabled_hover_text(crate::localization::text(why));
-                }
-                if resp.clicked() {
+                if ui.add(item).clicked() {
                     let _ = app.run("studio.tool", json!({"tool": tool.id(), "alternate": alternate}));
                     ui.close();
                 }
@@ -496,6 +503,7 @@ fn menu_row(app: &mut SoundApp, ui: &mut Ui, r: Rect) {
     menu_button(&mut left, text("Functions"), text("Functions menu"), |ui| items(app, ui, FUNCTIONS));
     menu_button(&mut left, text("View"), text("View menu of the tracks area"), |ui| view_items(app, ui));
     left.add_space(6.0);
+    super::clip_grid::view_buttons(app, &mut left);
     let shown = super::commands::shows_automation(app);
     let (at, _) = left.allocate_exact_size(vec2(26.0, 19.0), Sense::hover());
     let resp = left.interact(at, left.scope_id().with("automation"), Sense::click());
@@ -509,6 +517,7 @@ fn menu_row(app: &mut SoundApp, ui: &mut Ui, r: Rect) {
     if resp.on_hover_text(format!("{name} (A)")).clicked() {
         let _ = app.run("studio.automation_view", json!({}));
     }
+    super::warp::view_button(app, &mut left);
     left.add_space(8.0);
     for alternate in [false, true] {
         let (at, _) = left.allocate_exact_size(vec2(38.0, 19.0), Sense::hover());
