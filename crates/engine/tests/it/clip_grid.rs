@@ -311,7 +311,7 @@ fn a_cell_pastes_as_a_region_and_a_region_as_a_cell() {
         run(e, "edit.paste", json!({"tracks": [t], "at": 4 * BAR}));
         let made = track(e, t);
         assert_eq!(made.clips().len(), before + 1);
-        let region = made.clips().iter().find(|c| c.start == 4 * BAR as i64).unwrap();
+        let region = made.clips().iter().find(|c| c.start == 4 * BAR).unwrap();
         assert!((region.length - put.length * 25).abs() <= 1, "as long as the cell: {}", region.length);
         assert!(soundcraft_mix::Cell::of(&region.extensions).is_none());
     }
