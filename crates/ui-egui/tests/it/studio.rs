@@ -135,6 +135,9 @@ fn every_studio_key_reads_and_names_a_command() {
     for (chord, id) in soundcraft_ui_egui::studio::keys::KEYS {
         let keys = soundcraft_ui_egui::shortcuts::parse(chord);
         assert!(keys.is_some() && !seen.contains(&keys), "{chord}");
+        // Those take a modifier, or are missing, on an Italian keyboard.
+        use egui::Key::{Backslash, Backtick, CloseBracket, OpenBracket, Slash};
+        assert!(!matches!(keys, Some((_, OpenBracket | CloseBracket | Slash | Backslash | Backtick))), "{chord}");
         seen.push(keys);
         assert!(soundcraft_ui_egui::keymap::takes_keys(id), "{chord} runs {id}, which can be given other keys");
     }

@@ -18,20 +18,13 @@ use soundcraft_time::{BarBeat, Range, Samples};
 const MENU_ROW_H: f32 = 26.0;
 const CYCLE_H: f32 = 14.0;
 const BARS_H: f32 = 20.0;
-/// The rulers `G` opens above the tracks.
-const GLOBAL: [&str; 4] = ["markers", "tempo", "meter", "key"];
-
 pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
     let t = Tokens::current();
     let full = ui.max_rect();
     let (menu, body) = full.split_top_bottom_at_y(full.min.y + MENU_ROW_H);
     menu_row(app, ui, menu);
-    let global: Vec<String> = if app.ui.studio.global_tracks { GLOBAL.map(String::from).to_vec() } else { Vec::new() };
-    let global_h = if global.is_empty() {
-        0.0
-    } else {
-        global.iter().map(|r| crate::edit_window::ruler_height(r)).sum::<f32>() + super::chord_track::HEIGHT + 6.0
-    };
+    let chord_h = if app.ui.studio.global_tracks { super::chord_track::HEIGHT } else { 0.0 };
+    let global_h = super::global::height(app) + chord_h;
     let ruler_h = CYCLE_H + BARS_H + global_h;
     let header_w = app.ui.studio.size(Edge::Headers).min((body.width() - 160.0).max(190.0));
     let grid = super::clip_grid::Place::of(app, body, header_w, ruler_h);
@@ -48,9 +41,8 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
         let bars = Rect::from_min_max(pos2(tl.min.x, top.min.y), pos2(tl.max.x, top.min.y + CYCLE_H + BARS_H));
         if grid.tracks {
             ruler(app, ui, tl, bars);
-            if !global.is_empty() {
-                let chords = Rect::from_min_max(pos2(tl.min.x, top.max.y - super::chord_track::HEIGHT), pos2(tl.max.x, top.max.y));
-                crate::edit_window::draw_rulers(app, ui, top.with_min_y(bars.max.y).with_max_y(chords.min.y), tl, &global);
+            if app.ui.studio.global_tracks {
+                super::global::show(app, ui, top.with_min_y(bars.max.y).with_max_y(top.max.y - chord_h), tl);
             }
         }
         header_corner(app, ui, Rect::from_min_max(top.min, pos2(top.min.x + header_w, bars.max.y)));
@@ -60,7 +52,7 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
     super::clip_grid::show(app, ui, &grid, tl);
     if grid.tracks {
         // After the timeline, whose overlay over the rulers would otherwise take the lane's clicks.
-        if !global.is_empty() {
+        if app.ui.studio.global_tracks {
             let chords = Rect::from_min_max(pos2(tl.min.x, top.max.y - super::chord_track::HEIGHT), pos2(tl.max.x, top.max.y));
             super::chord_track::lane(app, ui, top.with_min_y(chords.min.y), tl, chords);
         }
@@ -94,7 +86,7 @@ fn header_corner(app: &mut SoundApp, ui: &mut Ui, r: Rect) {
     ui.painter().rect_filled(r, 0.0, t.studio.menu_row);
     let at = |x: f32| Rect::from_center_size(pos2(x, r.center().y), vec2(24.0, 22.0));
     if flat_icon(ui, at(r.min.x + 20.0), Icon::Plus, crate::localization::text("New Tracks...")).clicked() {
-        let _ = crate::dialogs::open_or_refuse(app, "track.new");
+        let _ = app.run("studio.new_tracks_dialog", json!({}));
     }
     if flat_icon(ui, at(r.min.x + 48.0), Icon::Global, crate::localization::text(Pane::GlobalTracks.label())).clicked() {
         let _ = app.run("studio.toggle_pane", json!({"pane": Pane::GlobalTracks.id()}));
@@ -388,6 +380,8 @@ const FUNCTIONS: Items = &[
 
 /// The context menu of a region, for the selected regions.
 const REGION: Items = &[
+    ("Bounce in Place...", "studio.bounce_in_place", "{}"),
+    ("Export as Loop...", "studio.export_loop", "{}"),
     ("Set Start to Playhead", "region.set_edge", r#"{"edge": "start"}"#),
     ("Set End to Playhead", "region.set_edge", r#"{"edge": "end"}"#),
     ("Repeat Multiple...", "studio.repeat_dialog", "{}"),
