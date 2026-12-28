@@ -50,6 +50,7 @@ pub mod plugin_slot;
 pub mod plugin_windows;
 pub mod preferences;
 pub mod shortcuts;
+mod sidechain_menu;
 pub mod studio;
 pub mod theme;
 pub mod toolbar;

@@ -897,6 +897,7 @@ pub(crate) fn track_context_menu_among(app: &mut SoundApp, ui: &mut Ui, id: Trac
     {
         let _ = app.run("track.remove_from_folder", json!({"tracks": selection}));
     }
+    crate::sidechain_menu::duck_menu(app, ui, id);
     vca_menu(app, ui, &selection);
     headphone_mix_menu(app, ui, &selection);
     // Only the track clicked: the command has one target, and the selection stays as it is.
