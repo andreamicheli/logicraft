@@ -89,10 +89,10 @@ fn backwards(e: &mut Engine, source: SourceId) -> Result<SourceId> {
     let s = e.session();
     let name = s.sources.iter().find(|x| x.id == source).map(|x| x.name.clone()).ok_or_else(|| bad(ID, "the source is gone"))?;
     let audio = s.pool.get(source).ok_or_else(|| bad(ID, format!("the audio of “{name}” is missing")))?;
-    if soundcraft_mix::source_frames(&audio) > crate::io::render_limit(usize::from(audio.buffer.num_channels().max(1))) {
+    if soundcraft_mix::source_frames(audio) > crate::io::render_limit(usize::from(audio.buffer.num_channels().max(1))) {
         return Err(bad(ID, format!("“{name}” is too long to reverse")));
     }
-    let audio = soundcraft_mix::whole(&audio).map_err(|why| bad(ID, why))?;
+    let audio = soundcraft_mix::whole(audio).map_err(|why| bad(ID, why))?;
     let mut buf = audio.buffer.clone();
     soundcraft_dsp::offline::reverse(&mut buf.channels);
     let folder = crate::io::RenderFolder::for_session(e);

@@ -115,7 +115,7 @@ fn fade(app: &mut SoundApp, ui: &mut Ui, s: &Session, audio: &[&Clip], fade_in: 
     }
     let bent = common(audio.iter().map(|c| (of(c).curvature * 100.0).round() as i64)).map(|v| v as f64);
     let spec = Spec { min: -100.0, max: 100.0, default: 0.0, per_point: 1.0, step: 5.0, show: &|v| format!("{v:+.0}") };
-    field(ui, "", |ui| {
+    field(ui, "Curve", |ui| {
         let w = ui.available_width();
         let spoken = crate::localized_format!("{name} curve", name = name);
         if let Some(change) = value::drag_value(ui, egui::Id::unique(("region_curve", side)), &spoken, bent, w, &spec) {
