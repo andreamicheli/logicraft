@@ -2,13 +2,14 @@
 //!
 //! A key is told by where it is on the keyboard, not by what is printed on it, so the piano has the same shape on every
 //! layout. The names below are those of a US keyboard, as egui names positions; on an Italian one the keys `;` and `'`
-//! are printed `ò` and `à`.
+//! are printed `ò` and `à`, and the window calls them that ([`layout`]).
 //!
 //! What is played goes into the MIDI input like a device's messages ([`soundcraft_playback::midi::TYPING_PORT`]), so a
 //! record-enabled track plays and records it and Capture Performance finds it. When no track listens to MIDI input, the
 //! selected track's instrument sounds the notes instead. The note entry of the editors reads [`Typing::played`], which
 //! also holds what the MIDI devices play.
 
+mod layout;
 mod window;
 
 pub(super) use window::show;
@@ -112,8 +113,8 @@ pub struct Typing {
     ringing: Vec<(TrackId, u8)>,
     bend: Option<Key>,
     pub(super) modulation: u8,
-    /// What the keys type on this keyboard, learned as they are pressed.
-    pub(super) printed: BTreeMap<usize, String>,
+    /// What is printed on the keys.
+    pub(super) names: layout::KeyNames,
     /// What was played since the frame before.
     pub(super) played: Vec<Played>,
 }
@@ -130,7 +131,7 @@ impl Default for Typing {
             ringing: Vec::new(),
             bend: None,
             modulation: 0,
-            printed: BTreeMap::new(),
+            names: layout::KeyNames::default(),
             played: Vec::new(),
         }
     }
@@ -328,6 +329,8 @@ fn key_up(app: &mut SoundApp, key: Key) -> bool {
 /// go on to the shortcuts, and a text field keeps its letters.
 pub(crate) fn take_keys(app: &mut SoundApp, ctx: &egui::Context) {
     app.ui.studio.typing.played.clear();
+    ctx.input(|i| app.ui.studio.typing.names.learn(&i.events));
+    app.ui.studio.typing.names.settle();
     let on = active(app);
     if let Some(m) = &mut app.midi_inputs {
         m.set_typing(on);
@@ -351,30 +354,26 @@ pub(crate) fn take_keys(app: &mut SoundApp, ctx: &egui::Context) {
     let typing_text = ctx.text_edit_focused();
     let events = ctx.input_mut(|i| std::mem::take(&mut i.events));
     let mut kept = Vec::with_capacity(events.len());
-    let mut last: Option<usize> = None;
+    // Whether the text that follows is of a key that played.
+    let mut played = false;
     for event in events {
         let took = match &event {
             egui::Event::Key { key, physical_key, pressed, repeat, modifiers } => {
                 let at = physical_key.unwrap_or(*key);
-                last = None;
+                played = false;
                 if !pressed {
                     key_up(app, at)
                 } else if typing_text || modifiers.any() || !uses(at) {
                     false
                 } else {
-                    last = NOTES.iter().position(|k| *k == at);
+                    played = true;
                     if !repeat {
                         key_down(app, at);
                     }
                     true
                 }
             }
-            egui::Event::Text(typed) if last.is_some() => {
-                if let Some(i) = last.take() {
-                    app.ui.studio.typing.printed.insert(i, typed.to_uppercase());
-                }
-                true
-            }
+            egui::Event::Text(_) => std::mem::take(&mut played),
             _ => false,
         };
         if !took {
