@@ -4821,7 +4821,9 @@ fn with_transparency_a_selected_clips_waveform_reads_on_what_shows() {
 fn drawn_rects(shape: &Shape) -> Vec<Rect> {
     match shape {
         Shape::Rect(r) => vec![r.rect],
-        Shape::Mesh(m) => m.vertices.chunks_exact(4).map(|quad| quad.iter().fold(Rect::NOTHING, |r, v| r.union(Rect::from_pos(v.pos)))).collect(),
+        Shape::Mesh(m) => {
+            m.vertices.as_chunks::<4>().0.iter().map(|quad| quad.iter().fold(Rect::NOTHING, |r, v| r.union(Rect::from_pos(v.pos)))).collect()
+        }
         _ => Vec::new(),
     }
 }

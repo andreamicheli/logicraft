@@ -242,6 +242,8 @@ impl SoundApp {
             rendering: Default::default(),
             #[cfg(any(unix, windows))]
             media: Default::default(),
+            #[cfg(any(unix, windows))]
+            missing_audio: Default::default(),
             #[cfg(test)]
             _palette_lock: theme::lock_test_palette(),
             #[cfg(test)]
@@ -428,6 +430,8 @@ impl SoundApp {
             import::step(self, ctx);
             #[cfg(any(unix, windows))]
             crate::media_catalog::step(self, ctx);
+            #[cfg(any(unix, windows))]
+            crate::missing_audio::step(self);
             updates_ui::tick(self, ctx);
             crate::studio::loop_browser::tick(self, ctx);
         }

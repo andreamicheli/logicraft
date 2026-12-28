@@ -436,6 +436,16 @@ impl SoundApp {
         Ok(())
     }
 
+    /// A gesture belongs to the tool it began with: it is dropped when a command changed the tool from `before`, also when
+    /// two changes land before the editor draws again.
+    fn drop_other_tools_gesture(&mut self, before: Option<soundcraft_engine::cmd::MidiEditorTool>) {
+        if before.is_some_and(|t| t != soundcraft_engine::cmd::MidiEditorTool::current(self.engine.session())) {
+            self.midi.erasing = None;
+            self.midi.drag = None;
+            self.midi.band = None;
+        }
+    }
+
     fn run_following(&mut self, id: &str, mut params: Value, follow_notes: bool) -> Result<Value, String> {
         let _language = crate::localization::enter(self.ui.language);
         // Every direct control command takes this path. Do not let one adopt media or open
@@ -567,13 +577,7 @@ impl SoundApp {
                     self.document_replaced();
                     self.announce_opened(&v, take_note);
                 }
-                if tool_before.is_some_and(|t| t != soundcraft_engine::cmd::MidiEditorTool::current(self.engine.session())) {
-                    // A gesture belongs to the tool it began with: drop it when the tool changes,
-                    // also when two changes land before the editor draws again.
-                    self.midi.erasing = None;
-                    self.midi.drag = None;
-                    self.midi.band = None;
-                }
+                self.drop_other_tools_gesture(tool_before);
                 if let Some((clip, before)) = notes_before {
                     if by_value {
                         midi_editor::follow_notes_by_value(self, clip, before.as_deref());

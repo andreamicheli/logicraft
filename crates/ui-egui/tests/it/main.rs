@@ -84,6 +84,7 @@ mod midi_reference;
 mod midi_tools;
 mod midi_track_offsets;
 mod midi_view_switch;
+mod missing_audio;
 mod mix_all_views_insert_instrument;
 mod mix_color_bands;
 mod mix_comments;

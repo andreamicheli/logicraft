@@ -500,7 +500,7 @@ fn field_row(app: &mut SoundApp, ui: &mut Ui, track: &Track, head: Rect, head_bg
             crate::plugin_browser::drop_target(app, ui, &resp, target);
             if track.kind == TrackKind::Instrument {
                 let instrument = track.instrument.as_ref();
-                let name = instrument.map_or_else(|| crate::localization::text("no instrument"), crate::mix_window::shown_name);
+                let name = instrument.map_or_else(|| crate::localization::text("no instrument").into(), crate::mix_window::shown_name);
                 ui.painter().with_clip_rect(field).text(pos2(field.min.x + 5.0, field.center().y), Align2::LEFT_CENTER, name, bold(10.0), t.text);
                 let tip = crate::localization::text("Instrument");
                 let tip = instrument.map_or_else(|| tip.into(), |plugin| format!("{tip}: {}", crate::mix_window::full_name(plugin)));

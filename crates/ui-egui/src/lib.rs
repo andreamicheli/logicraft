@@ -38,6 +38,8 @@ pub mod look;
 #[cfg(any(unix, windows))]
 pub mod media_catalog;
 pub mod menus;
+#[cfg(any(unix, windows))]
+pub mod missing_audio;
 pub mod mix_window;
 mod name_fit;
 pub mod opening;
@@ -1127,6 +1129,8 @@ pub struct SoundApp {
     pub rendering: rendering::Rendering,
     #[cfg(any(unix, windows))]
     pub media: media_catalog::MediaCatalog,
+    #[cfg(any(unix, windows))]
+    pub missing_audio: missing_audio::MissingAudio,
     /// Test-only: owns the process-wide palette lock while this app exists, so frames painted
     /// and colour assertions in one test can never straddle another test's palette change.
     #[cfg(test)]

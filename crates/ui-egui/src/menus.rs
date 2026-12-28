@@ -151,6 +151,8 @@ pub const UI_COMMANDS: &[(&str, &str, &str, Option<&str>)] = &[
     ("render.cancel", "Cancel Rendering", "", None),
     ("window.session_info", "Session Info", "", None),
     ("window.audio_health", "Session Audio Health", "", None),
+    #[cfg(any(unix, windows))]
+    ("window.missing_audio", "Missing Audio...", "", None),
     ("window.about", "About SoundCraft", "", None),
     ("window.close", "Close Window", "Window > Close Window", Some("Cmd+W")),
     ("window.hide_floating", "Hide All Floating Windows", "Window > Hide All Floating Windows", Some("Cmd+Ctrl+W")),
@@ -528,6 +530,10 @@ pub fn menu_bar(app: &mut SoundApp, ui: &mut egui::Ui) {
                         }
                         if ui.button(crate::localization::text("Session Audio Health")).clicked() {
                             let _ = app.run("window.audio_health", json!({"value": true}));
+                        }
+                        #[cfg(any(unix, windows))]
+                        if ui.button(crate::localization::text("Missing Audio...")).clicked() {
+                            let _ = app.run("window.missing_audio", json!({"value": true}));
                         }
                         ui.separator();
                         if ui.button(crate::localization::text("Quit")).clicked() {
@@ -1385,6 +1391,8 @@ pub fn run_ui_command(app: &mut SoundApp, id: &str, p: &Value) -> Option<Result<
             app.audio_health_report = None;
             toggle(&mut app.ui.show_audio_health)
         }
+        #[cfg(any(unix, windows))]
+        "window.missing_audio" => toggle(&mut app.missing_audio.open),
         "window.about" => toggle(&mut app.ui.show_about),
         "window.midi_editor" => toggle(&mut app.ui.show_midi_editor),
         "window.midi_front" => {
@@ -1503,6 +1511,10 @@ pub fn run_ui_command(app: &mut SoundApp, id: &str, p: &Value) -> Option<Result<
             app.ui.show_plugin_slot = false;
             app.ui.show_session_info = false;
             app.ui.show_audio_health = false;
+            #[cfg(any(unix, windows))]
+            {
+                app.missing_audio.open = false;
+            }
             app.ui.show_preferences = false;
             crate::preferences::discard_drafts(app);
             app.ui.show_automation = false;

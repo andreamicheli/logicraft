@@ -1659,6 +1659,18 @@ impl Engine {
         self.state_gens.get(&(track, slot)).copied().unwrap_or(0)
     }
 
+    /// The plugins `ids` can be loaded now: a host makes the instances it couldn't, with the settings the session holds.
+    pub(crate) fn load_plugins_again(&mut self, ids: &[String]) {
+        let wants = |ins: &soundcraft_model::Insert| ids.contains(&ins.plugin);
+        let mut slots = Vec::new();
+        for t in &self.doc.tracks {
+            slots.extend(t.mixer.inserts.iter().enumerate().filter(|(_, ins)| ins.as_ref().is_some_and(wants)).map(|(slot, _)| (t.id, slot)));
+            slots.extend(t.instrument.as_ref().filter(|ins| wants(ins)).map(|_| (t.id, soundcraft_mix::INSTRUMENT_SLOT)));
+        }
+        slots.into_iter().for_each(|(track, slot)| self.replace_plugin_state(track, slot));
+        self.revision = self.revision.wrapping_add(1);
+    }
+
     /// Marks the state now stored for a slot as given on purpose: its live instance must take it.
     pub(crate) fn replace_plugin_state(&mut self, track: TrackId, slot: usize) {
         let g = self.next_state_gen;

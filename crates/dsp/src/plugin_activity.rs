@@ -138,7 +138,7 @@ impl Journal {
 }
 
 /// Keeps one line per note whatever the plugin calls itself.
-fn one_line(s: &str) -> String {
+pub(crate) fn one_line(s: &str) -> String {
     s.chars().map(|c| if c.is_control() { ' ' } else { c }).take(MAX_NAME).collect::<String>().trim().to_owned()
 }
 

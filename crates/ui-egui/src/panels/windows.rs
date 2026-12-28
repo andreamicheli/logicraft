@@ -11,6 +11,8 @@ use std::sync::{Arc, OnceLock};
 
 pub fn show(app: &mut SoundApp, ctx: &egui::Context) {
     audio_health(app, ctx);
+    #[cfg(any(unix, windows))]
+    crate::missing_audio::show(app, ctx);
     automation(app, ctx);
     super::color_palette::show(app, ctx);
     disk_usage(app, ctx);
