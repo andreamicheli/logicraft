@@ -179,7 +179,7 @@ pub(crate) fn keys(app: &mut SoundApp, ctx: &egui::Context) {
         let steps = [(Modifiers::SHIFT, 0.1), (Modifiers::NONE, 0.01)];
         let by = steps.iter().find_map(|(m, part)| {
             let up = pressed(*m, Key::ArrowUp);
-            (up || pressed(*m, Key::ArrowDown)).then(|| if up { *part } else { -*part } * (hi - lo))
+            (up || pressed(*m, Key::ArrowDown)).then_some(if up { *part } else { -*part } * (hi - lo))
         });
         if let Some((change, _)) = by.and_then(|by| moved(track, &picked.line, &picked.at, 0, by)) {
             commit(app, &picked.line, &change);
