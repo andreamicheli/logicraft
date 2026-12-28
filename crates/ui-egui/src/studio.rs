@@ -6,7 +6,7 @@
 
 pub(crate) mod actions;
 pub(crate) mod arrange;
-mod audio_editor;
+pub(crate) mod audio_editor;
 mod automation;
 mod bottom;
 pub(crate) mod commands;

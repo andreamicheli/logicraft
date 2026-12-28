@@ -295,7 +295,13 @@ fn automation_rows(app: &SoundApp, ui: &mut Ui, ed: &Editor<'_>, out: &mut Vec<A
         }
     };
     item(ui, text("Volume"), "volume".into());
-    item(ui, text("Pan"), "pan".into());
+    // A stereo track has a panner for each side.
+    if track.mixer.pan.len() > 1 {
+        item(ui, text("Pan Left"), "pan".into());
+        item(ui, text("Pan Right"), "pan2".into());
+    } else {
+        item(ui, text("Pan"), "pan".into());
+    }
     item(ui, text("Mute"), "mute".into());
     let instrument = track.instrument.as_ref().map(|i| (soundcraft_model::INSTRUMENT_AUTO_SLOT, i));
     let inserts = track.mixer.inserts.iter().enumerate().filter_map(|(i, x)| Some((i as u8, x.as_ref()?)));

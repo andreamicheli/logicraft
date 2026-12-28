@@ -59,6 +59,7 @@ mod sampler_instrument;
 mod sampler_tempo;
 mod setup_more;
 pub mod source_file;
+pub(crate) use source_file::Change;
 mod steps;
 mod strip_silence;
 mod surround;
