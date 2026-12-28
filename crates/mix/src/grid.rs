@@ -32,6 +32,8 @@ pub enum Quantize {
     Note(i64),
     /// So many bars.
     Bars(i64),
+    /// The end of the round that plays on the track, or a bar where nothing does.
+    CellEnd,
     /// What the session says.
     #[default]
     Global,
@@ -39,7 +41,7 @@ pub enum Quantize {
 
 impl Quantize {
     /// Every value with its id, but [`Quantize::Global`].
-    pub const ALL: [(&'static str, Quantize); 9] = [
+    pub const ALL: [(&'static str, Quantize); 10] = [
         ("off", Quantize::Off),
         ("1/16", Quantize::Note(TICKS_PER_QUARTER / 4)),
         ("1/8", Quantize::Note(TICKS_PER_QUARTER / 2)),
@@ -49,6 +51,7 @@ impl Quantize {
         ("2 bars", Quantize::Bars(2)),
         ("4 bars", Quantize::Bars(4)),
         ("8 bars", Quantize::Bars(8)),
+        ("cell_end", Quantize::CellEnd),
     ];
 
     pub fn from_id(id: &str) -> Option<Quantize> {
@@ -57,6 +60,14 @@ impl Quantize {
 
     pub fn id(self) -> &'static str {
         Self::ALL.iter().find(|(_, q)| *q == self).map_or("global", |(name, _)| name)
+    }
+
+    /// This as a line that is known ahead: what plays on a track doesn't matter to it.
+    pub fn ahead(self, s: &Session) -> Quantize {
+        match if self == Quantize::Global { global_quantize(s) } else { self } {
+            Quantize::CellEnd => Quantize::Bars(1),
+            line => line,
+        }
     }
 
     /// The first line at or after `tick` of the timeline.
@@ -77,6 +88,7 @@ impl Quantize {
                 let into = tick.saturating_sub(start);
                 start.saturating_add(into.saturating_add(step - 1).div_euclid(step).saturating_mul(step)).min(next)
             }
+            Quantize::CellEnd => Quantize::Bars(1).line(s, tick, bars),
             Quantize::Bars(n) => {
                 let mut bar = s.tempo.bar_beat_at_tick(tick).bar;
                 if s.tempo.bar_start_tick(bar) < tick {
@@ -124,11 +136,17 @@ pub enum PlayFrom {
     StopPosition,
     /// As far in as the cell it takes over from.
     PlayingPosition,
+    /// Where it would be had it played since the start of the song.
+    PlayheadPosition,
 }
 
 impl PlayFrom {
-    pub const ALL: [(&'static str, PlayFrom); 3] =
-        [("start", PlayFrom::Start), ("stop_position", PlayFrom::StopPosition), ("playing_position", PlayFrom::PlayingPosition)];
+    pub const ALL: [(&'static str, PlayFrom); 4] = [
+        ("start", PlayFrom::Start),
+        ("stop_position", PlayFrom::StopPosition),
+        ("playing_position", PlayFrom::PlayingPosition),
+        ("playhead_position", PlayFrom::PlayheadPosition),
+    ];
 
     pub fn from_id(id: &str) -> Option<PlayFrom> {
         Self::ALL.iter().find(|(name, _)| *name == id).map(|(_, m)| *m)

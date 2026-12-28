@@ -1081,7 +1081,7 @@ fn show_all_tracks(e: &mut Engine, _: &Value) -> Result<Value> {
     Ok(json!({"tracks": shown}))
 }
 
-fn duplicate(e: &mut Engine, p: &Value) -> Result<Value> {
+pub(super) fn duplicate(e: &mut Engine, p: &Value) -> Result<Value> {
     let tracks = tracks_required(e, "track.duplicate", p)?;
     let (pl, auto, ins, snd) =
         (bool_or(p, "playlists", true), bool_or(p, "automation", true), bool_or(p, "inserts", true), bool_or(p, "sends", true));

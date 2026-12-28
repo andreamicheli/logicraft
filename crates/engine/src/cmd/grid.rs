@@ -1,6 +1,7 @@
 //! `grid.*`: the Clip Grid ([`crate::grid`]). What a cell is belongs to the document and is undone; what plays is
 //! transport state and is not.
 
+use super::grid_scenes::track_for;
 use super::{CommandSpec, always, bad, clip_ids_param, flag_param, position_param, range_param, str_param, track_param};
 use crate::grid::{self, MAX_SCENES, Scene, cell, cell_in, scenes};
 use crate::grid_take::CellTake;
@@ -23,7 +24,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Get Clip Grid",
             [],
             None,
-            "{} → {quantize, recording, scenes: [{id, name}], pads: [{note, channel?, track?, scene?}], tracks: [{track, name, plays: cells|regions, playing?, into?: ticks, queued?, stopping, switching, cells: [{clip, scene, name, kind, loop, length: ticks, start: ticks, quantize, mode, from, follow_tempo?, then?, after?: bars}]}]}",
+            "{} → {quantize, recording, scenes: [{id, name, quantize?}], pads: [{note, channel?, track?, scene?}], tracks: [{track, name, plays: cells|regions, playing?, into?: ticks, queued?, waits_for_play?: a cell that starts with the transport, stopping, switching, cells: [{clip, scene, name, kind, loop, length: ticks, start: ticks, quantize, mode, from, follow_tempo?, then?, after?: bars}]}]}",
             always,
             get
         ),
@@ -32,7 +33,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Set Grid Quantize Start",
             [],
             None,
-            "{quantize: off|1/16|1/8|1/4|1/2|1 bar|2 bars|4 bars|8 bars} — for the cells set to `global`",
+            "{quantize: off|1/16|1/8|1/4|1/2|1 bar|2 bars|4 bars|8 bars|cell_end (when the round that plays on the track is over)} — for the cells set to `global`",
             always,
             set_quantize
         ),
@@ -55,7 +56,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Copy Region to Cell",
             [],
             None,
-            "{clip?/clips?: regions of the tracks area, the selected ones by default, scene: id or name of the first, track?: for one region, move?: false (takes the regions off the tracks area)} → {cells}; regions of one track go into scenes one after another",
+            "{clip?/clips?: regions of the tracks area, the selected ones by default, scene: id or name of the first, track?: for one region, new_track?: false (a new last track for one region, made like its own), move?: false (takes the regions off the tracks area)} → {cells}; regions of one track go into scenes one after another",
             always,
             from_region
         ),
@@ -73,7 +74,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Set Cell Properties",
             [],
             None,
-            "{cell? | cells? | track?, scene?, loop?, length?: ticks, bars?: length in bars, start?: ticks, quantize?: as grid.set_quantize or global, mode?: start_stop|momentary|retrigger, from?: start|stop_position|playing_position, follow_tempo?: bool (audio: fitted to the tempo again when it changes), then?: nothing|next|previous|first|random|again|stop (what the track plays after `after` bars of it), after?: 1..256 (4)}",
+            "{cell? | cells? | track?, scene?, loop?, length?: ticks, bars?: length in bars, start?: ticks, quantize?: as grid.set_quantize or global, mode?: start_stop|momentary|retrigger, from?: start|stop_position|playing_position|playhead_position (as if it had played since bar 1), follow_tempo?: bool (audio: fitted to the tempo again when it changes), then?: nothing|next|previous|first|random|again|stop (what the track plays after `after` bars of it), after?: 1..256 (4)}",
             always,
             cell_set
         ),
@@ -82,7 +83,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Move Cell",
             [],
             None,
-            "{cell, scene: id or name, track?: its own, copy?: false} → {clip} — in place of what is there",
+            "{cell, scene: id or name, track?: its own, new_track?: false (a new last one, made like its own), copy?: false} → {clip} — in place of what is there",
             always,
             cell_move
         ),
@@ -92,7 +93,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Copy Cell to Tracks",
             [],
             None,
-            "{cell, at?: position (the playhead), track?: its own, rounds?: 1..1000 (1)} → {clips}",
+            "{cell, at?: position (the playhead), track?: its own, new_track?: false (a new last one, made like its own), rounds?: 1..1000 (1)} → {clips}",
             always,
             to_tracks
         ),
@@ -103,7 +104,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Start Scene",
             [],
             None,
-            "{scene: id or name, quantize?, stop_others?: true (tracks without a cell there stop theirs)} → {started, frozen: names of the tracks whose cell stayed off, as they are frozen}",
+            "{scene: id or name, quantize?: the scene's own, stop_others?: true (tracks without a cell there stop theirs)} → {started, frozen: names of the tracks whose cell stayed off, as they are frozen}",
             always,
             launch_scene
         ),
@@ -191,13 +192,13 @@ pub(super) fn cell_param(e: &Engine, cmd: &str, p: &Value) -> Result<ClipId> {
     found.ok_or_else(|| bad(cmd, "no cell there"))
 }
 
-fn cells_param(e: &Engine, cmd: &str, p: &Value) -> Result<Vec<ClipId>> {
+pub(super) fn cells_param(e: &Engine, cmd: &str, p: &Value) -> Result<Vec<ClipId>> {
     let Some(list) = p.get("cells").and_then(Value::as_array) else { return cell_param(e, cmd, p).map(|id| vec![id]) };
     let known = |v: &Value| v.as_u64().map(ClipId).filter(|id| cell(e.session(), *id).is_some());
     list.iter().map(|v| known(v).ok_or_else(|| bad(cmd, format!("no cell {v}")))).collect()
 }
 
-fn quantize_param(cmd: &str, p: &Value) -> Result<Option<Quantize>> {
+pub(super) fn quantize_param(cmd: &str, p: &Value) -> Result<Option<Quantize>> {
     word(cmd, p, "quantize", Quantize::from_id)
 }
 
@@ -253,6 +254,7 @@ fn get(e: &mut Engine, _: &Value) -> Result<Value> {
                 "playing": state.playing,
                 "into": state.playing.map(|_| state.into),
                 "queued": state.queued,
+                "waits_for_play": state.held,
                 "stopping": state.stopping,
                 "switching": state.switching,
                 "cells": cells,
@@ -283,7 +285,7 @@ pub(super) fn insert_scene(e: &mut Engine, cmd: &str, name: String, index: Optio
         return Err(bad(cmd, format!("there are {MAX_SCENES} scenes already")));
     }
     let id = all.iter().map(|x| x.id).max().unwrap_or(0).saturating_add(1);
-    all.insert(index.unwrap_or(all.len()).min(all.len()), Scene { id, name });
+    all.insert(index.unwrap_or(all.len()).min(all.len()), Scene { id, name, quantize: None });
     grid::set_scenes(e.session_mut(), all)?;
     Ok(id)
 }
@@ -396,6 +398,12 @@ pub(super) fn aside(
     Ok(clip)
 }
 
+/// Whether a new track is asked for, in place of `to`.
+fn new_track(cmd: &str, p: &Value, to: Option<TrackId>) -> Result<bool> {
+    let new = flag_param(p, cmd, "new_track")?;
+    if new && to.is_some() { Err(bad(cmd, "`track` and `new_track` can't both be used")) } else { Ok(new) }
+}
+
 fn from_region(e: &mut Engine, p: &Value) -> Result<Value> {
     const CMD: &str = "grid.cell_from_region";
     let ids = clip_ids_param(e, p);
@@ -414,7 +422,16 @@ fn from_region(e: &mut Engine, p: &Value) -> Result<Value> {
     if to.is_some() && regions.len() > 1 {
         return Err(bad(CMD, "`track` goes with one region"));
     }
+    let new_track = new_track(CMD, p, to)?;
+    if new_track && regions.len() > 1 {
+        return Err(bad(CMD, "`new_track` goes with one region"));
+    }
     regions.sort_by_key(|(t, c)| (s.track_index(*t), c.start));
+    let to = match regions.first() {
+        Some((from, clip)) if new_track => Some(track_for(e, CMD, clip, *from)?),
+        _ => to,
+    };
+    let s = e.session();
     let mut all = scenes(s);
     let mut next: std::collections::HashMap<TrackId, usize> = std::collections::HashMap::new();
     let start = all.iter().position(|x| x.id == first).unwrap_or(0);
@@ -541,8 +558,16 @@ fn cell_move(e: &mut Engine, p: &Value) -> Result<Value> {
     let to = track_param(e, CMD, p, "track")?;
     let copy = flag_param(p, CMD, "copy")?;
     let s = e.session();
-    let (from, clip, was) = cell(s, id).ok_or_else(|| bad(CMD, format!("no cell {}", id.0)))?;
-    let to = to.unwrap_or(from);
+    let (from, clip, _) = cell(s, id).ok_or_else(|| bad(CMD, format!("no cell {}", id.0)))?;
+    let to = match new_track(CMD, p, to)? {
+        true => {
+            let clip = clip.clone();
+            track_for(e, CMD, &clip, from)?
+        }
+        false => to.unwrap_or(from),
+    };
+    let s = e.session();
+    let (_, clip, was) = cell(s, id).ok_or_else(|| bad(CMD, format!("no cell {}", id.0)))?;
     if (to, scene) == (from, was.scene) {
         return Ok(json!({"clip": id}));
     }
@@ -571,8 +596,9 @@ fn to_tracks(e: &mut Engine, p: &Value) -> Result<Value> {
     let to = track_param(e, CMD, p, "track")?;
     let rounds = whole(CMD, p, "rounds", 1..=1000)?.unwrap_or(1);
     let (from, clip, was) = cell(e.session(), id).ok_or_else(|| bad(CMD, format!("no cell {}", id.0)))?;
-    let to = to.unwrap_or(from);
-    if let Some(why) = grid::refusal(e.session(), clip, to) {
+    let clip = clip.clone();
+    let to = if new_track(CMD, p, to)? { track_for(e, CMD, &clip, from)? } else { to.unwrap_or(from) };
+    if let Some(why) = grid::refusal(e.session(), &clip, to) {
         return Err(bad(CMD, why));
     }
     let rounds = if was.looped { rounds } else { 1 };
@@ -592,7 +618,9 @@ fn to_tracks(e: &mut Engine, p: &Value) -> Result<Value> {
 
 /// A frozen track plays its render whatever the grid says, so its cells stay as they are. It can go back to its regions.
 fn off_frozen(s: &Session, ask: &GridAsk) -> Option<String> {
-    let (GridAsk::Launch { track, .. } | GridAsk::Stop { track, .. } | GridAsk::Cells { track, .. }) = ask else { return None };
+    let (GridAsk::Launch { track, .. } | GridAsk::Stop { track, .. } | GridAsk::Cells { track, .. } | GridAsk::Queue { track, .. }) = ask else {
+        return None;
+    };
     s.track(*track).filter(|t| t.freeze().is_some()).map(|t| t.name.clone())
 }
 
@@ -602,13 +630,13 @@ fn refuse_frozen(s: &Session, cmd: &str, asks: &[GridAsk]) -> Result<()> {
 }
 
 /// Asks the player, which must be there.
-fn ask(e: &mut Engine, cmd: &str, asks: &[GridAsk]) -> Result<()> {
+pub(super) fn ask(e: &mut Engine, cmd: &str, asks: &[GridAsk]) -> Result<()> {
     if !e.grid_feed().attached() {
         return Err(bad(cmd, "nothing plays the grid here: it needs the app's audio engine, or grid.render"));
     }
     refuse_frozen(e.session(), cmd, asks)?;
     for ask in asks {
-        if let GridAsk::Launch { cell: id, .. } = ask
+        if let GridAsk::Launch { cell: id, .. } | GridAsk::Queue { cell: Some(id), .. } = ask
             && let Some((_, clip, _)) = cell(e.session(), *id)
         {
             soundcraft_mix::prime_clip(e.session(), clip);
@@ -629,7 +657,7 @@ fn ask(e: &mut Engine, cmd: &str, asks: &[GridAsk]) -> Result<()> {
 }
 
 /// When to start: at once when the transport is stopped, as playback begins on a bar.
-fn when(e: &Engine, cmd: &str, p: &Value) -> Result<Quantize> {
+pub(super) fn when(e: &Engine, cmd: &str, p: &Value) -> Result<Quantize> {
     let asked = quantize_param(cmd, p)?;
     Ok(asked.unwrap_or(if e.transport.playing { Quantize::Global } else { Quantize::Off }))
 }
@@ -675,10 +703,18 @@ fn triggered(e: &Engine, cmd: &str, p: &Value, id: ClipId, down: bool) -> Result
     })
 }
 
+/// The quantize of a scene, where nothing else is asked for.
+fn scene_quantize(s: &Session, scene: u64) -> Option<Quantize> {
+    scenes(s).into_iter().find(|x| x.id == scene)?.quantize.as_deref().and_then(Quantize::from_id)
+}
+
 fn launch_scene(e: &mut Engine, p: &Value) -> Result<Value> {
     const CMD: &str = "grid.launch_scene";
     let scene = scene_required(e.session(), CMD, p)?;
-    let quantize = when(e, CMD, p)?;
+    let quantize = match when(e, CMD, p)? {
+        Quantize::Global => scene_quantize(e.session(), scene).unwrap_or_default(),
+        asked => asked,
+    };
     let stop_others = p.get("stop_others").and_then(Value::as_bool).unwrap_or(true);
     let (frozen, asks): (Vec<GridAsk>, Vec<GridAsk>) =
         scene_asks(e, scene, quantize, stop_others).into_iter().partition(|a| off_frozen(e.session(), a).is_some());
@@ -800,7 +836,10 @@ pub(super) fn script(e: &Engine, cmd: &str, p: &Value, start: Samples) -> Result
         };
         let asks = match str_param(l, "action").unwrap_or("launch") {
             "launch" => match (id_param(l), track, scene_param(s, cmd, l)?) {
-                (None, None, Some(scene)) => scene_asks(e, scene, quantize, true),
+                (None, None, Some(scene)) => {
+                    let own = if quantize == Quantize::Global { scene_quantize(s, scene) } else { None };
+                    scene_asks(e, scene, own.unwrap_or(quantize), true)
+                }
                 _ => {
                     let id = cell_param(e, cmd, l)?;
                     let track = cell(s, id).map(|(t, _, _)| t).ok_or_else(|| bad(cmd, "no cell there"))?;
@@ -875,7 +914,7 @@ fn render(e: &mut Engine, p: &Value) -> Result<Value> {
     Ok(json!({"path": path, "frames": buf.frames(), "peak": peak, "events": events}))
 }
 
-fn perform(e: &mut Engine, p: &Value) -> Result<Value> {
+pub(super) fn perform(e: &mut Engine, p: &Value) -> Result<Value> {
     let (r, events) = play(e, "grid.perform", p, |_, _| {})?;
     let clips = if events.is_empty() { Vec::new() } else { grid::write_performance(e.session_mut(), &events, r.end) };
     Ok(json!({"clips": clips}))

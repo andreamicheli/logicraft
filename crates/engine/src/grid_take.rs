@@ -103,7 +103,7 @@ impl Engine {
             let into = from.saturating_sub(doc.tempo.bar_start_tick(first.bar));
             doc.tempo.bar_start_tick(first.bar.saturating_add(bars)).saturating_add(into)
         });
-        let quantize = if at_once { Quantize::Off } else { take.quantize };
+        let quantize = if at_once { Quantize::Off } else { take.quantize.ahead(&doc) };
         for track in take.tracks.iter().copied() {
             self.grid.feed.ask(GridAsk::Cells { track, quantize });
             self.grid.feed.ask(GridAsk::Stop { track, quantize });

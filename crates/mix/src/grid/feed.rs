@@ -43,6 +43,11 @@ pub enum GridAsk {
         track: TrackId,
         quantize: Quantize,
     },
+    /// The cell starts when the transport does; with none, what waited for that doesn't.
+    Queue {
+        track: TrackId,
+        cell: Option<ClipId>,
+    },
     /// What waits on the track is forgotten.
     Cancel {
         track: TrackId,
@@ -57,6 +62,7 @@ impl GridAsk {
             | Self::Stop { track, .. }
             | Self::Regions { track, .. }
             | Self::Cells { track, .. }
+            | Self::Queue { track, .. }
             | Self::Cancel { track } => track,
         }
     }
@@ -67,6 +73,7 @@ impl GridAsk {
             Quantize::Note(n) => (1, n),
             Quantize::Bars(n) => (2, n),
             Quantize::Global => (3, 0),
+            Quantize::CellEnd => (4, 0),
         };
         let (kind, cell, (unit, n)) = match self {
             Self::Launch { cell, quantize, .. } => (0, cell.0 as i64, q(quantize)),
@@ -75,6 +82,7 @@ impl GridAsk {
             Self::Cells { quantize, .. } => (3, 0, q(quantize)),
             Self::Cancel { .. } => (4, 0, (0, 0)),
             Self::Join { cell, began, .. } => (5, cell.0 as i64, (0, began)),
+            Self::Queue { cell, .. } => (6, cell.map_or(0, |c| c.0 as i64), (i64::from(cell.is_some()), 0)),
         };
         [kind, self.track().0 as i64, cell, unit, n]
     }
@@ -85,6 +93,7 @@ impl GridAsk {
             0 => Quantize::Off,
             1 => Quantize::Note(n),
             2 => Quantize::Bars(n),
+            4 => Quantize::CellEnd,
             _ => Quantize::Global,
         };
         match kind {
@@ -93,6 +102,7 @@ impl GridAsk {
             2 => Self::Regions { track, quantize },
             3 => Self::Cells { track, quantize },
             5 => Self::Join { track, cell: ClipId(cell as u64), began: n },
+            6 => Self::Queue { track, cell: (unit != 0).then_some(ClipId(cell as u64)) },
             _ => Self::Cancel { track },
         }
     }
@@ -165,6 +175,8 @@ pub struct TrackState {
     pub into: i64,
     /// The cell that starts next.
     pub queued: Option<ClipId>,
+    /// The cell that starts with the transport.
+    pub held: Option<ClipId>,
     /// The cell stops next, for silence or for the regions.
     pub stopping: bool,
     /// The regions come back next, or the cells.
@@ -178,6 +190,7 @@ struct Told {
     playing: AtomicU64,
     into: AtomicI64,
     queued: AtomicU64,
+    held: AtomicU64,
 }
 
 const CELLS: u64 = 1;
@@ -185,6 +198,7 @@ const PLAYING: u64 = 2;
 const QUEUED: u64 = 4;
 const STOPPING: u64 = 8;
 const SWITCHING: u64 = 16;
+const HELD: u64 = 32;
 
 /// The line between the engine and the player: asks one way, what plays and what happened the other.
 pub struct GridFeed {
@@ -265,6 +279,7 @@ impl GridFeed {
             playing: has(PLAYING).then(|| ClipId(told.playing.load(Ordering::Relaxed))),
             into: told.into.load(Ordering::Relaxed),
             queued: has(QUEUED).then(|| ClipId(told.queued.load(Ordering::Relaxed))),
+            held: has(HELD).then(|| ClipId(told.held.load(Ordering::Relaxed))),
             stopping: has(STOPPING),
             switching: has(SWITCHING),
         })
@@ -296,9 +311,11 @@ impl GridFeed {
         told.playing.store(t.playing.map_or(0, |c| c.0), Ordering::Relaxed);
         told.into.store(t.into, Ordering::Relaxed);
         told.queued.store(t.queued.map_or(0, |c| c.0), Ordering::Relaxed);
+        told.held.store(t.held.map_or(0, |c| c.0), Ordering::Relaxed);
         let flags = flag(t.cells, CELLS)
             | flag(t.playing.is_some(), PLAYING)
             | flag(t.queued.is_some(), QUEUED)
+            | flag(t.held.is_some(), HELD)
             | flag(t.stopping, STOPPING)
             | flag(t.switching, SWITCHING);
         told.flags.store(flags, Ordering::Relaxed);

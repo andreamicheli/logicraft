@@ -37,6 +37,8 @@ pub(crate) mod freeze;
 mod grid;
 mod grid_clip;
 mod grid_pads;
+mod grid_queue;
+mod grid_scenes;
 mod health;
 pub(crate) mod impulse;
 mod impulse_library;
@@ -314,6 +316,8 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(grid::specs());
         v.extend(grid_clip::specs());
         v.extend(grid_pads::specs());
+        v.extend(grid_queue::specs());
+        v.extend(grid_scenes::specs());
         #[cfg(test)]
         v.extend(panic_probe::specs());
         v

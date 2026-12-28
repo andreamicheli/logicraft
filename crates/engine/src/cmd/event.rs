@@ -293,7 +293,7 @@ fn on_every_playlist(s: &mut Session, track: TrackId, mut edit: impl FnMut(&mut 
     show(s, shown);
 }
 
-fn insert_time(e: &mut Engine, p: &Value) -> Result<Value> {
+pub(super) fn insert_time(e: &mut Engine, p: &Value) -> Result<Value> {
     let r = range_param(e, "event.insert_time", p)?;
     if r.is_empty() {
         return Err(bad("event.insert_time", "give `start` and `length` or `end`"));

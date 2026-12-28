@@ -364,3 +364,50 @@ fn a_frozen_track_starts_no_cells_and_says_so() {
     let offline = json!({"path": path, "start": 0, "end": BAR, "launches": [{"cell": cell}]});
     assert!(e.execute("grid.render", &offline).is_err());
 }
+
+#[test]
+fn a_range_of_the_song_becomes_a_scene_and_a_scene_goes_back_into_the_song() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut e = Engine::default();
+    let path = wav(dir.path());
+    let audio = id(&run(&mut e, "loops.insert", json!({"path": path, "at": 0})), "track");
+    run(&mut e, "loops.insert", json!({"path": path, "track": audio, "at": 3 * BAR / 2}));
+    let keys = id(&run(&mut e, "loops.insert", json!({"path": midi(dir.path()), "at": BAR})), "track");
+    // Half a bar of the first region, a gap and half of the second one; the notes begin in the middle.
+    let r = json!({"start": BAR / 2, "end": 5 * BAR / 2});
+    run(&mut e, "edit.select", json!({"tracks": [audio, keys], "start": r["start"], "end": r["end"]}));
+    let made = run(&mut e, "grid.scene_from_range", json!({"name": "Verse", "index": 0}));
+    assert_eq!(made["cells"].as_array().unwrap().len(), 2);
+    assert_eq!((scenes(e.session())[0].id, e.session().tracks.len()), (id(&made, "scene"), 2), "nothing is left on the side");
+    let (_, _, of) = cell(e.session(), ClipId(made["cells"][0].as_u64().unwrap())).unwrap();
+    assert!(of.looped && of.length == 2 * 3840);
+
+    let before = e.session().tracks[0].clips().iter().map(|c| c.start).max().unwrap();
+    let put = run(&mut e, "grid.scene_to_tracks", json!({"scene": "Verse", "at": BAR + 5}));
+    assert_eq!((put["start"].as_i64(), put["end"].as_i64()), (Some(BAR), Some(3 * BAR)));
+    assert_eq!(e.session().tracks[0].clips().iter().map(|c| c.start).max(), Some(before + 2 * BAR), "the rest moved later");
+    run(&mut e, "edit.undo", json!({}));
+    run(&mut e, "mix.mute", json!({"track": keys, "value": true}));
+    let song = sound(e.session(), 4 * BAR);
+    run(&mut e, "grid.scene_to_tracks", json!({"scene": "Verse", "at": 4 * BAR}));
+    let now = sound(e.session(), 6 * BAR);
+    let far = |i: i64| (now[0][(4 * BAR + i) as usize] - song[0][(BAR / 2 + i) as usize]).abs();
+    assert!((0..2 * BAR).map(far).fold(0.0, f32::max) < 0.02, "it sounds as the song did");
+    assert!(e.execute("grid.scene_from_range", &json!({"start": 40 * BAR, "end": 41 * BAR})).is_err(), "nothing there");
+}
+
+#[test]
+fn a_drop_where_no_track_is_makes_one_that_sounds_the_same() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut e, [_, (keys, notes)]) = grid(dir.path());
+    run(&mut e, "mix.instrument", json!({"track": keys, "plugin": "sampler"}));
+    let made = run(&mut e, "grid.cell_to_tracks", json!({"cell": notes, "new_track": true, "at": 0}))["clips"][0].as_u64().unwrap();
+    let (t, _) = e.session().find_clip(ClipId(made)).unwrap();
+    let track = e.session().track(t).unwrap();
+    assert!(t.0 != keys && e.session().tracks.last().unwrap().id == t);
+    assert_eq!(track.instrument.as_ref().map(|i| i.plugin.clone()), Some("sampler".into()));
+    assert_eq!((track.clips().len(), track.playlists.len()), (1, 1), "without what the other one has");
+    let back = run(&mut e, "grid.cell_from_region", json!({"clip": made, "scene": 2, "new_track": true}));
+    let (on, _, of) = cell(e.session(), ClipId(back["cells"][0].as_u64().unwrap())).unwrap();
+    assert!(on != t && of.scene == 2);
+}

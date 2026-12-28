@@ -29,6 +29,9 @@ pub struct Scene {
     pub id: u64,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
+    /// When its cells start and stop as it is started, by the id of a [`Quantize`]. `None`: as each of them does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quantize: Option<String>,
 }
 
 /// A note of a MIDI controller and the place in the grid it stands for: a cell's, a scene, a track to stop, or, with
@@ -67,7 +70,7 @@ struct Settings {
 }
 
 fn first_scenes() -> Vec<Scene> {
-    (1..=FIRST_SCENES).map(|id| Scene { id, name: String::new() }).collect()
+    (1..=FIRST_SCENES).map(|id| Scene { id, name: String::new(), quantize: None }).collect()
 }
 
 fn settings(s: &Session) -> Settings {

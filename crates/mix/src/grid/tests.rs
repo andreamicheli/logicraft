@@ -357,3 +357,63 @@ fn a_cell_that_follows_the_chord_track_takes_the_chord_of_the_bar_it_plays_in() 
     let (got, _) = play(&s, range, &[(0, launch(t, cell))]);
     assert_same(&got, &render_range(&by_hand, range, 512), range, "following");
 }
+
+#[test]
+fn a_start_can_wait_for_the_end_of_the_round_that_plays() {
+    let mut s = Session::default();
+    let (t, clip) = audio(&mut s);
+    let long = add_cell(&mut s, t, clip.clone(), Cell::new(1, 3 * BAR));
+    let next = add_cell(&mut s, t, clip, Cell { quantize: Quantize::CellEnd, from: PlayFrom::PlayheadPosition, ..Cell::new(2, 2 * BAR) });
+    let started = |asks: &[(Samples, GridAsk)]| -> Vec<_> {
+        let (_, events) = play(&s, Range::new(0, 9 * BAR_LEN), asks);
+        events.iter().filter(|e| e.kind == GridEventKind::Start { cell: next, into: BAR }).map(|e| e.at / BAR_LEN).collect()
+    };
+    // It takes over in the fourth bar, where it would be in its own second one had it played from the start of the song.
+    assert_eq!(started(&[(0, launch(t, long)), (BAR_LEN + 9, launch(t, next))]), [3]);
+    assert_eq!(started(&[(9, launch(t, next))]), [1], "a bar where nothing plays");
+}
+
+#[test]
+fn queued_cells_start_together_with_the_transport_and_not_before() {
+    let mut s = Session::default();
+    let (a, clip) = audio(&mut s);
+    let (b, notes) = midi(&mut s);
+    let playing = add_cell(&mut s, a, clip.clone(), Cell::new(1, BAR));
+    let queued = [
+        (a, add_cell(&mut s, a, clip, Cell { quantize: Quantize::Bars(8), ..Cell::new(2, BAR) })),
+        (b, add_cell(&mut s, b, notes, Cell::new(2, BAR))),
+    ];
+    let mut mix = MixEngine::new(48_000.0, 512);
+    let feed = Arc::new(GridFeed::default());
+    mix.ensure_synced(&s);
+    mix.set_grid(Arc::clone(&feed));
+    let mut run = |from: Samples, to: Samples, on: bool, anew: bool| {
+        if anew {
+            mix.reset();
+        }
+        let mut pos = from;
+        while pos < to {
+            let n = mix.grid_ahead(&s, pos, 512, on);
+            let mut out = vec![vec![0.0; 512]; 2];
+            mix.render(&s, pos, n, &mut out);
+            pos += n as i64;
+        }
+        std::iter::from_fn(|| feed.event())
+            .filter_map(|e| if let GridEventKind::Start { cell, .. } = e.kind { Some((e.at, cell)) } else { None })
+            .collect::<Vec<_>>()
+    };
+    let queue = || queued.iter().for_each(|(track, cell)| assert!(feed.ask(GridAsk::Queue { track: *track, cell: Some(*cell) })));
+    feed.ask(launch(a, playing));
+    assert_eq!(run(0, 512, true, true), [(0, playing)]);
+    queue();
+    assert_eq!(run(512, 2 * BAR_LEN, true, false), [], "what plays goes on");
+    assert_eq!(run(0, 512, false, true), []);
+    assert_eq!((feed.track(a).unwrap().held, feed.track(b).unwrap().held), (Some(queued[0].1), Some(queued[1].1)));
+    let mut started = run(4 * BAR_LEN + 7, 6 * BAR_LEN, true, true);
+    started.sort();
+    assert_eq!(started, queued.map(|(_, cell)| (5 * BAR_LEN, cell)), "on the grid's next line, not on their own");
+    queue();
+    queued.iter().for_each(|(track, _)| assert!(feed.ask(GridAsk::Queue { track: *track, cell: None })));
+    assert_eq!(run(0, 512, false, true), []);
+    assert_eq!(run(0, BAR_LEN, true, true), [], "taken back");
+}
