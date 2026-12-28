@@ -244,7 +244,7 @@ fn a_bracket_trims_to_the_playhead_and_repeat_multiple_is_answered_by_key() {
     let c = clips(&h)[0].clone();
     run(&mut h, "edit.select", json!({"tracks": [kick.0], "clips": [c.id.0]}));
     run(&mut h, "transport.locate", json!({"at": c.start + 96_000}));
-    h.key_press(Key::CloseBracket);
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::ArrowRight);
     h.run_steps(3);
     assert_eq!(clips(&h)[0].range().end, c.start + 96_000, "{:?}", h.state().ui.status);
     h.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::R);

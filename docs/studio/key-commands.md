@@ -57,6 +57,7 @@ brackets is reached like this:
 | Command-Left / Right | Zoom out / in along the time | `view.zoom_out`, `view.zoom_in` |
 | Command-Up / Down | Tracks lower / taller | `studio.tracks_lower`, `studio.tracks_taller` |
 | Z | Fit the selection, or everything; again: back | `studio.zoom_fit` |
+| Control-Z | The selected tracks tall; again: as they were | `studio.zoom_focused_track` |
 | Command-G | Snap on or off | `studio.snap` |
 | Q | Quantize the selected MIDI regions with the grid last used | `region.quantize` |
 | T | Tool menu at the pointer; its letters choose, T again is the Pointer | `studio.tool_menu` |
@@ -89,6 +90,8 @@ Curve, R Marquee, N Gain.
 | L | Loop up to the next region, or stop looping | `studio.loop_regions` |
 | Command-L | Loop a number of times | `clip.loop` |
 | Command-R | Repeat once | `studio.repeat` |
+| Command-Option-R | Repeat Multiple: copies or aliases; auto, bar or beat spacing | `studio.repeat_dialog` |
+| Command-Option-Left / Right | Start / end of the selected regions to the playhead | `region.set_edge` |
 | Command-T, Command-J | Split at the playhead, join | `studio.split`, `arrange.join` |
 | Control-M, Shift-N | Mute, rename | `edit.mute_clips`, `clip.rename` |
 | Delete | Delete | `edit.clear` |
@@ -109,9 +112,3 @@ Curve, R Marquee, N Gain.
 
 *Keyboard Shortcuts* also lists these, to be given one: the single tools (`studio.tool_pencil` and the like), nudging by
 a beat or a bar (`studio.nudge_beat_left` and the like), `studio.toolbar`, `studio.notes` and `studio.step_sequencer`.
-
-| Key | What it does | Command |
-|---|---|---|
-| [ | Start of the selected regions to the playhead | `region.set_edge` |
-| ] | End of the selected regions to the playhead | `region.set_edge` |
-| Command-Option-R | Repeat Multiple (copies or aliases; auto, bar or beat spacing) | `studio.repeat_dialog` |
