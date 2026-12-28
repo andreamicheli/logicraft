@@ -732,8 +732,8 @@ fn table(ui: &mut Ui, t: &Tokens, view: &TableView<'_>, height: f32, asks: &mut 
             for c in Column::ALL {
                 header.col(|ui| {
                     let arrow = match (c == sort, descending) {
-                        (true, false) => " ▲",
-                        (true, true) => " ▼",
+                        (true, false) => " ⏶",
+                        (true, true) => " ⏷",
                         _ => "",
                     };
                     let label = format!("{}{arrow}", crate::localization::text(c.label()).to_uppercase());
