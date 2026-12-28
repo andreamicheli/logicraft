@@ -287,6 +287,8 @@ fn advance(app: &mut SoundApp, wait: Duration) -> Option<Result<Value, String>> 
         app.opening.installed = Some(app.engine.session_serial());
         // They were slots of the session that is gone.
         app.editor_states_unread.clear();
+        #[cfg(any(unix, windows))]
+        crate::missing_audio::offer(app);
     }
     Some(done)
 }

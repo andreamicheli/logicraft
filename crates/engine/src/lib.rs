@@ -47,6 +47,7 @@ pub mod takes;
 pub mod tune;
 mod undo_options;
 pub mod warp;
+mod whole;
 
 use serde_json::{Value, json};
 use soundcraft_model::{Clip, ClipId, Session, SourceId, Track, TrackHeight, TrackId, ZoomState};
@@ -804,6 +805,8 @@ pub struct Engine {
     /// Revision counter; bumps on every document change but zoom/scroll (UI caches key on it).
     pub revision: u64,
     dirty: bool,
+    /// More documents whose files are not to be taken: those of the engine this one works for ([`whole`]).
+    also_kept: Vec<Arc<Session>>,
     /// The document as last opened or saved, for `is_dirty`.
     saved: Arc<Session>,
     /// What recording placed in the document since the session was opened, saved or not. Undo and
@@ -863,7 +866,7 @@ pub struct Engine {
     /// for the first of them, and that one while it is made.
     defers: bool,
     pending: std::collections::VecDeque<deferred::Pending>,
-    made: Vec<(u64, Result<Value>)>,
+    made: Vec<(u64, String, Result<Value>)>,
     stock: Vec<(warp::Task, std::result::Result<warp::Made, String>)>,
     again: Option<deferred::Pending>,
     /// The audio the running command waits for before it changes anything ([`Self::slow`]).
@@ -935,6 +938,9 @@ pub struct Engine {
     /// A finished search of the Media Folders ([`Engine::offer_refresh`]).
     #[cfg(any(unix, windows))]
     refreshed: Option<managed::Refreshed>,
+    /// Missing audio looked for off the UI thread ([`Engine::offer_relink`]).
+    #[cfg(any(unix, windows))]
+    relinked: Option<io::relink::Relinked>,
 }
 
 /// The next [`Engine::session_serial`]: unique across engines, so no two sessions share one.
@@ -1074,6 +1080,7 @@ impl Engine {
             #[cfg(any(unix, windows))]
             defer_catalog: false,
             plugin_crashes: Vec::new(),
+            also_kept: Vec::new(),
             saved: Arc::clone(&doc),
             takes: Arc::default(),
             saved_takes: Arc::default(),
@@ -1165,6 +1172,8 @@ impl Engine {
             streamed_audio: Default::default(),
             #[cfg(any(unix, windows))]
             refreshed: None,
+            #[cfg(any(unix, windows))]
+            relinked: None,
         }
     }
 
@@ -1268,6 +1277,17 @@ impl Engine {
     #[cfg(any(unix, windows))]
     pub(crate) fn take_refresh(&mut self) -> Option<managed::Refreshed> {
         self.refreshed.take()
+    }
+
+    /// Hands over missing audio looked for off the UI thread: the next `media.relink` brings it in instead of looking.
+    #[cfg(any(unix, windows))]
+    pub fn offer_relink(&mut self, found: io::relink::Relinked) {
+        self.relinked = Some(found);
+    }
+
+    #[cfg(any(unix, windows))]
+    pub(crate) fn take_relink(&mut self) -> Option<io::relink::Relinked> {
+        self.relinked.take()
     }
 
     /// Drops what was offered for imports that never ran (the command failed or was not sent).
@@ -1559,6 +1579,12 @@ impl Engine {
             self.revision = self.revision.wrapping_add(1);
         }
     }
+    /// The session holds something no edit tells of, that only a save keeps.
+    #[cfg(any(unix, windows))]
+    pub(crate) fn needs_saving(&mut self) {
+        self.file_replaced = true;
+        self.revision = self.revision.wrapping_add(1);
+    }
     pub fn mark_clean(&mut self) {
         self.dirty = false;
         self.file_replaced = false;
@@ -1635,6 +1661,18 @@ impl Engine {
     /// The state generation of one plugin slot (0 when it was never replaced on purpose).
     pub fn state_generation(&self, track: TrackId, slot: usize) -> u64 {
         self.state_gens.get(&(track, slot)).copied().unwrap_or(0)
+    }
+
+    /// The plugins `ids` can be loaded now: a host makes the instances it couldn't, with the settings the session holds.
+    pub(crate) fn load_plugins_again(&mut self, ids: &[String]) {
+        let wants = |ins: &soundcraft_model::Insert| ids.contains(&ins.plugin);
+        let mut slots = Vec::new();
+        for t in &self.doc.tracks {
+            slots.extend(t.mixer.inserts.iter().enumerate().filter(|(_, ins)| ins.as_ref().is_some_and(wants)).map(|(slot, _)| (t.id, slot)));
+            slots.extend(t.instrument.as_ref().filter(|ins| wants(ins)).map(|_| (t.id, soundcraft_mix::INSTRUMENT_SLOT)));
+        }
+        slots.into_iter().for_each(|(track, slot)| self.replace_plugin_state(track, slot));
+        self.revision = self.revision.wrapping_add(1);
     }
 
     /// Marks the state now stored for a slot as given on purpose: its live instance must take it.
@@ -1834,7 +1872,7 @@ impl Engine {
     /// [`Engine::kept_docs`], to hold on to them while the live one changes.
     pub(crate) fn kept_doc_arcs(&self) -> impl Iterator<Item = &Arc<Session>> {
         let displaced = self.merge_start.iter().flat_map(|m| m.redo.iter().chain(&m.evicted).chain(m.undo_before_zoom_cancel.iter().flatten()));
-        self.undo.iter().chain(&self.redo).chain(displaced).map(|h| &h.doc).chain(std::iter::once(&self.saved))
+        self.undo.iter().chain(&self.redo).chain(displaced).map(|h| &h.doc).chain(std::iter::once(&self.saved)).chain(&self.also_kept)
     }
 
     /// Uses `settings` as this computer's Media Folders, for the thread that writes waveform
@@ -2172,7 +2210,10 @@ impl Engine {
         }
         cmd::check_params(id, params)?;
         let params = &*cmd::names::resolved(self, id, params)?;
-        if let Err(reason) = (spec.enabled)(self) {
+        // One that waited for its audio was allowed when it was asked for.
+        if self.again.is_none()
+            && let Err(reason) = (spec.enabled)(self)
+        {
             // A call that names its targets (tracks, clips, a range) does not need a selection;
             // the command itself validates them.
             let names_targets = ["track", "tracks", "clip", "clips", "sources", "start", "end", "at"].iter().any(|k| params.get(k).is_some());
@@ -2200,7 +2241,7 @@ impl Engine {
         self.depth += 1;
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match again.as_ref().and_then(|p| self.redo_aside(p)) {
             Some(v) => Ok(v),
-            None => (spec.run)(self, params),
+            None => self.whole(id, params, again.as_ref()).unwrap_or_else(|| (spec.run)(self, params)),
         }));
         self.depth -= 1;
         let outermost = self.depth == 0;

@@ -346,6 +346,7 @@ pub fn install(ctx: &egui::Context, system_fonts: bool) {
     fonts.families.entry(craft_ui::fonts::FontRef::signature().family()).or_insert(proportional);
     fonts.families.entry(FontFamily::Name(craft_ui::fonts::SEMIBOLD.into())).or_insert(bold);
     craft_ui::fonts::load(ctx, fonts);
+    crate::name_fit::forget(ctx);
 }
 
 #[cfg(test)]

@@ -317,6 +317,8 @@ pub fn specs() -> Vec<CommandSpec> {
             Ok(found.report(&online))
         }),
         #[cfg(any(unix, windows))]
+        cmd!(noundo "media.relink", "Locate Missing Audio", [], None, "{path, source?: the id of a missing audio file} — bring back missing audio: from the file at `path` (with `source` when more than one is missing), or from a folder searched for the missing files' names. Only audio of the same length and channels is taken", always, relink),
+        #[cfg(any(unix, windows))]
         cmd!(query "media.sources", "Source Locations", [], None, "{} — where each audio file of the session is, or why it is offline", always, source_locations),
         cmd!(noundo "app.quit", "Quit", [], Some("Cmd+Q"), "{discard?} — sent by a script, unsaved work is offered at the next launch, or dropped with discard: true", always, |_, _| Ok(json!({"quit": true}))),
     ]
@@ -621,6 +623,22 @@ fn configure_media(e: &mut Engine, params: &Value) -> Result<Value> {
         set.remove("mounts");
     }
     Ok(set)
+}
+
+#[cfg(any(unix, windows))]
+fn relink(e: &mut Engine, p: &Value) -> Result<Value> {
+    use crate::io::relink::Relink;
+    let id = "media.relink";
+    if let Some(found) = e.take_relink() {
+        return Ok(found.apply(e));
+    }
+    let path = str_param(p, "path").ok_or_else(|| bad(id, "`path` required"))?;
+    let only = match p.get("source") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(soundcraft_model::SourceId(v.as_u64().ok_or_else(|| bad(id, "`source` must be the id of an audio file"))?)),
+    };
+    let found = Relink::new(e, std::path::Path::new(path), only)?.run(|| false)?;
+    Ok(found.apply(e))
 }
 
 #[cfg(any(unix, windows))]

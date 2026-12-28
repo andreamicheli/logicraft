@@ -1016,6 +1016,9 @@ fn instantiate_raw(id: &str) -> Result<(Instance, &'static PluginInfo), ClapErro
         }
         (desc, r.infos.contains_key(id))
     };
+    if soundcraft_dsp::plugin_hold::refuses(crate::FORMAT, &desc.name, id) {
+        return Err(ClapError::Instantiate(plugin_id.to_string(), "kept off, because an earlier run ended while it was loading".into()));
+    }
     // The first successful instance pins the verified copy and its info for this id.
     if !known && let Err(why) = crate::isolated::confirm_first_load(&mut desc) {
         lock().failed.insert(id.to_string(), desc.path.clone());

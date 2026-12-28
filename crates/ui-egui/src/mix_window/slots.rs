@@ -4,6 +4,7 @@ use super::{Align2, Color32, Rect, Sense, SoundApp, Stroke, StrokeKind, Tokens, 
 use crate::widgets::show_focus;
 use egui::Pos2;
 use soundcraft_model::{INSERT_SLOTS, TrackId};
+use std::borrow::Cow;
 
 /// An instrument or MIDI track's INSTRUMENT row: a click on a set instrument opens its plugin window as an
 /// insert's click does (see `insert_slot`); right-click (or click, when none is set) picks another
@@ -16,10 +17,10 @@ pub(crate) fn instrument_slot(app: &mut SoundApp, ui: &mut Ui, track: &Track, r:
     let shown = ins.map(shown_name);
     // A filled slot's name starts with the plugin name it shows.
     let whose = crate::localized_format!("Instrument for {}", track.name);
-    let name = shown.map_or_else(|| whose.clone(), |name| format!("{name}, {whose}"));
+    let name = shown.as_deref().map_or_else(|| whose.clone(), |name| format!("{name}, {whose}"));
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
     match shown {
-        Some(name) => used_slot(ui.painter(), r, t.slot_face, Mark::Dot, name, t.text, None),
+        Some(name) => used_slot(ui.painter(), r, t.slot_face, Mark::Dot, &name, t.text, None),
         None => empty_slot(ui.painter(), r, resp.hovered(), Mark::Dot),
     }
     show_focus(ui.painter(), r, &resp);
@@ -88,13 +89,25 @@ pub(crate) fn instrument_slot(app: &mut SoundApp, ui: &mut Ui, track: &Track, r:
 }
 
 /// What the slot of `plugin` shows: its short name, or its id when it isn't installed here.
-pub(crate) fn shown_name(plugin: &soundcraft_model::Insert) -> &str {
-    plugin_info(&plugin.plugin).map_or(plugin.plugin.as_str(), |info| info.short_name)
+pub(crate) fn shown_name(plugin: &soundcraft_model::Insert) -> Cow<'_, str> {
+    match plugin_info(&plugin.plugin) {
+        Some(info) => info.short_name.into(),
+        None => kept_off(plugin).map_or(plugin.plugin.as_str().into(), Cow::from),
+    }
 }
 
 /// The whole name of `plugin`, for a hover text: its id when it isn't installed here.
-pub(crate) fn full_name(plugin: &soundcraft_model::Insert) -> &str {
-    plugin_info(&plugin.plugin).map_or(plugin.plugin.as_str(), |info| info.name)
+pub(crate) fn full_name(plugin: &soundcraft_model::Insert) -> Cow<'_, str> {
+    match plugin_info(&plugin.plugin) {
+        Some(info) => info.name.into(),
+        None => kept_off(plugin).map_or(plugin.plugin.as_str().into(), Cow::from),
+    }
+}
+
+/// `plugin` by name, saying that it is off, when it is kept off since a crash.
+fn kept_off(plugin: &soundcraft_model::Insert) -> Option<String> {
+    let name = soundcraft_dsp::plugin_hold::name_of(&plugin.plugin)?;
+    Some(crate::localized_format!("{name} (kept off)", name = name))
 }
 
 /// What a plugin slot shows at its left: a dot for inserts, the send's letter, or an arrow for
@@ -207,7 +220,7 @@ pub(crate) fn insert_slot(app: &mut SoundApp, ui: &mut Ui, track: &Track, slot: 
         None => empty_slot(ui.painter(), r, resp.hovered(), Mark::Dot),
         Some(i) => {
             let faces = if i.bypass { t.slot_bypassed } else { t.slot_face };
-            used_slot(ui.painter(), r, faces, Mark::Dot, name, t.text, None);
+            used_slot(ui.painter(), r, faces, Mark::Dot, &name, t.text, None);
         }
     }
     show_focus(ui.painter(), r, &resp);
@@ -261,7 +274,7 @@ pub(crate) fn insert_slot(app: &mut SoundApp, ui: &mut Ui, track: &Track, slot: 
         let many = quick_menu_many_tracks_hint(mac, instruments);
         let tip = match &ins {
             None => crate::localized_format!("Click to choose a plugin. Right-click for the quick menu. {many}", many = many),
-            Some(_) => slot_tip(name, mac, &many),
+            Some(_) => slot_tip(&name, mac, &many),
         };
         ui.label(tip);
     });

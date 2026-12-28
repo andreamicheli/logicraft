@@ -301,7 +301,7 @@ mod tests {
             e.finish_render(serial, done);
             assert_eq!(edited(), usize::from(wanted));
         }
-        assert!(e.made_renders().iter().all(|(_, made)| made.is_ok()));
+        assert!(e.made_renders().iter().all(|(_, _, made)| made.is_ok()));
         let playing = e.session().find_clip(id).unwrap().1.source().unwrap();
         assert!(playing != src && soundcraft_mix::streamed(e.session().pool.get(playing).unwrap()).is_some());
     }

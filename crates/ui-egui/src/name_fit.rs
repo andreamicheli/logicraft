@@ -56,9 +56,42 @@ pub(crate) fn fit_name(name: &str, max_width: f32, measure: impl Fn(&str) -> f32
     cut_with_ellipsis(&shortest, max_width, &measure)
 }
 
-/// [`fit_name`] measured with `font` as `painter` lays it out.
+/// [`fit_name`] measured with `font` as `painter` lays it out. The answer is kept while it is asked for in every
+/// frame: finding it lays the name out several times.
 pub(crate) fn fit_to(painter: &egui::Painter, name: &str, font: &egui::FontId, max_width: f32) -> String {
-    fit_name(name, max_width, |s| painter.layout_no_wrap(s.to_string(), font.clone(), egui::Color32::PLACEHOLDER).size().x)
+    let ctx = painter.ctx();
+    let key = egui::Id::unique((name, font, max_width.to_bits(), ctx.pixels_per_point().to_bits()));
+    let pass = ctx.cumulative_pass_nr();
+    if let Some(known) = ctx.data_mut(|d| d.get_temp_mut_or_default::<Fitted>(egui::Id::NULL).get(key, pass)) {
+        return known;
+    }
+    let fitted = fit_name(name, max_width, |s| painter.layout_no_wrap(s.to_string(), font.clone(), egui::Color32::PLACEHOLDER).size().x);
+    ctx.data_mut(|d| d.get_temp_mut_or_default::<Fitted>(egui::Id::NULL).names.insert(key, (fitted.clone(), pass)));
+    fitted
+}
+
+/// Fits every name again: the fonts have changed.
+pub(crate) fn forget(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove_temp::<Fitted>(egui::Id::NULL));
+}
+
+/// The names fitted in the last frames, each with the pass that asked for it last.
+#[derive(Clone, Default)]
+struct Fitted {
+    names: std::collections::HashMap<egui::Id, (String, u64)>,
+    pass: u64,
+}
+
+impl Fitted {
+    fn get(&mut self, key: egui::Id, pass: u64) -> Option<String> {
+        if self.pass != pass {
+            self.pass = pass;
+            self.names.retain(|_, (_, seen)| *seen + 2 >= pass);
+        }
+        let (name, seen) = self.names.get_mut(&key)?;
+        *seen = pass;
+        Some(name.clone())
+    }
 }
 
 /// A number glued to the end of a word, split off: "Vocal12" is "Vocal" and "12", "Vocal12a" is

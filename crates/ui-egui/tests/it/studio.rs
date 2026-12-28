@@ -180,7 +180,7 @@ fn the_menus_lose_no_classic_item_and_their_own_items_run() {
     let (classic, studio) = (menus::tree(), menus::tree_of(h.state()));
     let (mut want, mut got) = (Vec::new(), Vec::new());
     leaves(&classic, &mut want);
-    leaves(&studio, &mut got);
+    leaves(studio, &mut got);
     let lost: Vec<_> = want.iter().filter(|p| !got.contains(p)).collect();
     assert!(lost.is_empty(), "{lost:?}");
     let aliases = menus::ui_aliases();

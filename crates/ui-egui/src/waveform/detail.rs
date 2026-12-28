@@ -381,6 +381,15 @@ impl Detail {
         Detail { first, blocks }
     }
 
+    /// Tells apart what was read.
+    pub(super) fn identity(&self) -> Vec<usize> {
+        self.blocks.iter().map(|b| b.as_ref().map_or(0, |b| Arc::as_ptr(b) as usize)).collect()
+    }
+
+    pub(super) fn sources(&self) -> Vec<super::cache::Source> {
+        self.blocks.iter().flatten().map(|b| Arc::downgrade(b) as _).collect()
+    }
+
     pub(super) fn block(&self, block: u64) -> Option<&Chunk> {
         self.blocks.get(usize::try_from(block.checked_sub(self.first)?).ok()?)?.as_deref()
     }

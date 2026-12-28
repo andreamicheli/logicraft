@@ -26,6 +26,8 @@ pub(crate) enum Task {
         change: Change,
         place: Option<RenderPlace>,
     },
+    /// A whole command.
+    Whole(Box<crate::whole::Whole>),
 }
 
 impl PartialEq for Task {
@@ -38,6 +40,7 @@ impl PartialEq for Task {
             (Task::Change { audio: a, rate: r, change: c, place: p }, Task::Change { audio: b, rate: q, change: d, place: o }) => {
                 Arc::ptr_eq(a, b) && r == q && c == d && p == o
             }
+            (Task::Whole(a), Task::Whole(b)) => a == b,
             _ => false,
         }
     }
@@ -47,6 +50,7 @@ pub(crate) enum Made {
     Transients(Vec<usize>),
     Audio(AudioBuffer),
     Stored(Rendered),
+    Whole(Box<crate::whole::Done>),
 }
 
 impl Task {
@@ -56,6 +60,7 @@ impl Task {
             Task::Transients { audio, rate, sensitivity } => detect(audio, *rate, *sensitivity).map(Made::Transients)?,
             Task::Render(job) => Made::Audio(job.run()?),
             Task::Change { audio, rate, change, place } => Made::Stored(Rendered::store(place.as_ref(), change.make(audio, *rate)?)),
+            Task::Whole(whole) => Made::Whole(Box::new(whole.run())),
         };
         if watch::stopped() { Err("it was stopped".into()) } else { Ok(made) }
     }

@@ -223,6 +223,37 @@ pub(crate) fn end_rendered(mark: usize, failed: bool) {
     files.iter().for_each(|f| super::remove_written(f));
 }
 
+/// The files a command wrote for another engine. They go away with this, unless a command there takes them over.
+#[derive(Default)]
+pub(crate) struct Strays(Vec<PathBuf>);
+
+impl Strays {
+    /// Runs `command`, and gives the files it leaves.
+    pub(crate) fn of<R>(command: impl FnOnce() -> R) -> (R, Strays) {
+        let mark = begin_rendered();
+        let answer = command();
+        let files = RENDERED.with_borrow_mut(|r| r.files.split_off(mark.min(r.files.len())));
+        end_rendered(mark, false);
+        (answer, Strays(files))
+    }
+
+    /// The command running on this thread answers for them now ([`end_rendered`]).
+    pub(crate) fn adopt(mut self) {
+        let mut files = std::mem::take(&mut self.0);
+        RENDERED.with_borrow_mut(|r| {
+            if r.running > 0 {
+                r.files.append(&mut files);
+            }
+        });
+    }
+}
+
+impl Drop for Strays {
+    fn drop(&mut self) {
+        self.0.iter().for_each(|f| super::remove_written(f));
+    }
+}
+
 /// Registers audio just rendered for the session, at its rate, as a new source. Audio long enough
 /// for a saved session to play from disk is written into the session's `Audio Files` folder at
 /// once (`folder`, from [`RenderFolder::for_session`]) and plays from there, as a long take does, so

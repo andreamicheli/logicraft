@@ -18,7 +18,9 @@ fn run(app: &mut SoundApp, params: serde_json::Value) {
 }
 
 pub(in crate::studio) fn show(app: &mut SoundApp, ctx: &egui::Context) {
-    if !app.ui.studio.typing.open {
+    let ty = &mut app.ui.studio.typing;
+    ty.names.show(ctx, ty.open);
+    if !ty.open {
         return;
     }
     let mut open = true;
@@ -35,12 +37,9 @@ pub(in crate::studio) fn show(app: &mut SoundApp, ctx: &egui::Context) {
     }
 }
 
-/// What a key is called on this keyboard: what it typed the last time, else its name on a US one.
+/// What the note key `i` is called on this keyboard.
 fn printed(app: &SoundApp, i: usize) -> String {
-    if let Some(s) = app.ui.studio.typing.printed.get(&i) {
-        return s.clone();
-    }
-    NOTES.get(i).map_or(String::new(), |k| if *k == Key::Quote { "'".to_owned() } else { k.symbol_or_name().to_owned() })
+    NOTES.get(i).map_or(String::new(), |k| app.ui.studio.typing.names.name(*k))
 }
 
 fn content(app: &mut SoundApp, ui: &mut Ui) {
@@ -51,13 +50,16 @@ fn content(app: &mut SoundApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
         let ty = &app.ui.studio.typing;
         let (octave, velocity, sustain) = (ty.octave, ty.velocity, ty.latched);
+        let [z, x, c, v, b] = [Key::Z, Key::X, Key::C, Key::V, Key::B].map(|k| ty.names.name(k));
         let first = ty.pitch(0).map(soundcraft_midi::note_name).unwrap_or_default();
         ui.label(text("Octave"));
-        for (label, name, by) in [("−", "Lower octave, key Z", -1), ("+", "Higher octave, key X", 1)] {
+        for (label, name, by) in [
+            ("−", crate::localized_format!("Lower octave, key {key}", key = z), -1),
+            ("+", crate::localized_format!("Higher octave, key {key}", key = x), 1),
+        ] {
             let to = octave + by;
             let resp = ui.add_enabled(OCTAVES.contains(&to), egui::Button::new(label).min_size(vec2(24.0, 20.0)));
-            let name = text(name);
-            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
             if resp.on_hover_text(name).clicked() {
                 super::act(app, Key::Z, Action::Octave(by));
             }
@@ -67,21 +69,29 @@ fn content(app: &mut SoundApp, ui: &mut Ui) {
         }
         ui.add_space(10.0);
         ui.label(text("Velocity"));
-        let mut v = i32::from(velocity);
+        let mut value = i32::from(velocity);
         ui.spacing_mut().slider_width = 90.0;
-        let slider = egui::Slider::new(&mut v, 1..=127);
-        let hint = text("Velocity of the typed notes, keys C and V");
-        if crate::widgets::add_slider(ui, slider).accessible_name(hint).on_hover_text(hint).changed() {
-            run(app, json!({"velocity": v}));
+        let slider = egui::Slider::new(&mut value, 1..=127);
+        let hint = crate::localized_format!("Velocity of the typed notes, keys {softer} and {harder}", softer = c, harder = v);
+        if crate::widgets::add_slider(ui, slider).accessible_name(&hint).on_hover_text(&hint).changed() {
+            run(app, json!({"velocity": value}));
         }
         ui.add_space(10.0);
         let id = ui.scope_id().with("typing_sustain");
-        let name = text("Sustain: hold the notes, or hold key B while you play");
-        if let Some(on) = crate::studio::value::tri_check(ui, id, name, text("Sustain"), Some(sustain)) {
+        let name = crate::localized_format!("Sustain: hold the notes, or hold key {key} while you play", key = b);
+        if let Some(on) = crate::studio::value::tri_check(ui, id, &name, text("Sustain"), Some(sustain)) {
             run(app, json!({"sustain": on}));
         }
     });
-    let help = text("Z and X change the octave, C and V the velocity, B sustains, 1 and 2 bend, 3 to 8 set the modulation.");
+    let [z, x, c, v, b] = [Key::Z, Key::X, Key::C, Key::V, Key::B].map(|k| app.ui.studio.typing.names.name(k));
+    let help = crate::localized_format!(
+        "{lower} and {higher} change the octave, {softer} and {harder} the velocity, {sustain} sustains, 1 and 2 bend, 3 to 8 set the modulation.",
+        lower = z,
+        higher = x,
+        softer = c,
+        harder = v,
+        sustain = b
+    );
     ui.label(egui::RichText::new(help).font(crate::theme::regular(11.0)).color(t.text_dim));
 }
 

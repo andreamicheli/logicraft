@@ -66,6 +66,7 @@ pub(crate) use rulers::{DEFAULT_MARKER_COLOR, marker_has_keyboard};
 #[cfg(test)]
 use rulers::{arrow_half, selection_marker_colour, selection_markers};
 use rulers::{column_titles, views_button};
+pub(crate) use scroll::content_rows;
 #[cfg(test)]
 use scroll::{FollowFrame, follow_update};
 use scroll::{follow_zoom_toggle, hscrollbar, scroll_and_zoom, scroll_into_view};

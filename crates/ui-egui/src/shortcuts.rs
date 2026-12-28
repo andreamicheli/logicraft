@@ -289,7 +289,11 @@ pub fn handle(app: &mut SoundApp, ctx: &egui::Context) {
         app.presses_after_panels.clear();
     }
     // Cmd+= and Cmd+0 are Mix/Edit and Quantize to Grid, not egui's built-in interface zoom.
-    ctx.options_mut(|o| o.zoom_with_keyboard = false);
+    // Option doesn't make all scrolling vertical: a swipe along with it held zooms the time (`studio::wheel`).
+    ctx.options_mut(|o| {
+        o.zoom_with_keyboard = false;
+        o.input_options.vertical_scroll_modifier = egui::Modifiers::NONE;
+    });
     let floating = app.dialogs.open.as_ref().is_some_and(Dialog::floats);
     // A floating window leaves the shortcuts working while one of its controls has the focus, even
     // a value box being typed in (below). Any other focused widget blocks all but the chords below, with or without a

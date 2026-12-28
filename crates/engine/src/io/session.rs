@@ -463,6 +463,35 @@ pub(crate) fn linked(src: &Source) -> bool {
     src.reference.external || src.media_identity.is_some()
 }
 
+/// Whether `audio` is as long and wide as the session expects of `src`. A file converted from another rate can end up a
+/// sample off.
+fn fits(src: &Source, audio: &SourceAudio) -> bool {
+    let (expected, rounding) = expected_frames(src, audio);
+    let off = (soundcraft_mix::source_frames(audio) as u64).abs_diff(expected);
+    off <= rounding.max(1) && audio.buffer.num_channels() == src.channels
+}
+
+/// The audio of the file at `path`, which a person says is `src`, at `rate`, and its digest when it is linked in place.
+/// Refused when it can't be. `whole` is [`decode_file`]'s.
+#[cfg(any(unix, windows))]
+pub(super) fn open_for_relink(
+    src: &Source,
+    path: &Path,
+    rate: u32,
+    whole: bool,
+) -> std::result::Result<(Option<[u8; 32]>, Arc<SourceAudio>), String> {
+    if linked(src) {
+        let want = super::managed::Want { rate, whole, overviews: None };
+        let loaded = super::managed::load_source(src, path, want).map_err(|err| err.to_string())?;
+        return Ok((Some(loaded.digest), loaded.audio));
+    }
+    let audio = decode_file(&mut DecodedFiles::new(), path, rate, whole, None)?;
+    if !fits(src, &audio) {
+        return Err(format!("{}: its length or channels differ from the session's", path.display()));
+    }
+    Ok((None, audio))
+}
+
 /// Reads the audio files a session names.
 pub(crate) struct SourceReader {
     rate: u32,

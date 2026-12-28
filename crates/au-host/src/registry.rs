@@ -185,6 +185,9 @@ fn instantiate_raw(id: &str) -> Result<(Instance, &'static PluginInfo, u32), AuE
         }
         ensure_scanned(&mut r).iter().find(|d| d.id == id).cloned().ok_or_else(|| AuError::NotFound(id.to_string()))?
     };
+    if soundcraft_dsp::plugin_hold::refuses(crate::FORMAT, &desc.name, id) {
+        return Err(AuError::Instantiate(id.to_string(), "kept off, because an earlier run ended while it was loading".into()));
+    }
     let has_input = ty == TYPE_EFFECT || ty == TYPE_MUSIC_EFFECT;
     let activity = note(crate::FORMAT, &desc.name, Action::Load);
     let made = Instance::new(ty, sub, manu, has_input);

@@ -79,6 +79,11 @@ fn header_keys_freeze_silence_and_show_automation() {
     let at = |x: f32, y: f32| pos2(row[0] + x, row[1] + y);
 
     click(&mut h, at(23.5, 65.5));
+    // Rendered on a thread of its own.
+    while h.state().engine.pending_render().is_some() {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        step(&mut h);
+    }
     assert!(kick(&h).frozen);
 
     click(&mut h, at(46.5, 65.5));
