@@ -46,8 +46,12 @@ pub(crate) fn unicode(path: &Path) -> Result<&str, CliError> {
 /// A `convert` option or output the tool refuses.
 #[derive(Debug, PartialEq, thiserror::Error)]
 pub(crate) enum ConvertError {
-    #[error("{}: cannot write `.{ext}` files (supported: {})", output.display(), craft_audio::ENCODE_EXTENSIONS.join(", "))]
+    #[error("{}: cannot write `.{ext}` files (supported: {})", output.display(), soundcraft_engine::io::BOUNCE_EXTENSIONS.join(", "))]
     OutputFormat { output: PathBuf, ext: String },
+    #[error("{}: {source}", output.display())]
+    Mp3 { output: PathBuf, source: soundcraft_mp3::Error },
+    #[error("{}: --mp3-bitrate and --mp3-quality need an .mp3 file to write", output.display())]
+    NotMp3 { output: PathBuf },
     #[error("{}: {packets} damaged packet(s) would be written as silence; not replacing the file (convert to another file to keep what decodes)", input.display())]
     Damaged { input: PathBuf, packets: u64 },
     #[error("{}: too long to convert to {rate} Hz (at most {secs} s)", input.display())]

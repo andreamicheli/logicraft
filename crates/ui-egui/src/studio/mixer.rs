@@ -100,7 +100,9 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
         return;
     }
     let rows = Rows::of(ids.iter().filter_map(|id| s.track(*id)));
-    let h = body.height().max(rows.height() + 8.0);
+    // A strip is as tall as the pane; its slots scroll. Only a pane too short for any strip scrolls the whole thing.
+    let h = body.height().max(Rows::min_height() + 9.0);
+    let scroll = egui::Id::unique("studio_mixer_slots");
     egui::ScrollArea::both().id_salt("studio_mixer").auto_shrink([false, false]).show(&mut child, |ui| {
         let width = ids.len() as f32 * (STRIP_W + GAP) + GAP;
         let (all, _) = ui.allocate_exact_size(vec2(width, h - 1.0), Sense::hover());
@@ -113,7 +115,7 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
             }
             let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("mixer_strip", id.0)).max_rect(r));
             child.set_clip_rect(r.expand(1.0).intersect(ui.clip_rect()));
-            strip::show(app, &mut child, *id, rows, r);
+            strip::show(app, &mut child, *id, rows, scroll, r);
         }
     });
 }

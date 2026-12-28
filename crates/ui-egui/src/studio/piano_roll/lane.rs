@@ -1,7 +1,7 @@
 //! The controller lane under the notes: velocity stems, or one controller drawn freehand. A drag is one undo step.
 
 use super::view::{View, velocity_colour};
-use super::{Drag, Edited, note_command};
+use super::{Drag, Edited, regions};
 use crate::SoundApp;
 use crate::studio::editors::Lane;
 use crate::theme::Tokens;
@@ -89,7 +89,7 @@ fn velocity(app: &mut SoundApp, ui: &Ui, v: &View, resp: &egui::Response, p: &eg
                 app.midi.selected.push(i);
                 app.midi.selected.sort_unstable();
             } else {
-                app.midi.selected = vec![i];
+                regions::select_only(app, vec![i]);
             }
         }
         app.ui.studio.editor.run.drag = Some((clip.id, clip.notes.clone(), Drag::Stems { add: 0, grabbed: i }));
@@ -108,7 +108,7 @@ fn velocity(app: &mut SoundApp, ui: &Ui, v: &View, resp: &egui::Response, p: &eg
     {
         app.ui.studio.editor.run.drag = None;
         if add != 0 && id == clip.id && notes == clip.notes {
-            note_command(app, "midi.notes_velocity", json!({"clip": clip.id.0, "indices": app.midi.selected, "add": add}));
+            regions::command(app, "midi.notes_velocity", json!({"add": add}));
         }
     }
     if resp.clicked()
@@ -116,8 +116,8 @@ fn velocity(app: &mut SoundApp, ui: &Ui, v: &View, resp: &egui::Response, p: &eg
     {
         match stem(app, q) {
             Some(i) if shift => app.midi.selected.push(i),
-            Some(i) => app.midi.selected = vec![i],
-            None => app.midi.selected.clear(),
+            Some(i) => regions::select_only(app, vec![i]),
+            None => regions::clear(app),
         }
         app.midi.selected.sort_unstable();
         app.midi.selected.dedup();
@@ -126,7 +126,7 @@ fn velocity(app: &mut SoundApp, ui: &Ui, v: &View, resp: &egui::Response, p: &eg
         let up = ui.input(|i| i.num_presses(Key::ArrowUp) as i64 - i.num_presses(Key::ArrowDown) as i64);
         if up != 0 {
             let step = if shift { 10 } else { 1 };
-            note_command(app, "midi.notes_velocity", json!({"clip": clip.id.0, "indices": app.midi.selected, "add": up * step}));
+            regions::command(app, "midi.notes_velocity", json!({"add": up * step}));
         }
     }
     if resp.hover_pos().is_some_and(|q| stem(app, q).is_some()) {
@@ -140,7 +140,7 @@ fn velocity(app: &mut SoundApp, ui: &Ui, v: &View, resp: &egui::Response, p: &eg
         let selected = app.midi.selected.contains(&i);
         let vel = if selected { (i64::from(n.velocity) + add).clamp(1, 127) as u8 } else { n.velocity };
         let (x, y) = (x_of(n).round() + 1.0, y_of(vel));
-        let colour = velocity_colour(vel);
+        let colour = if soundcraft_midi::is_muted(n) { t.text_dim } else { velocity_colour(vel) };
         let width = if selected { 2.5 } else { 1.5 };
         p.line_segment([pos2(x, r.max.y), pos2(x, y)], Stroke::new(width, colour));
         let head = Rect::from_center_size(pos2(x, y), vec2(7.0, 4.0));

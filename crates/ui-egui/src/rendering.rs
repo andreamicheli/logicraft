@@ -96,9 +96,10 @@ pub(crate) fn step(app: &mut SoundApp, ctx: &egui::Context) {
 /// Tells how edits came out that wait no longer.
 fn settle(app: &mut SoundApp) {
     let made = app.engine.made_renders();
-    for (_, made) in &made {
-        if let Err(e) = made {
-            app.ui.say(crate::localization::error_text(&e.to_string()));
+    for (ticket, made) in &made {
+        match made {
+            Ok(v) => crate::studio::audio_editor::file::made(app, *ticket, v),
+            Err(e) => app.ui.say(crate::localization::error_text(&e.to_string())),
         }
     }
     let waiting: Vec<u64> = app.engine.renders_waiting().collect();

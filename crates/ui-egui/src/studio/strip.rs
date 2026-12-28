@@ -19,8 +19,8 @@ const ROW: f32 = 17.0;
 const EQ_H: f32 = 28.0;
 const PAN_H: f32 = 32.0;
 const READ_H: f32 = 14.0;
-/// The least the fader is drawn at.
-const FADER_MIN: f32 = 84.0;
+/// The least the fader and meter are drawn at: the slots above scroll before the fader gets any shorter.
+const FADER_MIN: f32 = 112.0;
 const MOST_INSERTS: usize = 10;
 const MOST_SENDS: usize = 10;
 
@@ -57,11 +57,21 @@ impl Rows {
         r
     }
 
-    /// The height a strip needs to show everything with its fader at the least.
+    /// The height a strip needs to show everything without scrolling, its fader at the least.
     pub(super) fn height(self) -> f32 {
-        let rows = |n: usize| n as f32 * (ROW + 1.0);
-        let fixed = ROW + EQ_H + rows(self.midi) + ROW + rows(self.inserts) + rows(self.sends) + 3.0 * ROW + PAN_H + READ_H + ROW + ROW;
-        fixed + 11.0 * GAP + FADER_MIN + 8.0
+        Self::min_height() + self.slots_height()
+    }
+
+    /// The height of a strip whose slots are scrolled away altogether.
+    pub(super) fn min_height() -> f32 {
+        // Padding, the setting, output and automation mode, then pan, read-outs, fader, mute and solo, and the name.
+        4.0 + 3.0 * (ROW + GAP) + (PAN_H + GAP) + (READ_H + GAP) + FADER_MIN + GAP + ROW + GAP + ROW + 4.0
+    }
+
+    /// The part that scrolls when the strip is short: EQ, slots and group.
+    fn slots_height(self) -> f32 {
+        let rows = |n: usize| if n == 0 { 0.0 } else { n as f32 * (ROW + 1.0) + GAP - 1.0 };
+        EQ_H + GAP + rows(self.midi) + ROW + GAP + rows(self.inserts) + rows(self.sends) + ROW + GAP
     }
 }
 
@@ -103,8 +113,8 @@ fn run(app: &mut SoundApp, id: &str, params: Value) {
     }
 }
 
-/// Draw the strip of `id` in `r`.
-pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, id: TrackId, rows: Rows, r: Rect) {
+/// Draw the strip of `id` in `r`. Strips given the same `scroll` id scroll their slots together, so rows stay level.
+pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, id: TrackId, rows: Rows, scroll: egui::Id, r: Rect) {
     let t = Tokens::current();
     let s = app.engine.session_arc();
     let Some(track) = s.track(id) else { return };
@@ -116,6 +126,65 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, id: TrackId, rows: Rows, r: 
 
     let setting = down.take(ROW);
     setting_button(app, ui, track, setting);
+
+    // The slots take what they need, or what the fader and the rows under them leave.
+    let want = rows.slots_height();
+    let room = (r.height() - Rows::min_height()).max(0.0);
+    let view = Rect::from_min_size(pos2(inner.min.x, down.y), vec2(inner.width(), want.min(room)));
+    if view.height() >= 1.0 {
+        let offset = ui.ctx().data(|d| d.get_temp::<f32>(scroll)).unwrap_or(0.0);
+        let mut area = child(ui, view, ("slots", id.0));
+        area.set_clip_rect(view.intersect(ui.clip_rect()));
+        area.spacing_mut().item_spacing = vec2(0.0, 0.0);
+        area.spacing_mut().scroll = egui::style::ScrollStyle::thin();
+        let out = egui::ScrollArea::vertical()
+            .id_salt(("strip_slots", id.0))
+            .auto_shrink([false, false])
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .vertical_scroll_offset(offset)
+            .show(&mut area, |ui| {
+                let (content, _) = ui.allocate_exact_size(vec2(view.width(), want), Sense::hover());
+                slots(app, ui, track, rows, content);
+            });
+        if (out.state.unclamped_offset().y - offset).abs() > 0.5 {
+            ui.ctx().data_mut(|d| d.insert_temp(scroll, out.state.unclamped_offset().y));
+            ui.ctx().request_repaint();
+        }
+        if want > view.height() + 0.5 {
+            // More below or above: a mark in the gap, since the slots have no scroll bar.
+            for (y, more) in
+                [(view.min.y, out.state.unclamped_offset().y > 0.5), (view.max.y, out.state.unclamped_offset().y + view.height() < want - 0.5)]
+            {
+                if more {
+                    ui.painter().hline(view.x_range().shrink(view.width() * 0.3), y, Stroke::new(2.0, t.accent));
+                }
+            }
+        }
+    }
+    down.y = view.max.y + GAP;
+
+    let output = down.take(ROW);
+    if !matches!(track.kind, TrackKind::Vca | TrackKind::Folder) {
+        route(app, ui, track, output, false);
+    }
+    let mode = down.take(ROW);
+    automation_box(app, ui, track, mode);
+    let pan = down.take(PAN_H);
+    pan_knobs(app, ui, track, pan);
+    // From the foot up: name, mute and solo; the fader takes what is left.
+    let name = Rect::from_min_size(pos2(inner.min.x, inner.max.y - ROW), vec2(inner.width(), ROW));
+    let ms = name.translate(vec2(0.0, -(ROW + GAP)));
+    let read = Rect::from_min_size(pos2(inner.min.x, down.y), vec2(inner.width(), READ_H));
+    let fader = Rect::from_min_max(pos2(inner.min.x, read.max.y + GAP), pos2(inner.max.x, (ms.min.y - GAP).max(read.max.y + GAP + FADER_MIN)));
+    fader_and_meter(app, ui, track, read, fader);
+    mute_solo(app, ui, track, ms);
+    name_plate(app, ui, track, selected, name);
+}
+
+/// The EQ, the slots and the group, laid from the top of `r`.
+fn slots(app: &mut SoundApp, ui: &mut Ui, track: &Track, rows: Rows, r: Rect) {
+    let id = track.id;
+    let mut down = Down { x: r.min.x, w: r.width(), y: r.min.y };
     let eq = down.take(EQ_H);
     if processes(track.kind) {
         eq_thumb(app, ui, track, eq);
@@ -141,24 +210,8 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, id: TrackId, rows: Rows, r: 
             send_row(app, ui, track, i, row);
         }
     }
-    let output = down.take(ROW);
-    if !matches!(track.kind, TrackKind::Vca | TrackKind::Folder) {
-        route(app, ui, track, output, false);
-    }
     let group = down.take(ROW);
     group_box(app, ui, track, group);
-    let mode = down.take(ROW);
-    automation_box(app, ui, track, mode);
-    let pan = down.take(PAN_H);
-    pan_knobs(app, ui, track, pan);
-    // From the foot up: name, mute and solo; the fader takes what is left.
-    let name = Rect::from_min_size(pos2(inner.min.x, inner.max.y - ROW), vec2(inner.width(), ROW));
-    let ms = name.translate(vec2(0.0, -(ROW + GAP)));
-    let read = Rect::from_min_size(pos2(inner.min.x, down.y), vec2(inner.width(), READ_H));
-    let fader = Rect::from_min_max(pos2(inner.min.x, read.max.y + GAP), pos2(inner.max.x, (ms.min.y - GAP).max(read.max.y + GAP + FADER_MIN)));
-    fader_and_meter(app, ui, track, read, fader);
-    mute_solo(app, ui, track, ms);
-    name_plate(app, ui, track, selected, name);
 }
 
 /// The strip's setting: load or save the whole channel, or bypass its effects.

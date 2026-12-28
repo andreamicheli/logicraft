@@ -246,6 +246,9 @@ pub struct StudioState {
     /// An automation value being typed.
     #[serde(skip)]
     pub(super) entry: Option<super::automation::Entry>,
+    /// Playing with the computer keyboard.
+    #[serde(skip)]
+    pub(super) typing: super::typing::Typing,
     /// The Solo tool is held on a region.
     #[serde(skip)]
     pub(super) holding_solo: bool,
@@ -274,7 +277,7 @@ impl Default for StudioState {
             right: None,
             library_w: 240.0,
             inspector_w: 236.0,
-            bottom_h: 400.0,
+            bottom_h: 470.0,
             right_w: 320.0,
             header_w: 316.0,
             tool: ArrangeTool::Pointer,
@@ -297,6 +300,7 @@ impl Default for StudioState {
             clips_seen: None,
             press_added: false,
             entry: None,
+            typing: Default::default(),
             holding_solo: false,
             repeat_asked: false,
             unzoomed: None,

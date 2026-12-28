@@ -168,9 +168,21 @@ fn process(app: &mut SoundApp, clip: &Clip, op: &str) {
         "normalize" => p["db"] = json!(ed.peak_db),
         _ => {}
     }
+    let waiting = crate::rendering::newest(app);
     match app.run("file.process", p) {
-        Ok(v) => told(app, op, &v),
+        Ok(v) => match crate::rendering::newest(app).filter(|t| Some(*t) != waiting) {
+            // Its audio is made on another thread first.
+            Some(ticket) => state(app).processing = OPS.iter().find(|o| o.0 == op).map(|o| (ticket, o.0)),
+            None => told(app, op, &v),
+        },
         Err(e) => app.ui.say(crate::localization::error_text(&e)),
+    }
+}
+
+/// An edit that waited for its audio is made.
+pub(crate) fn made(app: &mut SoundApp, ticket: u64, v: &Value) {
+    if let Some((_, op)) = state(app).processing.take_if(|p| p.0 == ticket) {
+        told(app, op, v);
     }
 }
 

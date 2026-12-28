@@ -3,8 +3,11 @@
 //! editor's (`app.midi`), so copying, cutting and the menus of both layouts act on the same notes.
 
 mod chrome;
+mod gestures;
 mod grid;
 mod lane;
+mod regions;
+pub(super) mod step_input;
 mod view;
 
 use super::editors::{RollTool, Snap};
@@ -17,7 +20,7 @@ use egui::{Key, Modifiers, Rect, Ui};
 use serde_json::{Value, json};
 use soundcraft_midi::Note;
 use soundcraft_model::{ClipContent, ClipId, TrackId};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The scales the inspector offers: the id `midi.notes_scale` takes and its name.
 pub(super) const SCALE_NAMES: [(&str, &str); 11] = [
@@ -48,8 +51,14 @@ pub(super) enum Drag {
     Velocity { add: i64 },
     /// The pencil: a note being drawn out.
     Create { pitch: u8, start: i64, length: i64 },
-    /// The eraser crossing notes.
-    Erase { marked: BTreeSet<usize> },
+    /// The eraser crossing notes, each by its region and number.
+    Erase { marked: BTreeSet<(u64, usize)> },
+    /// The mute tool crossing notes: all of them become what the first one was not.
+    Mute { marked: BTreeSet<(u64, usize)>, muted: bool },
+    /// The brush: notes of `by` ticks, by where they start in the region and their pitch. The last one is `pitch`.
+    Brush { cells: BTreeSet<(i64, u8)>, by: i64, pitch: u8 },
+    /// A stretch of time, in ticks from the session's start.
+    Range { from: i64, to: i64 },
     /// A rubber band from `from`.
     Band { from: egui::Pos2, to: egui::Pos2, add: bool },
     /// A velocity stem, or the stems of the selection.
@@ -83,6 +92,16 @@ pub(super) struct Run {
     pub(super) area: Option<Rect>,
     /// What the pointer is over: pitch and tick from the start of the session.
     pub(super) pointer: Option<(u8, i64)>,
+    /// The chosen notes of the other regions that are edited along, by region.
+    pub(super) also: BTreeMap<u64, regions::Also>,
+    /// The time chosen with the Time Range tool, in ticks from the session's start.
+    pub(super) range: Option<(i64, i64)>,
+    pub(super) step: Option<step_input::StepInput>,
+}
+
+/// Whether what is played is written into the roll's region step by step.
+pub(super) fn step_input_on(app: &SoundApp) -> bool {
+    app.ui.studio.editor.run.step.is_some() && showing(app)
 }
 
 fn run_state(app: &mut SoundApp) -> &mut Run {
@@ -122,7 +141,7 @@ pub(super) fn note_presses(app: &mut SoundApp, ui: &Ui, area: Rect, roll: bool) 
     run.in_hand = roll && area.contains(at);
     // The title bar is part of the pane.
     if at.y < area.min.y - 27.0 && at.y > super::CONTROL_BAR_H {
-        app.midi.selected.clear();
+        regions::clear(app);
     }
 }
 
@@ -158,37 +177,33 @@ pub(super) fn note_command(app: &mut SoundApp, id: &str, params: Value) -> Optio
     }
 }
 
-/// The notes an action works on: the selection, or every note when nothing is selected.
-pub(super) fn targets(app: &SoundApp, clip: &Edited) -> Vec<usize> {
-    if app.midi.selected.is_empty() { (0..clip.notes.len()).collect() } else { app.midi.selected.clone() }
+/// Run a note command on the chosen notes, or on every note of the edited region when none is chosen.
+pub(super) fn on_targets(app: &mut SoundApp, id: &str, params: Value) {
+    let Some(clip) = edited(app).filter(|c| !c.notes.is_empty()) else { return };
+    let all = !regions::any_selected(app);
+    if all {
+        app.midi.selected = (0..clip.notes.len()).collect();
+    }
+    regions::command(app, id, params);
+    if all {
+        app.midi.selected.clear();
+    }
 }
 
 pub(super) fn quantize(app: &mut SoundApp) {
-    let Some(clip) = edited(app) else { return };
-    let all = app.midi.selected.is_empty();
     let ed = &app.ui.studio.editor;
-    let params = json!({"clip": clip.id.0, "indices": targets(app, &clip), "grid": ed.quantize_grid, "strength": ed.strength, "swing": ed.swing});
-    note_command(app, "midi.notes_quantize", params);
-    if all {
-        app.midi.selected.clear();
-    }
+    let params = json!({"grid": ed.quantize_grid, "strength": ed.strength, "swing": ed.swing});
+    on_targets(app, "midi.notes_quantize", params);
 }
 
 pub(super) fn scale_quantize(app: &mut SoundApp) {
-    let Some(clip) = edited(app) else { return };
-    let all = app.midi.selected.is_empty();
     let ed = &app.ui.studio.editor;
-    let params = json!({"clip": clip.id.0, "indices": targets(app, &clip), "root": ed.root, "scale": ed.scale});
-    note_command(app, "midi.notes_scale", params);
-    if all {
-        app.midi.selected.clear();
-    }
+    let params = json!({"root": ed.root, "scale": ed.scale});
+    on_targets(app, "midi.notes_scale", params);
 }
 
 pub(super) fn transpose(app: &mut SoundApp, semitones: i64) {
-    let Some(clip) = edited(app).filter(|_| !app.midi.selected.is_empty()) else { return };
-    let params = json!({"clip": clip.id.0, "indices": app.midi.selected, "semitones": semitones});
-    if note_command(app, "midi.notes_move", params).is_some() {
+    if regions::any_selected(app) && regions::command(app, "midi.notes_move", json!({"semitones": semitones})).is_some() {
         run_state(app).reveal = true;
         sound_selected(app);
     }
@@ -203,16 +218,48 @@ fn nudge_ticks(app: &SoundApp) -> i64 {
 }
 
 fn nudge(app: &mut SoundApp, direction: i64) {
-    let Some(clip) = edited(app).filter(|_| !app.midi.selected.is_empty()) else { return };
-    let params = json!({"clip": clip.id.0, "indices": app.midi.selected, "ticks": nudge_ticks(app) * direction});
-    note_command(app, "midi.notes_move", params);
+    if !regions::any_selected(app) {
+        return;
+    }
+    let ticks = nudge_ticks(app) * direction;
+    regions::command(app, "midi.notes_move", json!({"ticks": ticks}));
     run_state(app).reveal = true;
 }
 
-pub(super) fn delete(app: &mut SoundApp, indices: &[usize]) {
-    let Some(clip) = edited(app).filter(|_| !indices.is_empty()) else { return };
-    note_command(app, "midi.note_delete", json!({"clip": clip.id.0, "indices": indices}));
-    app.midi.selected.clear();
+/// Delete the chosen time of every region that is edited, or the chosen notes.
+pub(super) fn delete_selected(app: &mut SoundApp) {
+    if !gestures::delete_range(app) && regions::any_selected(app) {
+        regions::command(app, "midi.note_delete", json!({}));
+    }
+    regions::clear(app);
+}
+
+/// Mute the chosen notes, or unmute them when all are muted.
+pub(super) fn mute_selected(app: &mut SoundApp) {
+    let muted = regions::command(app, "midi.notes_mute", json!({})).is_some_and(|r| r["muted"] == true || r["results"][0]["muted"] == true);
+    app.ui.say(crate::localization::text(if muted { "Notes muted" } else { "Notes unmuted" }).to_owned());
+}
+
+/// Split the chosen notes, or every note when none is chosen, where the playhead crosses them.
+pub(super) fn split_at_playhead(app: &mut SoundApp) {
+    let Some(clip) = edited(app) else { return };
+    let all = !regions::any_selected(app);
+    if all {
+        app.midi.selected = (0..clip.notes.len()).collect();
+    }
+    let s = app.engine.session();
+    let at = s.tempo.samples_to_ticks(app.position(), s.sample_rate);
+    let crosses = |base: i64, n: &Note| (n.start + 1..n.start + n.length).contains(&(at - base));
+    let any = gestures::chosen(app).iter().any(|(base, n)| crosses(*base, n));
+    if !any {
+        app.ui.say(crate::localization::text("The playhead crosses none of the notes").to_owned());
+    } else {
+        // A region that starts after the playhead has nothing to split; its notes stay as they are.
+        regions::command_with(app, "midi.notes_split", json!({}), |base| json!({"at_ticks": (at - base).max(0)}));
+    }
+    if all {
+        app.midi.selected.clear();
+    }
 }
 
 /// Sound the first selected note for a moment.
@@ -234,11 +281,12 @@ fn step_selection(app: &mut SoundApp, by: i64, add: bool) {
         None => 0,
     };
     if add {
+        run_state(app).range = None;
         app.midi.selected.push(to);
         app.midi.selected.sort_unstable();
         app.midi.selected.dedup();
     } else {
-        app.midi.selected = vec![to];
+        regions::select_only(app, vec![to]);
     }
     run_state(app).reveal = true;
     if let Some(n) = clip.notes.get(to) {
@@ -269,7 +317,7 @@ pub(crate) fn take_key(app: &mut SoundApp, key: Key, mods: Modifiers, mac: bool)
         return false;
     }
     if let Some((_, alternate)) = run_state(app).tool_menu {
-        let picked = RollTool::ALL.into_iter().find(|t| plain && t.letter() == key && t.available());
+        let picked = RollTool::ALL.into_iter().find(|t| plain && t.letter() == key);
         let picked = picked.or_else(|| (plain && key == Key::Escape).then_some(RollTool::Pointer));
         if let Some(tool) = picked {
             run_state(app).tool_menu = None;
@@ -278,7 +326,25 @@ pub(crate) fn take_key(app: &mut SoundApp, key: Key, mods: Modifiers, mac: bool)
             return true;
         }
     }
+    if step_input_on(app) && plain {
+        match key {
+            Key::ArrowRight => step_input::step(app, 1),
+            Key::ArrowLeft => step_input::step(app, -1),
+            Key::Backspace => step_input::back(app),
+            Key::Escape => {
+                let _ = app.run("studio.roll", json!({"step_input": false}));
+            }
+            _ => {}
+        }
+        if matches!(key, Key::ArrowRight | Key::ArrowLeft | Key::Backspace | Key::Escape) {
+            return true;
+        }
+    }
+    let any = regions::any_selected(app);
     match key {
+        Key::Escape if plain && run_state(app).range.is_some() => regions::clear(app),
+        Key::M if plain && any => mute_selected(app),
+        Key::T if command => split_at_playhead(app),
         Key::Escape | Key::T if plain => open_tool_menu(app),
         Key::ArrowLeft | Key::ArrowRight if (plain || mods.shift_only()) && !app.midi.selected.is_empty() => {
             step_selection(app, if key == Key::ArrowLeft { -1 } else { 1 }, mods.shift);
@@ -290,14 +356,11 @@ pub(crate) fn take_key(app: &mut SoundApp, key: Key, mods: Modifiers, mac: bool)
             transpose(app, if key == Key::ArrowUp { by } else { -by });
         }
         Key::ArrowLeft | Key::ArrowRight if option && !mods.shift => nudge(app, if key == Key::ArrowLeft { -1 } else { 1 }),
-        Key::Delete | Key::Backspace if plain && !app.midi.selected.is_empty() => {
-            let selected = app.midi.selected.clone();
-            delete(app, &selected);
-        }
+        Key::Delete | Key::Backspace if plain && (any || run_state(app).range.is_some()) => delete_selected(app),
         Key::Q if plain => quantize(app),
         Key::A if command => {
             if let Some(clip) = edited(app) {
-                app.midi.selected = (0..clip.notes.len()).collect();
+                regions::select_where(app, &clip, 0, false, |_, _| true);
             }
         }
         _ => return false,
@@ -363,6 +426,9 @@ fn clipboard_keys(app: &mut SoundApp, ui: &Ui, v: &view::View, clip: &Edited, gr
         }
         return;
     }
+    if matches!(key, NoteKey::Cut | NoteKey::Copy) && gestures::copy_range(app, key == NoteKey::Cut) {
+        return;
+    }
     if indices.is_empty() {
         return;
     }
@@ -370,7 +436,7 @@ fn clipboard_keys(app: &mut SoundApp, ui: &Ui, v: &view::View, clip: &Edited, gr
     match key {
         NoteKey::Cut => {
             note_command(app, "midi.notes_cut", json!({"clip": id, "indices": indices}));
-            app.midi.selected.clear();
+            regions::clear(app);
         }
         NoteKey::Copy => {
             if let Err(e) = app.run("midi.notes_copy", json!({"clip": id, "indices": indices})) {
@@ -429,7 +495,13 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
         chrome::menu_row(app, ui, area.with_max_y(area.min.y + MENU_H), None);
         return;
     };
+    if app.midi.clip != Some(clip.id) {
+        regions::clear(app);
+    }
     app.midi.switch_clip(clip.id);
+    regions::prune(app);
+    step_input::frame(app);
+    let Some(clip) = edited(app) else { return };
     // A selection left over from notes that are gone.
     app.midi.selected.retain(|&i| i < clip.notes.len());
     let (menu, mut body) = area.split_top_bottom_at_y(area.min.y + MENU_H);

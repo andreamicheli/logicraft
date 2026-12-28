@@ -25,6 +25,7 @@ soundcraft-automation.workspace = true
 craft-atomic.workspace = true
 craft-audio.workspace = true
 soundcraft-dsp.workspace = true
+soundcraft-mp3.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

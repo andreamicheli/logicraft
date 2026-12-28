@@ -118,3 +118,27 @@ fn the_ticks_of_a_drag_are_one_step_however_long_they_wait() {
     now.execute("warp.marker_move", &moved(&now, 84_000)).unwrap();
     assert!(sound(&e) == sound(&now));
 }
+
+#[test]
+fn file_changes_and_transients_wait_too_and_come_out_the_same() {
+    let (mut now, mut later) = (engine(), engine());
+    later.defer_renders(true);
+    let id = clip(&now).id.0;
+    for (cmd, p) in [
+        ("file.process", json!({"clip": id, "op": "gain", "db": -6.0, "start": 20_000, "end": 90_000})),
+        ("warp.detect", json!({"clip": id, "sensitivity": 0.9})),
+    ] {
+        let before = later.session_arc();
+        now.execute(cmd, &p).unwrap();
+        later.execute(cmd, &p).unwrap();
+        assert!(!later.edited_since(&before) && later.pending_render().is_some(), "{cmd} waits");
+        finish(&mut later);
+        assert_eq!(later.undo_history().len(), now.undo_history().len(), "{cmd}");
+        assert_eq!(clip(&later), clip(&now));
+    }
+    assert!(sound(&later) == sound(&now));
+    // Cancelled, nothing happened.
+    let before = later.session_arc();
+    later.execute("file.process", &json!({"clip": id, "op": "gain", "db": 3.0})).unwrap();
+    assert!(later.cancel_renders() && !later.edited_since(&before));
+}

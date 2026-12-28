@@ -862,6 +862,9 @@ pub struct Engine {
     made: Vec<(u64, Result<Value>)>,
     stock: Vec<(warp::Task, std::result::Result<warp::Made, String>)>,
     again: Option<deferred::Pending>,
+    /// The audio the running command waits for before it changes anything ([`Self::slow`]).
+    asked: Vec<warp::Task>,
+    goes: u32,
     /// The edit made again was set aside again.
     set_aside: bool,
     serials: u64,
@@ -1124,6 +1127,8 @@ impl Engine {
             pending: Default::default(),
             made: Vec::new(),
             stock: Vec::new(),
+            asked: Vec::new(),
+            goes: 0,
             again: None,
             set_aside: false,
             serials: 0,
@@ -2181,6 +2186,10 @@ impl Engine {
         let messages_total = self.messages_total;
         let rendered = io::begin_rendered();
         let again = self.again.take();
+        if self.depth == 0 {
+            self.asked.clear();
+            self.goes = Self::goes(again.as_ref());
+        }
         self.depth += 1;
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match again.as_ref().and_then(|p| self.redo_aside(p)) {
             Some(v) => Ok(v),
@@ -2209,6 +2218,13 @@ impl Engine {
                 return Err(EngineError::Internal(id.to_string(), panic_message(&*p)));
             }
         };
+        // A frozen track plays its render: what would change the sound it was rendered from is refused.
+        let result = result.and_then(|reply| {
+            if spec.undoable && !Arc::ptr_eq(&before, &self.doc) {
+                cmd::freeze::guard(id, &before, &self.doc)?;
+            }
+            Ok(reply)
+        });
         // A locate that adds no undo step of its own, while a step is held (an automation pass),
         // leaves it to the host: the pass writes where the playhead leaves into the step it ends,
         // then calls `end_merge`. Ending it here would put those points in the step after.
@@ -2225,6 +2241,12 @@ impl Engine {
         match result {
             Ok(v) => {
                 io::end_rendered(rendered, false);
+                if outermost && !self.asked.is_empty() {
+                    let tasks = std::mem::take(&mut self.asked);
+                    let aside = deferred::Aside { id: id.into(), params: params.clone(), label: spec.label, before, gens, value: v.clone(), tasks };
+                    self.put_aside(aside, again, dirty, true);
+                    return Ok(v);
+                }
                 // A command that adds or reorders tracks may leave a folder apart from its members
                 // (a new track inserted after a member, say): put the folder order back, in the same
                 // step.
@@ -2277,12 +2299,13 @@ impl Engine {
                     if pattern::follow(&before, &mut self.doc) {
                         self.message(pattern::DETACHED_MESSAGE);
                     }
+                    pattern::lanes::follow(&before, &mut self.doc);
                     // Warped regions are rendered anew where the edit calls for it, in the same step too.
                     let tasks = self.follow_warp(&before, outermost, Self::goes(again.as_ref()));
                     if !tasks.is_empty() {
                         let aside =
                             deferred::Aside { id: id.into(), params: params.clone(), label: spec.label, before, gens, value: v.clone(), tasks };
-                        self.put_aside(aside, again, dirty);
+                        self.put_aside(aside, again, dirty, false);
                         return Ok(v);
                     }
                     let label = self.undo_name.take().unwrap_or(spec.label);

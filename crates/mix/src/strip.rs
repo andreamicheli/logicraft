@@ -864,6 +864,24 @@ fn silence_span(strip: &mut Strip, from: usize, to: usize) {
     }
 }
 
+/// The gain of trim and phase. A frozen track has them in its render already.
+fn input_gain(t: &Track) -> f32 {
+    if t.freeze().is_some() {
+        return 1.0;
+    }
+    db_to_gain(t.mixer.trim_db) * if t.mixer.phase_invert { -1.0 } else { 1.0 }
+}
+
+/// A frozen track's render, played from the start of the timeline while the transport runs.
+fn render_freeze(s: &Session, freeze: Option<soundcraft_model::Freeze>, strip: &mut Strip, blk: Block, stopped: bool) {
+    let Some(f) = freeze.filter(|_| !stopped) else { return };
+    let Block { pos, frames, .. } = blk;
+    let clip = soundcraft_model::Clip::audio(soundcraft_model::ClipId(0), String::new(), f.source, 0, 0, f.length);
+    if clip.range().overlaps(&Range { start: pos, end: pos.saturating_add(frames as i64) }) {
+        render_clip(s, &clip, pos, frames, &mut strip.buf, &mut strip.scratch);
+    }
+}
+
 /// Render the audio of the track into the strip: its clips, or the cells of the Clip Grid that play in their place.
 fn render_audio_clips(s: &Session, t: &Track, strip: &mut Strip, blk: Block) {
     // The regions behind the cells are rendered too, silenced, so their audio is there when they come back.
@@ -1349,7 +1367,9 @@ pub(crate) fn process_strip(s: &Session, t: &Track, strip: &mut Strip, busses: &
     let mut input_age = SignalAge::Known(0);
     strip.resting = false;
     let transport = transport_at(s, pos, !live.monitor_only, live.recording);
+    let frozen = t.freeze();
     match t.kind {
+        TrackKind::Audio | TrackKind::Instrument | TrackKind::Midi if frozen.is_some() => render_freeze(s, frozen, strip, blk, live.monitor_only),
         TrackKind::Audio if hears_input => {
             // While playing, its clips are rendered under the input that replaces them, as below.
             if !live.monitor_only {
@@ -1423,7 +1443,7 @@ pub(crate) fn process_strip(s: &Session, t: &Track, strip: &mut Strip, busses: &
     }
     strip.listening = ends_on_input;
     strip.heard = heard;
-    let trim = db_to_gain(t.mixer.trim_db) * if t.mixer.phase_invert { -1.0 } else { 1.0 };
+    let trim = input_gain(t);
     if (trim - 1.0).abs() > f32::EPSILON {
         for c in strip.buf.iter_mut() {
             c.iter_mut().take(frames).for_each(|x| *x *= trim);

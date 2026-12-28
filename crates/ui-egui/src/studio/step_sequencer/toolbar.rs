@@ -1,6 +1,6 @@
 //! The sequencer's bars: the menus and edit modes, and the pattern's own settings.
 
-use super::{Action, Editor, View};
+use super::{Action, Editor, View, next_gesture};
 use crate::SoundApp;
 use crate::localization::text;
 use egui::{Rect, Sense, Stroke, StrokeKind, Ui, vec2};
@@ -69,7 +69,9 @@ fn bar(ui: &mut Ui, ground: egui::Color32) -> (Rect, Ui) {
 pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, ed: &Editor<'_>, view: &mut View, out: &mut Vec<Action>) {
     let (_, mut row) = bar(ui, ed.t.studio.menu_row);
     menus(app, &mut row, ed, view, out);
-    row.add_space(10.0);
+    row.add_space(6.0);
+    record(app, &mut row, ed);
+    row.add_space(6.0);
     modes(&mut row, ed, view);
     let (r, mut row) = bar(ui, ed.t.panel_bg);
     egui::ScrollArea::horizontal().id_salt("settings").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(
@@ -84,6 +86,31 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, ed: &Editor<'_>, view: &mut 
         },
     );
     ui.painter().hline(r.x_range(), r.max.y - 0.5, Stroke::new(1.0, ed.t.border));
+}
+
+/// The switch that records steps by playing.
+fn record(app: &mut SoundApp, ui: &mut Ui, ed: &Editor<'_>) {
+    let t = ed.t;
+    let on = super::live::on(app);
+    let (r, resp) = ui.allocate_exact_size(vec2(24.0, 20.0), Sense::click());
+    let name = text("Record Steps");
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, !ed.data.detached, on, name));
+    let fill = if on {
+        t.rec
+    } else if resp.hovered() {
+        t.button_hi
+    } else {
+        t.button
+    };
+    ui.painter().rect(r, 3.0, fill, Stroke::new(1.0, t.button_border), StrokeKind::Inside);
+    ui.painter().circle_filled(r.center(), 5.0, if on { t.ink_on(t.rec) } else { t.rec });
+    crate::widgets::show_focus(ui.painter(), r, &resp);
+    let hint = text("Record steps by playing: at the playhead while the song plays, at the cursor while it is stopped");
+    if resp.on_hover_text(hint).clicked()
+        && let Err(e) = app.run("studio.roll", json!({"record_steps": !on}))
+    {
+        app.ui.say(e);
+    }
 }
 
 /// The edit-mode selector: which value of a step the grid shows and changes.
@@ -243,6 +270,7 @@ fn add_row(app: &SoundApp, ui: &mut Ui, ed: &Editor<'_>, out: &mut Vec<Action>) 
                 }
             }
         });
+        ui.menu_button(text("Automation Row"), |ui| automation_rows(app, ui, ed, out));
         // Learn: a row for each pitch of the other selected MIDI regions.
         let s = app.engine.session();
         let others: Vec<u64> = s.edit.selected_clips.iter().map(|c| c.0).filter(|c| *c != ed.clip).collect();
@@ -253,6 +281,44 @@ fn add_row(app: &SoundApp, ui: &mut Ui, ed: &Editor<'_>, out: &mut Vec<Action>) 
             }
         }
     });
+}
+
+/// The lanes of the region's track that a row can write: its fader, pan and mute, and its plugins' parameters.
+fn automation_rows(app: &SoundApp, ui: &mut Ui, ed: &Editor<'_>, out: &mut Vec<Action>) {
+    let s = app.engine.session();
+    let Some(track) = s.find_clip(soundcraft_model::ClipId(ed.clip)).and_then(|(t, _)| s.track(t)) else { return };
+    let mut item = |ui: &mut Ui, label: &str, lane: String| {
+        let taken = ed.data.pattern.rows.iter().any(|r| r.lane.as_ref().is_some_and(|l| l.param == lane));
+        if ui.add_enabled(!taken, egui::Button::new(label)).on_disabled_hover_text(text("A row writes this already")).clicked() {
+            out.push(Action::new("pattern.row_add", json!({"clip": ed.clip, "automation": lane, "name": label})));
+            ui.close();
+        }
+    };
+    item(ui, text("Volume"), "volume".into());
+    // A stereo track has a panner for each side.
+    if track.mixer.pan.len() > 1 {
+        item(ui, text("Pan Left"), "pan".into());
+        item(ui, text("Pan Right"), "pan2".into());
+    } else {
+        item(ui, text("Pan"), "pan".into());
+    }
+    item(ui, text("Mute"), "mute".into());
+    let instrument = track.instrument.as_ref().map(|i| (soundcraft_model::INSTRUMENT_AUTO_SLOT, i));
+    let inserts = track.mixer.inserts.iter().enumerate().filter_map(|(i, x)| Some((i as u8, x.as_ref()?)));
+    for (slot, plugin) in instrument.into_iter().chain(inserts) {
+        let Some(info) = crate::mix_window::plugin_info(&plugin.plugin) else { continue };
+        ui.push_id(slot, |ui| {
+            ui.menu_button(info.name, |ui| {
+                let max_h = (ui.ctx().content_rect().height() - 40.0).max(120.0);
+                egui::ScrollArea::vertical().max_height(max_h).show(ui, |ui| {
+                    for p in info.params.iter().filter(|p| p.automatable) {
+                        let param = soundcraft_model::AutoParam::Plugin { slot, param: p.id.to_owned() };
+                        item(ui, p.name, soundcraft_engine::arrange::param_id(&param));
+                    }
+                });
+            });
+        });
+    }
 }
 
 /// The Edit, Functions and View menus.
@@ -299,12 +365,6 @@ fn menus(app: &mut SoundApp, ui: &mut Ui, ed: &Editor<'_>, view: &mut View, out:
     });
 }
 
-fn next_gesture(view: &mut View) -> u64 {
-    view.gestures += 1;
-    // Apart from the gestures of an earlier visit, whose count was forgotten.
-    view.gestures + (u64::from(std::process::id()) << 32)
-}
-
 fn functions(app: &mut SoundApp, ui: &mut Ui, ed: &Editor<'_>, view: &mut View, out: &mut Vec<Action>, selected: Option<u32>) {
     let row = json!({"clip": ed.clip, "row": selected});
     let with = |key: &str, v: Value| {
@@ -325,6 +385,7 @@ fn functions(app: &mut SoundApp, ui: &mut Ui, ed: &Editor<'_>, view: &mut View, 
         if ui.button(text("Rotate Selected Row Right")).clicked() {
             out.push(Action::new("pattern.rotate_row", with("by", json!(1))));
         }
+        ui.menu_button(text("Fill Selected Row"), |ui| fill_items(ui, ed, selected, view.cursor.step, out));
     });
     ui.separator();
     let p = &ed.data.pattern;
@@ -353,6 +414,17 @@ fn functions(app: &mut SoundApp, ui: &mut Ui, ed: &Editor<'_>, view: &mut View, 
         && let Some((track, clip)) = app.engine.session().find_clip(soundcraft_model::ClipId(ed.clip))
     {
         out.push(Action::new("pattern.create", json!({"track": track.0, "at": clip.end()})));
+    }
+}
+
+/// The menu that lights every so many steps of a row, from the step the cursor is at.
+pub(super) fn fill_items(ui: &mut Ui, ed: &Editor<'_>, row: Option<u32>, from: u16, out: &mut Vec<Action>) {
+    for every in [1_u16, 2, 3, 4, 6, 8] {
+        let label = if every == 1 { text("Every Step").to_owned() } else { crate::localized_format!("Every {count} Steps", count = every) };
+        if ui.button(label).clicked() {
+            out.push(Action::new("pattern.fill_row", json!({"clip": ed.clip, "row": row, "every": every, "from": from})));
+            ui.close();
+        }
     }
 }
 

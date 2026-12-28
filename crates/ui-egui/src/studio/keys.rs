@@ -28,6 +28,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Cmd+Shift+.", "studio.cycle_forward"),
     ("K", "options.click"),
     ("Shift+K", "options.countoff"),
+    ("Cmd+K", "studio.musical_typing"),
     ("Enter", "transport.rtz"),
     (",", "studio.bar_back"),
     (".", "studio.bar_forward"),

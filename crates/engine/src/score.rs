@@ -76,7 +76,7 @@ pub fn layout(s: &Session, tracks: &[TrackId]) -> Vec<Part> {
             }
             let base = s.tempo.samples_to_ticks(c.start, sr);
             let end = s.tempo.samples_to_ticks(c.start.saturating_add(c.length), sr);
-            for n in &sequence.notes {
+            for n in sequence.notes.iter().filter(|n| !soundcraft_midi::is_muted(n)) {
                 if notes.len() >= MAX_NOTES_PER_PART {
                     break;
                 }
