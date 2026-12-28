@@ -148,6 +148,7 @@ A Quick Control knob's menu has *Learn Hardware Control*, with or without soft t
 (MIDI control change) is assigned to the knob and saved with the session (`controls.midi_learn`,
 `controls.midi_forget`, `controls.midi_map`; `controls.midi` plays one without hardware). With soft takeover the
 controller moves the knob only once it has passed the knob's value. Note pads are not controller messages, so they stay
-free for other uses. The messages also still reach the instruments, as before.
+free for other uses. An assigned controller no longer reaches the instruments or a take, and nor does any controller
+while one is being learned.
 
 The same menu opens the plug-in window of what the knob drives and renames the knob (`controls.rename`).

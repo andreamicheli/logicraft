@@ -4,7 +4,7 @@
 
 use crate::SoundApp;
 use serde_json::{Value, json};
-use soundcraft_model::{Route, SendSlot, Session, Track, TrackId};
+use soundcraft_model::{Insert, Route, SendSlot, Session, Track, TrackId};
 use std::sync::Arc;
 
 /// The other selected tracks, when `id` is one of several selected; those its group moves anyway are left out.
@@ -54,7 +54,7 @@ pub(crate) fn mirrored<T>(app: &mut SoundApp, id: TrackId, edit: impl FnOnce(&mu
 }
 
 /// Does to the other selected strips what was done to the pan, inserts and sends of `id` since `before`.
-pub(super) fn follow(app: &mut SoundApp, before: &Arc<Session>, id: TrackId) {
+pub(crate) fn follow(app: &mut SoundApp, before: &Arc<Session>, id: TrackId) {
     let after = app.engine.session_arc();
     if Arc::ptr_eq(before, &after) {
         return;
@@ -91,28 +91,61 @@ fn pan_edits(old: &Track, new: &Track, other: &Track) -> Vec<(&'static str, Valu
         .collect()
 }
 
+/// A plug-in dragged from one slot to another of the same strip: the slots it left and reached, and whether it stayed
+/// in the first (a copy).
+fn moved_slot(old: &Track, new: &Track) -> Option<(usize, usize, bool)> {
+    let (was, is) = (&old.mixer.inserts, &new.mixer.inserts);
+    was.iter().zip(is).enumerate().find_map(|(to, (before, after))| {
+        let plugin = after.as_ref().filter(|_| before != after)?;
+        let from = was.iter().enumerate().position(|(i, x)| i != to && x.as_ref() == Some(plugin))?;
+        match is.get(from)? {
+            None => Some((from, to, false)),
+            kept => (kept.as_ref() == Some(plugin)).then_some((from, to, true)),
+        }
+    })
+}
+
 fn insert_edits(old: &Track, new: &Track, other: &Track) -> Vec<(&'static str, Value)> {
+    let t = other.id.0;
+    let instrument = param_edits(old.instrument.as_ref(), new.instrument.as_ref(), other.instrument.as_ref(), t, json!("instrument"));
+    let holds = |slot: usize, plugin: &str| other.mixer.inserts.get(slot).and_then(Option::as_ref).is_some_and(|x| x.plugin == plugin);
+    if let Some((from, to, copy)) = moved_slot(old, new) {
+        // The others move their own, with their own settings.
+        let same = new.mixer.inserts.get(to).and_then(Option::as_ref).is_some_and(|x| holds(from, &x.plugin));
+        let params = json!({"track": t, "slot": from, "to_track": t, "to_slot": to, "copy": copy});
+        return if same { vec![("mix.insert_transfer", params)] } else { Vec::new() };
+    }
     let slots = old.mixer.inserts.iter().zip(&new.mixer.inserts).enumerate();
-    // A move empties one slot and fills another: the others keep their own settings rather than take copies.
-    let emptied = slots.clone().any(|(_, (a, b))| a.is_some() && b.is_none());
-    let filled = slots.clone().any(|(_, (a, b))| a.is_none() && b.is_some());
-    if emptied && filled {
+    slots
+        .flat_map(|(slot, (a, b))| match (a, b) {
+            (Some(a), None) if holds(slot, &a.plugin) => vec![("mix.insert_remove", json!({"track": t, "slot": slot}))],
+            (Some(a), Some(b)) if a.plugin == b.plugin => {
+                let theirs = other.mixer.inserts.get(slot).and_then(Option::as_ref);
+                let mut edits = param_edits(Some(a), Some(b), theirs, t, json!(slot));
+                if a.bypass != b.bypass && holds(slot, &b.plugin) {
+                    edits.push(("mix.insert_bypass", json!({"tracks": [t], "slots": [slot], "value": b.bypass})));
+                }
+                edits
+            }
+            (_, Some(b)) => vec![("mix.insert", json!({"tracks": [t], "slot": slot, "plugin": b.plugin, "params": b.params}))],
+            _ => Vec::new(),
+        })
+        .chain(instrument)
+        .collect()
+}
+
+/// The parameters turned from `a` to `b`, set on `theirs` when that is the same plug-in.
+fn param_edits(a: Option<&Insert>, b: Option<&Insert>, theirs: Option<&Insert>, track: u64, slot: Value) -> Vec<(&'static str, Value)> {
+    let (Some(a), Some(b), Some(theirs)) = (a, b, theirs) else { return Vec::new() };
+    if a.plugin != b.plugin || theirs.plugin != b.plugin {
         return Vec::new();
     }
-    let t = other.id.0;
-    slots
-        .filter_map(|(slot, (a, b))| {
-            let theirs = other.mixer.inserts.get(slot)?.as_ref();
-            let same = |plugin: &str| theirs.is_some_and(|x| x.plugin == plugin);
-            match (a, b) {
-                (Some(a), None) if same(&a.plugin) => Some(("mix.insert_remove", json!({"track": t, "slot": slot}))),
-                (Some(a), Some(b)) if a.plugin == b.plugin => (a.bypass != b.bypass && same(&b.plugin))
-                    .then(|| ("mix.insert_bypass", json!({"tracks": [t], "slots": [slot], "value": b.bypass}))),
-                (_, Some(b)) => Some(("mix.insert", json!({"tracks": [t], "slot": slot, "plugin": b.plugin, "params": b.params}))),
-                _ => None,
-            }
-        })
-        .collect()
+    let turned: serde_json::Map<String, Value> =
+        b.params.iter().filter(|(id, v)| a.params.get(*id) != Some(*v)).map(|(id, v)| (id.clone(), json!(v))).collect();
+    if turned.is_empty() {
+        return Vec::new();
+    }
+    vec![("mix.insert_params", json!({"track": track, "slot": slot, "params": turned, "preset": b.preset}))]
 }
 
 /// The `bus` or `output` of `mix.send` that names where `send` goes.
