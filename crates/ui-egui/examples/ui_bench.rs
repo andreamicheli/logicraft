@@ -300,7 +300,42 @@ fn main() -> std::process::ExitCode {
     if wanted("audio") {
         audio(w.app.engine.session());
     }
+    if wanted("files") {
+        files(&mut w);
+    }
     std::process::ExitCode::SUCCESS
+}
+
+/// How long the session takes to save and open, and how long the window stands still meanwhile.
+fn files(w: &mut Window) {
+    let dir = std::env::temp_dir().join(format!("soundcraft-ui-bench-{}", std::process::id()));
+    let path = dir.join("Big.scraft");
+    println!("\nFiles, in ms            whole  longest frame");
+    time(w, "first save", |w| w.run("session.save", json!({"path": path})));
+    time(w, "save again", |w| w.run("session.save", json!({})));
+    time(w, "open", |w| soundcraft_ui_egui::dialogs::open_path(&mut w.app, &path));
+    if let Err(e) = std::fs::remove_dir_all(&dir) {
+        eprintln!("{}: {e}", dir.display());
+    }
+}
+
+fn time(w: &mut Window, name: &str, act: impl FnOnce(&mut Window)) {
+    let began = Instant::now();
+    act(w);
+    let (mut whole, mut longest) = (began.elapsed(), began.elapsed());
+    for _ in 0..5 {
+        // Until nothing goes on any more.
+        loop {
+            let f = w.frame(Vec::new());
+            longest = longest.max(f.app + f.paint);
+            if !w.app.opening.busy() {
+                break;
+            }
+            whole = began.elapsed();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+    println!("{name:<22} {:>6.0} {:>9.0}", whole.as_secs_f64() * 1000.0, longest.as_secs_f64() * 1000.0);
 }
 
 /// How much of the time a buffer has the mix takes, on one thread as the audio callback runs it.
