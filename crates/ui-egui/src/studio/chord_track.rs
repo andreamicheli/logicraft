@@ -117,7 +117,12 @@ pub(super) fn lane(app: &mut SoundApp, ui: &mut Ui, area: Rect, tl: Rect, row: R
 
     let mut drag = ui.data(|d| d.get_temp::<Drag>(drag_id()));
     let view = View { s: &s, painter: painter.clone(), tl, row };
-    for c in list(&s) {
+    let chords = list(&s);
+    if chords.is_empty() {
+        let hint = crate::localization::text("Double-click to add a chord, or right-click for progressions");
+        painter.text(pos2(tl.min.x + 10.0, row.center().y), Align2::LEFT_CENTER, hint, crate::theme::regular(11.0), t.text_dim);
+    }
+    for c in chords {
         chord(app, ui, &view, &c, &mut drag);
     }
     if let Some(d) = drag {

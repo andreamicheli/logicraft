@@ -987,7 +987,9 @@ fn bounce_format_rows(
 ) -> u32 {
     ui.horizontal(|ui| {
         let shown = if mp3.only { "MP3" } else { format.container().name() };
-        egui::ComboBox::from_label(crate::localization::text("Format")).selected_text(shown).show_ui(ui, |ui| {
+        // Labels stand before their fields, as in the rows above and below.
+        let label = ui.label(crate::localization::text("Format"));
+        let formats = egui::ComboBox::from_id_salt("bounce_format").selected_text(shown).show_ui(ui, |ui| {
             for &f in EncodeFormat::ALL.iter().filter(|f| f.is_built()) {
                 if ui.selectable_label(!mp3.only && *format == f, f.container().name()).clicked() {
                     (*format, mp3.only) = (f, false);
@@ -995,6 +997,7 @@ fn bounce_format_rows(
             }
             ui.selectable_value(&mut mp3.only, true, "MP3");
         });
+        formats.response.labelled_by(label.id);
         // An MP3 has no bit depth.
         ui.add_enabled_ui(!mp3.only, |ui| bit_depth_combo(ui, bit_depth));
     });
@@ -1089,11 +1092,13 @@ fn import_folder(_: &mut SoundApp, _: &mut egui::Ui) -> Option<std::path::PathBu
 
 fn bit_depth_combo(ui: &mut egui::Ui, bit_depth: &mut String) {
     let selected = crate::localized_format!("{b}-bit", b = bit_depth);
-    egui::ComboBox::from_label(crate::localization::text("Bit Depth")).selected_text(selected).show_ui(ui, |ui| {
+    let label = ui.label(crate::localization::text("Bit Depth"));
+    let depths = egui::ComboBox::from_id_salt("bit_depth").selected_text(selected).show_ui(ui, |ui| {
         for b in ["16", "24", "32f"] {
             ui.selectable_value(bit_depth, b.to_string(), crate::localized_format!("{b}-bit", b = b));
         }
     });
+    depths.response.labelled_by(label.id);
 }
 
 /// The path prompt's form; the command to run once it is confirmed.

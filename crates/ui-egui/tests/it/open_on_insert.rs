@@ -6,6 +6,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use serde_json::json;
 use soundcraft_model::TrackId;
+use soundcraft_ui_egui::mix_window::category_name;
 use soundcraft_ui_egui::{MainWindow, Services, SoundApp};
 
 fn harness(engine: soundcraft_engine::Engine, window: MainWindow) -> Harness<'static, SoundApp> {
@@ -39,7 +40,7 @@ fn vox_id(h: &Harness<SoundApp>) -> TrackId {
 fn two_effects() -> (String, &'static soundcraft_dsp::PluginInfo, &'static soundcraft_dsp::PluginInfo) {
     let first = soundcraft_dsp::plugins().iter().find(|p| !p.is_instrument).unwrap();
     let other = soundcraft_dsp::plugins().iter().find(|p| p.category == first.category && p.id != first.id).unwrap();
-    (format!("{:?}", first.category), first, other)
+    (category_name(first.category).to_string(), first, other)
 }
 
 /// Opens `slot`'s quick menu (a right-click; a click on an empty slot opens the slot panel instead) and picks

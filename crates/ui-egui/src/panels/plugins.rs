@@ -334,7 +334,10 @@ pub(super) fn plugin_windows(app: &mut SoundApp, ctx: &egui::Context) {
                             if p.choices.is_empty() {
                                 crate::widgets::say_value(&resp, || shown.clone());
                             }
-                            ui.label(egui::RichText::new(shown).font(mono(11.0)));
+                            // A built-in choice already reads in its list.
+                            if p.choices.is_empty() || instrument || !localize_params {
+                                ui.label(egui::RichText::new(shown).font(mono(11.0)));
+                            }
                         }
                         ui.end_row();
                     }

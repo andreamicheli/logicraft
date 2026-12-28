@@ -258,17 +258,22 @@ fn eq_thumb(app: &mut SoundApp, ui: &mut Ui, track: &Track, r: Rect) {
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &said));
     let p = ui.painter();
     p.rect(r, 3.0, t.counter_bg, Stroke::new(1.0, if resp.hovered() { t.text_dim } else { t.border }), StrokeKind::Inside);
-    p.hline(r.shrink(2.0).x_range(), r.center().y, Stroke::new(1.0, t.border_light));
     let rate = app.engine.session().sample_rate.hz() as f32;
     let n = 40;
     let freqs = crate::mix_window::eq_freqs(n, rate);
+    let zero = Stroke::new(1.0, t.border_light);
+    let span = r.shrink(2.0).x_range();
     if let Some(curve) = crate::mix_window::eq_curve(track, &freqs, rate) {
+        p.hline(span, r.center().y, zero);
         let points = curve.iter().enumerate().map(|(i, db)| {
             pos2(r.min.x + 2.0 + (r.width() - 4.0) * i as f32 / (n - 1) as f32, r.center().y - db.clamp(-18.0, 18.0) / 18.0 * r.height() * 0.42)
         });
         p.add(egui::Shape::line(points.collect(), Stroke::new(1.5, t.accent)));
     } else {
-        p.text(r.center(), Align2::CENTER_CENTER, text("EQ"), bold(10.0), t.text_dim);
+        // The flat line stops short of the word, so it does not strike it through.
+        let word = p.text(r.center(), Align2::CENTER_CENTER, text("EQ"), bold(10.0), t.text_dim).expand(4.0);
+        p.hline(span.min..=word.left(), r.center().y, zero);
+        p.hline(word.right()..=span.max, r.center().y, zero);
     }
     show_focus(p, r, &resp);
     let resp = resp.on_hover_text(&said);

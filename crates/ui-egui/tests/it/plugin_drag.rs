@@ -5,6 +5,7 @@ use egui::{Event, PointerButton, Pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::json;
+use soundcraft_ui_egui::mix_window::category_name;
 use soundcraft_ui_egui::{MainWindow, Services, SoundApp};
 
 fn harness(engine: soundcraft_engine::Engine, window: MainWindow) -> Harness<'static, SoundApp> {
@@ -286,10 +287,10 @@ fn the_insert_menu_lists_favorites_first_and_leaves_hidden_plugins_out() {
     let mut h = harness(e, MainWindow::Mix);
     let top = insert_menu(&mut h);
     let at = |label: &str| top.iter().position(|l| l == label);
-    let (favorite, first_category) = (at(fav.name), at("Eq").or(at("Dynamics")));
+    let (favorite, first_category) = (at(fav.name), at("EQ").or(at("Dynamics")));
     assert!(favorite.is_some() && favorite < first_category, "the favorite leads the menu, before the categories: {top:?}");
     // Its category's submenu holds every other effect of that category, not the hidden one.
-    let category = format!("{:?}", hid.category);
+    let category = category_name(hid.category).to_string();
     h.get_by_label(&category).click();
     h.run_steps(3);
     let names: Vec<String> = h.get_all_by_role(Role::Button).filter_map(|n| n.accesskit_node().label()).collect();
@@ -308,7 +309,7 @@ fn with_many_favorites_the_insert_menu_still_reaches_its_categories() {
     let height = 600.0;
     let mut h = harness_sized(e, MainWindow::Mix, vec2(1600.0, height));
     let top = insert_menu(&mut h);
-    let category = format!("{:?}", effects[0].category);
+    let category = category_name(effects[0].category).to_string();
     assert!(top.contains(&category), "the category is in the menu: {top:?}");
     let b = h.get_by_label(&category).accesskit_node().bounding_box().unwrap();
     assert!(b.y1 <= f64::from(height), "{category} is on screen below {} favorites: {b:?}", effects.len());

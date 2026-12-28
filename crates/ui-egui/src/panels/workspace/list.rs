@@ -225,8 +225,8 @@ fn header(app: &mut SoundApp, ui: &mut Ui, columns: &[(Column, f32, f32)], width
         let cell = Rect::from_min_size(rect.min + vec2(*x, 0.0), vec2(*w, rect.height()));
         let sorted = app.ui.workspace_sort == *c;
         let arrow = match (sorted, app.ui.workspace_descending) {
-            (true, false) => " ▲",
-            (true, true) => " ▼",
+            (true, false) => " ⏶",
+            (true, true) => " ⏷",
             _ => "",
         };
         let r = ui.interact(cell, ui.scope_id().with(("workspace_header", *c as u8)), Sense::click());
