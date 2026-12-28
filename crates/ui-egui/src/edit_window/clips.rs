@@ -668,6 +668,8 @@ fn draw_midi_notes(
     // way, then the drawn x decides.
     let ticks_at = |x: f32, pad: Samples| s.tempo.samples_to_ticks((sample_at(s, tl, x) + pad).max(0), s.sample_rate) - base;
     let shown = ticks_at(vis.min.x - 2.0, -1)..=ticks_at(vis.max.x, 1);
+    // One mesh of plain rectangles: a rounded, blended rectangle a note is many times the work, and at a few pixels looks the same.
+    let mut mesh = egui::Mesh::default();
     for n in notes.iter().flat_map(|n| n.iter()) {
         if n.start > *shown.end() || n.start + n.length < *shown.start() {
             continue;
@@ -688,7 +690,10 @@ fn draw_midi_notes(
         };
         let ink = if selected { Color32::from_rgb(16, 16, 16) } else { vcol };
         let ink = if soundcraft_midi::is_muted(n) { ink.gamma_multiply(0.35) } else { ink };
-        p.rect_filled(Rect::from_min_max(pos2(nx0, y - nh * 0.5), pos2(nx1, y + nh * 0.5)), 1.0, ink);
+        mesh.add_colored_rect(Rect::from_min_max(pos2(nx0, y - nh * 0.5), pos2(nx1, y + nh * 0.5)), ink);
+    }
+    if !mesh.is_empty() {
+        p.add(Shape::mesh(mesh));
     }
 }
 
@@ -856,10 +861,10 @@ fn draw_clip_overlays(cl: &ClipLane<'_>, clip: &Clip, g: &ClipGeom<'_>) {
     if crate::studio::on(cl.app) {
         crate::studio::regions::draw_name(
             cl.app,
-            painter,
+            &painter.with_clip_rect(painter.clip_rect().intersect(r).intersect(lane)),
             r,
-            r.intersect(lane),
             clip,
+            cl.track.color,
             g.selected,
             &clip_marks(clip, s.edit.flag("view.clip.rating")),
         );

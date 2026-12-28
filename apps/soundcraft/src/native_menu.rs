@@ -310,7 +310,7 @@ impl NativeMenu {
         keymap::sync_layout(self.layout == LayoutStyle::Studio);
         let aliases = menus::ui_aliases();
         for root in menus::tree_of(app) {
-            let submenu = self.add_branch(app, &root, &aliases)?;
+            let submenu = self.add_branch(app, root, &aliases)?;
             self.menu.append(&submenu)?;
         }
         Ok(())

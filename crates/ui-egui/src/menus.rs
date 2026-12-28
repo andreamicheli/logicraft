@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use soundcraft_engine::catalog;
 use soundcraft_engine::cmd::INSERT_SECTIONS;
 use soundcraft_model::{Session, TrackId};
+use std::sync::LazyLock;
 
 pub mod dynamic;
 
@@ -394,8 +395,11 @@ fn display_menu_label(path: &str, fallback: &str) -> String {
 }
 
 /// The menus of the layout that is up.
-pub fn tree_of(app: &SoundApp) -> Vec<MenuNode> {
-    if crate::studio::on(app) { crate::studio::menus::tree(tree()) } else { tree() }
+pub fn tree_of(app: &SoundApp) -> &'static [MenuNode] {
+    // They are the same in every frame, and slow to make out of the catalog.
+    static CLASSIC: LazyLock<Vec<MenuNode>> = LazyLock::new(tree);
+    static STUDIO: LazyLock<Vec<MenuNode>> = LazyLock::new(|| crate::studio::menus::tree(tree()));
+    if crate::studio::on(app) { &STUDIO } else { &CLASSIC }
 }
 
 pub fn tree() -> Vec<MenuNode> {
