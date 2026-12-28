@@ -97,3 +97,19 @@ fn successful_script_and_parsing_or_finish_failures_keep_their_status() {
     assert!(errors.contains("session.save") && errors.contains("parent"), "{errors}");
     assert!(!errors.contains("script finished with command errors"), "{errors}");
 }
+
+/// The example in the docs still runs from an empty folder, and all of its song sounds.
+#[test]
+fn the_example_track_is_made_from_nothing() {
+    let dir = Scratch::new();
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/studio/examples/electronic-track.txt");
+    let out = invoke(&dir.0, &["script", script.to_str().unwrap(), "--save", "track.scraft"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let (_, song) = craft_audio::decode(&std::fs::read(dir.0.join("track.wav")).unwrap(), Some("wav")).unwrap();
+    let left = &song.channels[0];
+    let bar = left.len() / 32;
+    for (i, bar) in left.chunks_exact(bar).enumerate() {
+        assert!(bar.iter().any(|x| x.abs() > 0.05), "bar {} is silent", i + 1);
+    }
+    assert!(dir.0.join("track.scraft").exists());
+}

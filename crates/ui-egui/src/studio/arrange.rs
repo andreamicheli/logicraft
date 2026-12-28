@@ -23,7 +23,8 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
     let full = ui.max_rect();
     let (menu, body) = full.split_top_bottom_at_y(full.min.y + MENU_ROW_H);
     menu_row(app, ui, menu);
-    let global_h = super::global::height(app);
+    let chord_h = if app.ui.studio.global_tracks { super::chord_track::HEIGHT } else { 0.0 };
+    let global_h = super::global::height(app) + chord_h;
     let ruler_h = CYCLE_H + BARS_H + global_h;
     let header_w = app.ui.studio.size(Edge::Headers).min((body.width() - 160.0).max(190.0));
     let grid = super::clip_grid::Place::of(app, body, header_w, ruler_h);
@@ -40,8 +41,8 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
         let bars = Rect::from_min_max(pos2(tl.min.x, top.min.y), pos2(tl.max.x, top.min.y + CYCLE_H + BARS_H));
         if grid.tracks {
             ruler(app, ui, tl, bars);
-            if global_h > 0.0 {
-                super::global::show(app, ui, top.with_min_y(bars.max.y), tl);
+            if app.ui.studio.global_tracks {
+                super::global::show(app, ui, top.with_min_y(bars.max.y).with_max_y(top.max.y - chord_h), tl);
             }
         }
         header_corner(app, ui, Rect::from_min_max(top.min, pos2(top.min.x + header_w, bars.max.y)));
@@ -50,6 +51,11 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
     });
     super::clip_grid::show(app, ui, &grid, tl);
     if grid.tracks {
+        // After the timeline, whose overlay over the rulers would otherwise take the lane's clicks.
+        if app.ui.studio.global_tracks {
+            let chords = Rect::from_min_max(pos2(tl.min.x, top.max.y - super::chord_track::HEIGHT), pos2(tl.max.x, top.max.y));
+            super::chord_track::lane(app, ui, top.with_min_y(chords.min.y), tl, chords);
+        }
         playhead(app, ui, tl, top);
         super::gestures::overlay(app, ui, tl);
         super::automation::entry(app, ui);
@@ -84,6 +90,13 @@ fn header_corner(app: &mut SoundApp, ui: &mut Ui, r: Rect) {
     }
     if flat_icon(ui, at(r.min.x + 48.0), Icon::Global, crate::localization::text(Pane::GlobalTracks.label())).clicked() {
         let _ = app.run("studio.toggle_pane", json!({"pane": Pane::GlobalTracks.id()}));
+    }
+    let any = app.engine.session().tracks.iter().any(|t| t.mixer.solo);
+    let said = crate::localization::text("Solos: clear or restore");
+    if super::controls::letter(ui, at(r.min.x + 76.0).shrink(2.0), "S", any, false, t.solo, said).on_hover_text(said).clicked()
+        && let Err(e) = app.run("studio.solos", json!({}))
+    {
+        app.ui.say(e);
     }
 }
 

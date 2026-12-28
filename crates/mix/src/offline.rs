@@ -418,8 +418,18 @@ fn pre_fader_session(s: &Session, track: TrackId) -> Session {
     // Multichannel tracks render into a main mix of their own format (straight through).
     let fmt = s.track(track).map_or(ChannelFormat::Stereo, |t| if t.channels() > 2 { t.format } else { ChannelFormat::Stereo });
     solo.outputs = vec![soundcraft_model::OutputPath { name: "Out".into(), first_channel: 0, format: fmt }];
+    // What the track's side chains listen to plays on, into the key buses only.
+    let sources = super::sidechain::key_sources(s, |t| t.id == track);
+    let buses = super::sidechain::key_buses(s, |t| t.id == track || sources.contains(&t.id));
+    let kept = |r: &Route| matches!(r, Route::Bus(b) if buses.contains(b));
     for t in &mut solo.tracks {
-        if t.id == track {
+        if t.id != track && sources.contains(&t.id) {
+            if !kept(&t.mixer.output) {
+                t.mixer.output = Route::None;
+            }
+            t.mixer.sends.iter_mut().for_each(|x| *x = x.take().filter(|x| kept(&x.target)));
+            t.mixer.solo = false;
+        } else if t.id == track {
             t.mixer.volume_db = 0.0;
             t.mixer.mute = false;
             t.mixer.solo = false;

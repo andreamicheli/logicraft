@@ -55,6 +55,9 @@ pub(crate) fn structure_fingerprint(s: &Session) -> usize {
         t.mixer.output.hash(&mut h);
         for i in &t.mixer.inserts {
             i.as_ref().map(|x| x.plugin.as_str()).hash(&mut h);
+            if let Some(key) = i.as_ref().and_then(super::sidechain::key_of) {
+                key.source.hash(&mut h);
+            }
             // The impulse response an insert plays, and which decoded audio that is.
             let response = i.as_ref().and_then(|x| x.sample);
             response.hash(&mut h);
@@ -80,8 +83,14 @@ pub(crate) fn structure_fingerprint(s: &Session) -> usize {
     h.finish() as usize
 }
 
-/// Audio/instrument tracks first, then auxes ordered so bus producers come before consumers.
+/// Audio/instrument tracks first, then auxes ordered so bus producers come before consumers. With side chains, in
+/// dependency order ([`super::sidechain::order`]).
 pub(crate) fn processing_order(s: &Session) -> Vec<usize> {
+    if super::sidechain::has_sources(s) { super::sidechain::order(s) } else { usual_order(s) }
+}
+
+/// The order without side chains.
+pub(crate) fn usual_order(s: &Session) -> Vec<usize> {
     let mut order: Vec<usize> =
         (0..s.tracks.len()).filter(|&i| s.tracks.get(i).is_some_and(|t| !matches!(t.kind, TrackKind::Aux | TrackKind::Folder))).collect();
     let mut auxes: Vec<usize> =
@@ -254,10 +263,20 @@ fn send_opens(s: &Session, t: &Track, slot: usize, send: &SendSlot, range: Range
     ever_opens(&[level], range)
 }
 
-/// The VCA Master `t` is a member of. An inactive one counts for nothing.
+/// A folder that sums nothing: the header of a folder stack, whose fader, mute and solo work on its members.
+pub fn is_folder_stack(t: &Track) -> bool {
+    t.kind == TrackKind::Folder && !matches!(t.mixer.input, Route::Bus(_))
+}
+
+/// What passes no audio and only works on other tracks: a VCA master or a folder stack.
+fn controls_only(t: &Track) -> bool {
+    t.kind == TrackKind::Vca || is_folder_stack(t)
+}
+
+/// The VCA Master or folder stack `t` is a member of. An inactive one counts for nothing.
 pub(crate) fn active_vca<'a>(s: &'a Session, t: &Track) -> Option<&'a Track> {
     let id = t.mixer.vca?;
-    s.tracks.iter().find(|v| v.id.0 == id && v.kind == TrackKind::Vca && !v.inactive)
+    s.tracks.iter().find(|v| v.id.0 == id && controls_only(v) && !v.inactive)
 }
 
 /// Whether the fader of `t`, with its trim automation and its VCA master, is above silence anywhere in `range`.
@@ -313,7 +332,7 @@ fn soloed(s: &Session, t: &Track) -> bool {
 
 /// `t` makes the solo: it plays and is soloed, by itself or through its VCA. A VCA passes no audio, so it is no source.
 fn solo_source(s: &Session, t: &Track) -> bool {
-    !t.inactive && t.kind != TrackKind::Vca && soloed(s, t)
+    !t.inactive && !controls_only(t) && soloed(s, t)
 }
 
 /// The solo is on: a track makes it ([`solo_source`]). A soloed VCA with no members solos nothing.
@@ -325,7 +344,7 @@ pub(crate) fn any_solo(s: &Session) -> bool {
 /// the solo never mutes it: its fader still drives the members that sound. A folder may still be heard for
 /// what is in it ([`solo_muted_tracks`]).
 fn muted_by_itself(s: &Session, t: &Track, any_solo: bool) -> bool {
-    any_solo && t.kind != TrackKind::Vca && !t.mixer.solo_safe && !soloed(s, t) && !receives_solo(s, t)
+    any_solo && !controls_only(t) && !t.mixer.solo_safe && !soloed(s, t) && !receives_solo(s, t)
 }
 
 /// Whether the solo mutes each track, in session order, into `muted`. A folder is heard when anything that

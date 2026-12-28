@@ -70,6 +70,7 @@ pub(super) fn add_lane(e: &mut Engine, p: &Value, cmd: &str, lane: Lane) -> Resu
     let name = name.unwrap_or_else(|| lane_name(track.and_then(|t| e.session().track(t)), &lane));
     let color = color_param(p, cmd)?;
     let index = super::whole(p, cmd, "index", 0..=MAX_ROWS as i64)?;
+    let silent = super::in_cell(e, id);
     edit(e, cmd, p, |_, d| {
         let pat = &mut d.pattern;
         check_free(pat, None, &lane, cmd)?;
@@ -80,7 +81,11 @@ pub(super) fn add_lane(e: &mut Engine, p: &Value, cmd: &str, lane: Lane) -> Resu
         let mut row = Row::new(id, name, color.unwrap_or_else(|| color_for(id as usize * 3 + 1)), Target::Automation);
         row.lane = Some(lane);
         pat.rows.insert(index.map_or(pat.rows.len(), |i| (i as usize).min(pat.rows.len())), row);
-        Ok(json!({"rows": [id]}))
+        let mut done = json!({"rows": [id]});
+        if silent {
+            done["warning"] = json!(super::IN_CELL);
+        }
+        Ok(done)
     })
 }
 

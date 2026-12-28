@@ -261,8 +261,9 @@ fn automation(app: &mut SoundApp, ui: &mut Ui, track: &Track, param: &AutoParam,
     let text = crate::localization::text;
     let r = r.shrink2(vec2(0.0, 1.5));
     super::lanes::disclosure(app, ui, track, Rect::from_center_size(pos2(r.min.x - 9.0, r.center().y), vec2(16.0, 16.0)));
-    let (mode_r, rest) = r.split_left_right_at_x(r.min.x + 74.0);
-    let (param_r, value_r) = rest.split_left_right_at_x((rest.max.x - 54.0).max(rest.min.x + 40.0));
+    let (mode_r, rest) = r.split_left_right_at_x(r.min.x + 62.0);
+    let fields = super::automation_fields::width(rest.width() - 58.0);
+    let (param_r, value_r) = rest.split_left_right_at_x((rest.max.x - fields).max(rest.min.x + 40.0));
     let mode = track.mixer.automation_mode;
     let id = track.id.0;
     let key = |what: &str| egui::Id::unique(("studio_automation", what.to_owned(), id));
@@ -288,20 +289,7 @@ fn automation(app: &mut SoundApp, ui: &mut Ui, track: &Track, param: &AutoParam,
             let _ = app.run("track.view", json!({"track": id, "view": to}));
         });
     });
-    let value = value_text(param, crate::edit_window::value_at(track, param, app.position()));
-    let well = value_r.with_min_x(value_r.min.x + 4.0);
-    ui.painter().rect(well, 3.0, t.slot_bg, Stroke::new(1.0, t.border), StrokeKind::Inside);
-    ui.painter().with_clip_rect(well.intersect(ui.clip_rect())).text(
-        well.center(),
-        Align2::CENTER_CENTER,
-        &value,
-        crate::theme::regular(11.0),
-        t.text,
-    );
-    let resp = ui.interact(well, key("value"), Sense::hover());
-    let said = crate::localized_format!("{parameter} at the playhead: {value}", parameter = shown, value = value);
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &said));
-    resp.on_hover_text(said);
+    super::automation_fields::show(app, ui, track, param, value_r.with_min_x(value_r.min.x + 4.0));
 }
 
 pub(super) fn value_text(param: &AutoParam, v: f32) -> String {
@@ -376,7 +364,7 @@ fn pan(app: &mut SoundApp, ui: &mut Ui, track: &Track, r: Rect) {
     let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("studio_pan", track.id.0)).max_rect(r));
     let tip = crate::localized_format!("{} pan", track.name);
     let resp = crate::widgets::pan_knob(&mut child, r.height(), &mut value, &tip);
-    if resp.double_clicked() {
+    if resp.double_clicked() || (resp.clicked() && ui.input(|i| i.modifiers.alt)) {
         crate::edit_window::reset_pan(app, track);
     } else if (value - now).abs() > f32::EPSILON {
         let to: Vec<f32> = if stereo { pans.iter().map(|p| (p + value - now).clamp(-1.0, 1.0)).collect() } else { vec![value] };

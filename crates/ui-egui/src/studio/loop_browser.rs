@@ -32,6 +32,8 @@ pub(crate) struct Browser {
     sort: &'static str,
     descending: bool,
     pub(super) selected: Option<String>,
+    /// More than one loop chosen, to fill a scene with, the one above included.
+    marked: Vec<String>,
     /// The loop being listened to, and whether it repeats.
     auditioning: Option<Audition>,
     /// The last thing that could not be done, shown at the bottom of the pane.
@@ -75,6 +77,23 @@ struct Scan {
 }
 
 impl Browser {
+    /// The loops chosen, in the order they were.
+    pub(super) fn chosen(&self) -> Vec<String> {
+        if self.marked.is_empty() { self.selected.iter().cloned().collect() } else { self.marked.clone() }
+    }
+
+    /// Adds the loop to those chosen, or takes it away.
+    fn mark(&mut self, path: String) {
+        let mut all = self.chosen();
+        match all.iter().position(|p| *p == path) {
+            Some(i) if all.len() > 1 => drop(all.remove(i)),
+            Some(_) => {}
+            None => all.push(path),
+        }
+        self.selected = all.last().cloned();
+        self.marked = all;
+    }
+
     /// Whether an audio loop is being dragged.
     pub(crate) fn dragging_audio(&self) -> bool {
         self.drag.as_ref().is_some_and(|d| d.kind == soundcraft_engine::loops::ItemKind::Audio)
@@ -431,6 +450,7 @@ fn stop_audition(app: &mut SoundApp) {
 fn audition(app: &mut SoundApp, path: &str) -> Result<Value, String> {
     let row = results(app).rows.iter().find(|r| r.path == path).cloned();
     app.loop_browser.selected = Some(path.to_owned());
+    app.loop_browser.marked.clear();
     app.loop_browser.auditioning = None;
     app.loop_browser.notice = None;
     let transpose = !app.ui.studio.loop_original_key;
@@ -492,6 +512,7 @@ fn audition_command(app: &mut SoundApp, p: &Value) -> Result<Value, String> {
 fn insert(app: &mut SoundApp, path: &str, track: Option<u64>, at: i64) {
     stop_audition(app);
     app.loop_browser.selected = Some(path.to_owned());
+    app.loop_browser.marked.clear();
     app.loop_browser.notice = None;
     let mut params = json!({"path": path, "at": at, "transpose": !app.ui.studio.loop_original_key});
     match track {

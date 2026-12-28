@@ -232,6 +232,14 @@ pub struct StudioState {
     pub mixer_all: bool,
     /// The channel types the mixer pane leaves out.
     pub mixer_hidden: Vec<String>,
+    /// The control bar has a Capture Recording key.
+    pub capture_key: bool,
+    /// The stack dialog was asked for, on the folder kind when true.
+    #[serde(skip)]
+    pub(super) stack_dialog: Option<bool>,
+    /// The tracks that were soloed when the button above the headers cleared the solos.
+    #[serde(skip)]
+    pub(super) solos_before: Vec<soundcraft_model::TrackId>,
     /// The MIDI effect editor windows that are open, by track and effect.
     #[serde(skip)]
     pub fx_open: Vec<(soundcraft_model::TrackId, u64)>,
@@ -269,6 +277,9 @@ pub struct StudioState {
     /// An automation value being typed.
     #[serde(skip)]
     pub(super) entry: Option<super::automation::Entry>,
+    /// The last click added an automation point: a second one is not to take it away.
+    #[serde(skip)]
+    pub(super) point_added: bool,
     /// Playing with the computer keyboard.
     #[serde(skip)]
     pub(super) typing: super::typing::Typing,
@@ -320,6 +331,9 @@ impl Default for StudioState {
             browser_tab: 0,
             mixer_all: true,
             mixer_hidden: Vec::new(),
+            capture_key: false,
+            stack_dialog: None,
+            solos_before: Vec::new(),
             fx_open: Vec::new(),
             loop_volume: 0.0,
             loop_original_key: false,
@@ -334,6 +348,7 @@ impl Default for StudioState {
             clips_seen: None,
             press_added: false,
             entry: None,
+            point_added: false,
             typing: Default::default(),
             holding_solo: false,
             repeat_asked: false,

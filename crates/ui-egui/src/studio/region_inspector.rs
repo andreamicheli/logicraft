@@ -8,6 +8,7 @@ use crate::theme::Tokens;
 use egui::{Sense, Stroke, StrokeKind, Ui, vec2};
 use serde_json::{Value, json};
 use soundcraft_mix::RegionParams;
+use soundcraft_model::chords::Follow;
 use soundcraft_model::{Clip, ClipContent, FadeShape, Session};
 
 /// The grids of `region.set_params`, with their ticks.
@@ -266,6 +267,26 @@ fn midi_rows(app: &mut SoundApp, ui: &mut Ui, midi: &[&Clip]) {
     param(app, ui, midi, text("Gate Time"), "gate", &spec);
     let spec = Spec { min: -9600.0, max: 9600.0, default: 0.0, per_point: 2.0, step: 1.0, show: &signed };
     param(app, ui, midi, text("Delay"), "delay", &spec);
+    let ids: Vec<u64> = midi.iter().map(|c| c.id.0).collect();
+    follow_row(app, ui, midi, &ids);
+}
+
+/// How the notes follow the chord track.
+fn follow_row(app: &mut SoundApp, ui: &mut Ui, midi: &[&Clip], ids: &[u64]) {
+    let text = crate::localization::text;
+    let items: Vec<(&str, String)> = Follow::NAMES
+        .iter()
+        .zip([text("Off"), text("Chord tones"), text("Bass"), text("Scale")])
+        .map(|(value, label)| (*value, label.to_owned()))
+        .collect();
+    let now = common(midi.iter().map(|c| RegionParams::of(&c.extensions).follow));
+    let current = now.and_then(|n| Follow::NAMES.get(usize::try_from(n).ok()?).copied());
+    field(ui, text("Follow Chords"), |ui| {
+        let w = ui.available_width();
+        if let Some(picked) = value::choose(ui, egui::Id::unique("region_follow"), text("Follow Chords"), current, &items, w) {
+            let _ = app.run("region.set_params", json!({"clips": ids, "follow": picked}));
+        }
+    });
 }
 
 pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, s: &Session) {

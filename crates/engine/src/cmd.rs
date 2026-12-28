@@ -15,7 +15,9 @@ pub mod arrangement;
 mod audio_midi;
 mod audiosuite;
 mod auto_rename;
+mod automation_delete;
 mod bounce_place;
+pub mod chords;
 pub(crate) mod clap;
 mod clip;
 mod clip_list;
@@ -30,6 +32,7 @@ mod file;
 pub mod folder_block;
 pub(crate) mod freeze;
 mod grid;
+mod grid_pads;
 mod health;
 pub(crate) mod impulse;
 mod impulse_library;
@@ -47,13 +50,15 @@ mod midi_set;
 mod midifx;
 mod mix;
 pub(crate) mod more_util;
+pub(crate) mod names;
 mod new_tracks;
 mod note_names;
 mod options;
 mod param_key;
 pub mod patch;
+mod patch_audio;
 mod patch_factory;
-mod pattern;
+pub mod pattern;
 mod plugin_params;
 mod plugin_presets;
 mod plugin_state;
@@ -69,8 +74,10 @@ mod sampler_instrument;
 mod sampler_tempo;
 pub mod section;
 mod setup_more;
+pub mod sidechain;
 pub mod source_file;
 pub(crate) use source_file::Change;
+mod stacks;
 mod steps;
 mod strip_silence;
 mod surround;
@@ -223,10 +230,12 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(edit_more::specs());
         v.extend(folder_block::specs());
         v.extend(arrange::specs());
+        v.extend(automation_delete::specs());
         v.extend(view::specs());
         v.extend(track::specs());
         v.extend(freeze::specs());
         v.extend(patch::specs());
+        v.extend(stacks::specs());
         v.extend(track_rename::specs());
         v.extend(clip::specs());
         v.extend(event::specs());
@@ -283,6 +292,8 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(reverse::specs());
         v.extend(region::specs());
         v.extend(midifx::specs());
+        v.extend(sidechain::specs());
+        v.extend(chords::specs());
         v.extend(track_icon::specs());
         v.extend(controls::specs());
         v.extend(pattern::specs());
@@ -291,6 +302,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(tune::specs());
         v.extend(warp::specs());
         v.extend(grid::specs());
+        v.extend(grid_pads::specs());
         #[cfg(test)]
         v.extend(panic_probe::specs());
         v
@@ -311,7 +323,8 @@ const STARTS_TRANSPORT: &[&str] =
     &["transport.play", "transport.toggle", "transport.record", "transport.half_speed", "transport.play_selection", "edit.play_timeline"];
 
 /// Commands that ask the Clip Grid's player for something. `grid.render` plays the grid without one.
-const PLAYS_GRID: &[&str] = &["grid.launch", "grid.trigger", "grid.launch_scene", "grid.stop", "grid.stop_all", "grid.activate", "grid.record"];
+const PLAYS_GRID: &[&str] =
+    &["grid.launch", "grid.trigger", "grid.launch_scene", "grid.stop", "grid.stop_all", "grid.activate", "grid.record", "grid.pad"];
 
 /// Whether `id` does nothing without the open window: one of [`WINDOW_ONLY`], or a command that starts
 /// playback or recording. A caller without the window (the CLI, headless MCP) says so instead of calling

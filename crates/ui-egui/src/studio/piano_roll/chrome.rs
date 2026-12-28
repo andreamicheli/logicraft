@@ -24,7 +24,7 @@ fn run(app: &mut SoundApp, id: &str, params: serde_json::Value) {
 }
 
 /// An item of a local menu, with its key.
-fn item(ui: &mut Ui, enabled: bool, label: &'static str, key: &str) -> bool {
+pub(super) fn item(ui: &mut Ui, enabled: bool, label: &'static str, key: &str) -> bool {
     let clicked = ui.add_enabled(enabled, egui::Button::new(text(label)).shortcut_text(key)).clicked();
     if clicked {
         ui.close();
@@ -44,7 +44,7 @@ fn paste_tick(app: &SoundApp, clip: &Edited) -> i64 {
     (tick(app.position()) - tick(c.start)).max(0)
 }
 
-fn edit_menu(app: &mut SoundApp, ui: &mut Ui, clip: Option<&Edited>) {
+pub(super) fn edit_menu(app: &mut SoundApp, ui: &mut Ui, clip: Option<&Edited>) {
     let some = !app.midi.selected.is_empty() && clip.is_some();
     if item(ui, true, "Undo", &chord(ui, "⌘Z", "Ctrl+Z")) {
         run(app, "edit.undo", json!({}));
@@ -85,7 +85,7 @@ fn edit_menu(app: &mut SoundApp, ui: &mut Ui, clip: Option<&Edited>) {
     }
 }
 
-fn functions_menu(app: &mut SoundApp, ui: &mut Ui, clip: Option<&Edited>) {
+pub(super) fn functions_menu(app: &mut SoundApp, ui: &mut Ui, clip: Option<&Edited>) {
     let Some(clip) = clip else { return };
     let any = !clip.notes.is_empty();
     let some = regions::any_selected(app);
@@ -133,6 +133,7 @@ fn functions_menu(app: &mut SoundApp, ui: &mut Ui, clip: Option<&Edited>) {
 fn view_menu(app: &mut SoundApp, ui: &mut Ui) {
     let ed = &app.ui.studio.editor;
     let (inspector, lane_open, lane, drums, others) = (ed.inspector, ed.lane_open, ed.lane, ed.drum_view, ed.others);
+    let chord_tones = ed.chord_tones;
     let names = soundcraft_engine::cmd::midi_editor_note_names(app.engine.session());
     let toggle = |ui: &mut Ui, on: bool, label: &'static str| {
         let clicked = ui.selectable_label(on, text(label)).clicked();
@@ -149,6 +150,9 @@ fn view_menu(app: &mut SoundApp, ui: &mut Ui) {
     }
     if toggle(ui, names, "Note Names") {
         run(app, "midi.editor_note_names", json!({}));
+    }
+    if toggle(ui, chord_tones, "Chord Tones") {
+        run(app, "studio.roll", json!({"chord_tones": !chord_tones}));
     }
     if toggle(ui, drums, "Drum View") {
         run(app, "studio.roll", json!({"drum_view": !drums}));

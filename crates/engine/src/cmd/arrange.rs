@@ -148,7 +148,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Shape Automation",
             [],
             None,
-            "{track, param?: as automation.set_point (default volume), start: position, end: position, points: [[position in samples, value]]} — puts the points in the place of those from start to end, both included",
+            "{track, param?: as automation.set_point (default volume), start: position, end: position, points: [[position, value]]} — puts the points in the place of those from start to end, both included",
             always,
             shape
         ),
@@ -471,10 +471,10 @@ fn shape(e: &mut Engine, p: &Value) -> Result<Value> {
     let list = p.get("points").and_then(Value::as_array).ok_or_else(|| bad(ID, "`points` required: [[position, value]]"))?;
     let mut points = Vec::with_capacity(list.len());
     for v in list {
-        let at = v.get(0).and_then(Value::as_f64).filter(|v| v.is_finite());
+        let at = position_param(e, ID, &json!({"at": v.get(0)}), "at")?;
         let value = v.get(1).and_then(Value::as_f64).filter(|v| v.is_finite());
         let (Some(at), Some(value)) = (at, value) else { return Err(bad(ID, format!("not a point: {v}"))) };
-        points.push(AutomationPoint { at: soundcraft_time::to_samples(at).max(0), value: value as f32 });
+        points.push(AutomationPoint { at: at.max(0), value: value as f32 });
     }
     check_instrument_lane(e, ID, &tracks, &param)?;
     let lanes = resolve_automation_lanes(e.session(), &tracks, &param, ID)?;

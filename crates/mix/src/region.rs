@@ -7,6 +7,7 @@ use super::{Clip, Session, TrackId, delayed_tick, rtp_delay};
 use serde::{Deserialize, Serialize};
 use soundcraft_midi::{Note, ops::QuantizeOptions};
 use soundcraft_model::Extensions;
+use soundcraft_model::chords::{self, Follow, Tonality};
 
 /// Where a clip keeps its [`RegionParams`].
 pub const REGION_PARAMS_KEY: &str = "region.params";
@@ -35,17 +36,19 @@ pub struct RegionParams {
     pub gate: i64,
     /// Ticks.
     pub delay: i64,
+    /// How the notes follow the chord track: an index into [`Follow::NAMES`].
+    pub follow: i64,
 }
 
 impl Default for RegionParams {
     fn default() -> Self {
-        RegionParams { grid: 0, swing: 0, strength: 100, transpose: 0, velocity: 0, dynamics: 100, gate: 100, delay: 0 }
+        RegionParams { grid: 0, swing: 0, strength: 100, transpose: 0, velocity: 0, dynamics: 100, gate: 100, delay: 0, follow: 0 }
     }
 }
 
 impl RegionParams {
     /// Name, lowest and highest value of each parameter.
-    pub const RANGES: [(&'static str, i64, i64); 8] = [
+    pub const RANGES: [(&'static str, i64, i64); 9] = [
         ("grid", 0, 4 * 4 * super::TICKS_PER_QUARTER),
         ("swing", 0, 100),
         ("strength", 0, 100),
@@ -54,6 +57,7 @@ impl RegionParams {
         ("dynamics", 0, 400),
         ("gate", 1, 1000),
         ("delay", -9600, 9600),
+        ("follow", 0, 3),
     ];
 
     /// Those of a clip with the extension data `x`. Allocates nothing: the audio thread reads them in every block.
@@ -80,6 +84,7 @@ impl RegionParams {
             "dynamics" => &mut self.dynamics,
             "gate" => &mut self.gate,
             "delay" => &mut self.delay,
+            "follow" => &mut self.follow,
             _ => return None,
         })
     }
@@ -146,7 +151,7 @@ impl<'a> Shape<'a> {
             n.velocity = (DYNAMICS_PIVOT + v * r.dynamics / 100 + r.velocity).clamp(1, 127) as u8;
         }
         n.velocity = (i64::from(n.velocity) + rtp.velocity).clamp(1, 127) as u8;
-        n.pitch = self.key(n.pitch);
+        n.pitch = self.pitch(n.pitch, n.start);
         if r.gate != 100 {
             n.length = (n.length.saturating_mul(r.gate) / 100).max(1);
         }
@@ -164,6 +169,21 @@ impl<'a> Shape<'a> {
     pub fn key(&self, key: u8) -> u8 {
         let k = (i64::from(key) + self.region.transpose).clamp(0, 127);
         (k + self.rtp.transpose).clamp(0, 127) as u8
+    }
+
+    /// The key a note on `key` starting at clip tick `start` plays: transposed, then fitted to the chord track, then the
+    /// track's transposition.
+    fn pitch(&self, key: u8, start: i64) -> u8 {
+        let follow = Follow::from_index(self.region.follow);
+        if follow == Follow::Off {
+            return self.key(key);
+        }
+        let tick = self.base.saturating_add(start);
+        let mut k = (i64::from(key) + self.region.transpose).clamp(0, 127) as u8;
+        if let Some(chord) = chords::chord_at(&self.s.extensions, tick) {
+            k = follow.apply(k, &chord, tonality_at(self.s, tick));
+        }
+        (i64::from(k) + self.rtp.transpose).clamp(0, 127) as u8
     }
 
     /// The start of `n` on the grid. As with the Quantize command, a note the grid would take out of the clip stays
@@ -184,6 +204,13 @@ impl<'a> Shape<'a> {
         let plays = self.s.tempo.tick_to_samples(self.base.saturating_add(start), self.s.sample_rate) < self.clip.end();
         if start >= 0 && plays { start } else { n.start }
     }
+}
+
+/// The key signature in force at `tick`; C major without one that can be read.
+pub fn tonality_at(s: &Session, tick: i64) -> Tonality {
+    let at = s.tempo.tick_to_samples(tick, s.sample_rate);
+    let signature = s.key_signatures.iter().rev().find(|(from, _)| *from <= at).or_else(|| s.key_signatures.first());
+    signature.and_then(|(_, key)| Tonality::parse(key)).unwrap_or_default()
 }
 
 /// Ticks from the line a quantize grid counts from to `start`, where a clip starts: the start of its bar, or the next

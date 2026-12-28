@@ -92,6 +92,7 @@ mod region;
 mod routing;
 mod sampler;
 mod send_automation;
+mod sidechain;
 #[cfg(not(target_arch = "wasm32"))]
 mod stream;
 #[cfg(target_arch = "wasm32")]
@@ -105,8 +106,8 @@ use automation::{
     with_level,
 };
 pub use grid::{
-    CELL_KEY, CELL_LENGTH, Cell, GRID_KEY, GridAsk, GridEvent, GridEventKind, GridFeed, PlayFrom, PlayMode, Quantize, TrackState, cell_playlist,
-    cells, find_cell, global_quantize, has_cells,
+    AFTER_BARS, CELL_KEY, CELL_LENGTH, Cell, GRID_KEY, GridAsk, GridEvent, GridEventKind, GridFeed, PlayFrom, PlayMode, Quantize, Then, TrackState,
+    cell_playlist, cells, find_cell, global_quantize, has_cells,
 };
 pub use instances::{
     INSTRUMENT_SLOT, InstanceSpec, NewInstance, PluginFailures, PreparedInstance, create_instance, create_spec_instance, instance_channels,
@@ -136,9 +137,11 @@ pub use parts::{MAX_OFFERS, Parts, PartsMaker, offers, swap_larger_map};
 use parts::{Offered, bus_channels, new_bus, structure_key};
 #[cfg(target_os = "linux")]
 pub use priority::{PriorityRefused, lower_audio_priority, raise_audio_priority};
-pub use region::{REGION_PARAMS_KEY, RegionParams, Shape, into_bar};
+pub use region::{REGION_PARAMS_KEY, RegionParams, Shape, into_bar, tonality_at};
+pub use routing::is_folder_stack;
 use routing::{active_vca, processing_order, solo_muted_tracks};
 pub use routing::{hears_audio_input, plays_live_input, reads_bus, returns_behind, solo_mutes};
+pub use sidechain::{key_of, key_sources, source_exists, source_of, would_loop};
 pub use stream::playback_reading;
 #[cfg(not(target_arch = "wasm32"))]
 pub use stream::{MAX_STREAM_CHANNELS, Scan, can_stream, open_streamed_audio, open_streamed_kept, open_streamed_mono};
@@ -149,8 +152,8 @@ pub use stream::{
     whole,
 };
 use strip::{
-    ArmedInput, Block, BusAge, BusBuf, LiveInput, SlotCtx, Strip, apply_params, contain_failure, note_insert_latency, process_strip, strip_channels,
-    strip_format,
+    ArmedInput, Block, BusAge, BusBuf, Keyed, LiveInput, SlotCtx, Strip, apply_params, contain_failure, note_insert_latency, process_strip,
+    strip_channels, strip_format,
 };
 #[cfg(test)]
 use strip::{DelayLine, MAX_LATENCY};
@@ -345,6 +348,10 @@ pub struct MixEngine {
     work: Vec<(usize, Strip)>,
     /// What a send with a moving level taps, with that level.
     send_buf: Vec<Vec<f32>>,
+    /// The session has side chains: tracks then run in dependency order ([`sidechain`]).
+    keyed: bool,
+    /// The source tracks' sound, for the inserts keyed from them.
+    keys: sidechain::Keys,
     /// The Clip Grid.
     grid: grid::play::GridPlayer,
 }
@@ -445,6 +452,8 @@ impl MixEngine {
             start_values: true,
             work: Vec::new(),
             send_buf: vec![vec![0.0; max_block]; MAX_CHANNELS],
+            keyed: false,
+            keys: sidechain::Keys::default(),
             grid: grid::play::GridPlayer::default(),
         }
     }
@@ -912,6 +921,8 @@ impl MixEngine {
             }
             sync_sample(t, strip, want, s, cx.offered);
         }
+        self.keyed = sidechain::has_sources(s);
+        sidechain::sync(s, &mut self.strips, &mut self.keys, cx.offered, mb);
         // Instances nobody claimed (the session changed again before they arrived).
         for (_, p) in cx.adopt.drain() {
             cx.offered.hand_back_name(p.id);
@@ -1085,8 +1096,9 @@ impl MixEngine {
         // Phase 1: independent strips (audio, instrument, MIDI), in parallel except on the audio thread.
         let mut work = std::mem::take(&mut self.work);
         work.clear();
+        let keyed = self.keyed;
         for &i in &order {
-            let Some(t) = s.tracks.get(i).filter(|t| is_live(t) && !is_aux(t)) else { continue };
+            let Some(t) = s.tracks.get(i).filter(|t| is_live(t) && !is_aux(t) && !(keyed && sidechain::is_late(s, t))) else { continue };
             if let Some(st) = self.strips.remove(&t.id) {
                 work.push((i, st));
             }
@@ -1103,15 +1115,35 @@ impl MixEngine {
         }
         let busses = std::mem::take(&mut self.busses);
         let first = std::mem::take(&mut self.start_values);
+        let mut keys = std::mem::take(&mut self.keys);
         let live_in = self.live_input(armed_input);
         let solo_muted = &self.solo_muted;
         let here = |(i, _): &(usize, Strip)| s.tracks.get(*i).is_some_and(|t| moves_hosted_knobs(t, first));
+        // Strips with a side chain come after their sources, one by one.
+        let waits =
+            |i: usize| keyed && s.tracks.get(i).is_some_and(|t| t.mixer.inserts.iter().flatten().any(|x| sidechain::source_of(s, x).is_some()));
         run_strips(&mut work, here, |(i, st)| {
-            if let Some(t) = s.tracks.get(*i) {
+            if let Some(t) = s.tracks.get(*i).filter(|_| !waits(*i)) {
                 let blk = Block { soloed_out: solo_muted.get(*i).copied().unwrap_or(false), ..blk };
-                process_strip(s, t, st, &busses, &live_in, blk);
+                process_strip(s, t, st, &busses, &live_in, blk, None);
             }
         });
+        if keyed {
+            for (i, st) in work.iter_mut() {
+                if let Some(t) = s.tracks.get(*i).filter(|_| !waits(*i)) {
+                    publish(&mut keys, t.id, st, frames);
+                }
+            }
+            for (i, st) in work.iter_mut() {
+                let Some(t) = s.tracks.get(*i).filter(|_| waits(*i)) else { continue };
+                let blk = Block { soloed_out: solo_muted.get(*i).copied().unwrap_or(false), ..blk };
+                let feeds = sidechain::Feeds { keys: &keys, busses: &busses, input: live_in.input, returned: &[] };
+                let k = Keyed { session: s, feeds, sample_rate: self.sample_rate, base: 0 };
+                process_strip(s, t, st, &busses, &live_in, blk, Some(&k));
+                publish(&mut keys, t.id, st, frames);
+            }
+        }
+        self.keys = keys;
         self.busses = busses;
         // Delay compensation: align every strip to the slowest, except monitored inputs, which are
         // heard without waiting. Direct-to-main outputs also wait for the slowest aux return. Aux
@@ -1176,6 +1208,7 @@ impl MixEngine {
     /// Silence what a seek leaves ringing, sync to the session and clear the block's accumulators.
     fn begin_block(&mut self, s: &Session, pos: Samples, frames: usize) {
         self.lfe_lowpass_hz = lfe_lowpass_hz(s);
+        self.keys.block = self.keys.block.wrapping_add(1);
         // While stopped (monitoring only) the position stands still: that is not a seek, and
         // notes played live keep sounding.
         // A count-in stands still too, but playback goes on from there: it is the seek, so that what
@@ -1210,7 +1243,7 @@ impl MixEngine {
         // The clip effects made ahead are already without them.
         if !self.offered.clip_fx_current {
             for st in self.strips.values_mut() {
-                st.clip_fx.retain(|&clip, _| clips::stored_clip_fx_params(s, clip).is_some());
+                st.clip_fx.retain(|&clip, _| clips::stored_clip_fx_params(s, clip & !clips::OTHER_HAND).is_some());
             }
         }
         for b in self.busses.values_mut() {
@@ -1238,7 +1271,12 @@ impl MixEngine {
             }
         }
         let lmax_t = if pdc { work.iter().map(|(_, st)| st.latency).max().unwrap_or(0).max(self.least.tracks) } else { 0 };
-        let slowest_aux = || self.strips.iter().filter(|(id, _)| s.track(**id).is_some_and(is_aux)).map(|(_, st)| st.latency).max().unwrap_or(0);
+        let keyed = self.keyed;
+        if keyed && pdc {
+            self.latencies_behind(s, blk, lmax_t);
+        }
+        let behind = |id: &TrackId| s.track(*id).is_some_and(|t| is_aux(t) || keyed && sidechain::is_late(s, t));
+        let slowest_aux = || self.strips.iter().filter(|(id, _)| behind(id)).map(|(_, st)| st.latency).max().unwrap_or(0);
         let lmax_a = if pdc { slowest_aux().max(self.least.auxes) } else { 0 };
         // The master faders' inserts delay the whole main mix, so their latency is part of the
         // mix's too (the faders run one after the other: it adds up).
@@ -1246,7 +1284,11 @@ impl MixEngine {
         if pdc {
             for t in s.tracks.iter().filter(|t| t.kind == TrackKind::Master && !t.inactive) {
                 if let Some(st) = self.strips.get_mut(&t.id) {
-                    note_insert_latency(t, st, blk, send_automation::SignalAge::Known(0).delayed(lmax_t + lmax_a + lmax_m));
+                    let base = lmax_t + lmax_a + lmax_m;
+                    note_insert_latency(t, st, blk, send_automation::SignalAge::Known(0).delayed(base));
+                    if keyed {
+                        st.latency = keyed_latency(&self.keys, &self.busses, &self.aux_fed, s, t, st, blk, base).saturating_sub(base);
+                    }
                     lmax_m = lmax_m.saturating_add(st.latency);
                 }
             }
@@ -1269,7 +1311,7 @@ impl MixEngine {
                 self.main_outputs.retain(|&i| i != 0);
                 self.aux_fed_outputs.push(0);
             }
-            for t in s.tracks.iter().filter(|t| is_aux(t) && is_live(t)) {
+            for t in s.tracks.iter().filter(|t| (is_aux(t) || keyed && sidechain::is_late(s, t)) && is_live(t)) {
                 match &t.mixer.output {
                     Route::Bus(b) if !self.aux_fed.contains(b) => self.aux_fed.push(*b),
                     Route::Hardware(name) => {
@@ -1332,13 +1374,40 @@ impl MixEngine {
         }
     }
 
+    /// With side chains, how late the strips behind the tracks are (auxes and tracks keyed from them or from a
+    /// bus), their waits for keys included. `tracks` is the latency of the tracks before them.
+    fn latencies_behind(&mut self, s: &Session, blk: Block, tracks: usize) {
+        self.keys.bus_age = tracks;
+        self.keys.returned_age = tracks;
+        let mut keys = std::mem::take(&mut self.keys);
+        let order = std::mem::take(&mut self.order);
+        let mut slowest = 0usize;
+        for t in order.iter().filter_map(|&i| s.tracks.get(i)) {
+            if !is_live(t) || !(is_aux(t) || sidechain::is_late(s, t)) {
+                continue;
+            }
+            let Some(mut st) = self.strips.remove(&t.id) else { continue };
+            let base = if is_aux(t) { tracks } else { 0 };
+            let age = keyed_latency(&keys, &self.busses, &[], s, t, &mut st, blk, base);
+            keys.expect(t.id, age);
+            st.latency = age.saturating_sub(tracks);
+            slowest = slowest.max(st.latency);
+            keys.returned_age = tracks + slowest;
+            self.strips.insert(t.id, st);
+        }
+        self.order = order;
+        self.keys = keys;
+    }
+
     /// Phase 2: auxes in dependency order (they read busses).
     fn render_auxes(&mut self, s: &Session, order: &[usize], blk: Block) {
         let Block { pos, frames, .. } = blk;
         let pdc = s.edit.delay_compensation;
         let lmax_a = self.aux_latency;
         let armed_input = self.armed_input(pos, frames);
-        for (i, t) in order.iter().filter_map(|&i| Some((i, s.tracks.get(i)?))).filter(|(_, t)| is_live(t) && is_aux(t)) {
+        let keyed = self.keyed;
+        let behind = |t: &Track| is_aux(t) || keyed && sidechain::is_late(s, t);
+        for (i, t) in order.iter().filter_map(|&i| Some((i, s.tracks.get(i)?))).filter(|(_, t)| is_live(t) && behind(t)) {
             let Some(mut st) = self.strips.remove(&t.id) else { continue };
             let blk = Block { soloed_out: self.solo_muted.get(i).copied().unwrap_or(false), ..blk };
             if st.scratch.len() < self.max_block {
@@ -1347,10 +1416,27 @@ impl MixEngine {
             if self.lfe_lowpass_hz > 0.0 {
                 self.offered.lfe(t.id, &mut st.lfe, t.mixer.sends.len(), self.max_block);
             }
+            // An aux hears its input bus as late as the tracks; a keyed track hears its clips at once.
+            let base = if is_aux(t) && pdc { self.track_latency } else { 0 };
+            let mut keys = std::mem::take(&mut self.keys);
             let live_in = self.live_input(armed_input);
-            process_strip(s, t, &mut st, &self.busses, &live_in, blk);
+            let k = keyed.then(|| {
+                let feeds = sidechain::Feeds { keys: &keys, busses: &self.busses, input: live_in.input, returned: &self.aux_fed };
+                Keyed { session: s, feeds, sample_rate: self.sample_rate, base }
+            });
+            process_strip(s, t, &mut st, &self.busses, &live_in, blk, k.as_ref());
+            if keyed {
+                publish(&mut keys, t.id, &st, frames);
+            }
+            self.keys = keys;
+            // A keyed track is lined up with the aux returns, counting from the tracks' latency.
+            let mut early = 0;
+            if !is_aux(t) && pdc {
+                early = self.track_latency.saturating_sub(st.latency);
+                st.latency = st.latency.saturating_sub(self.track_latency);
+            }
             let ch = st.buf.len();
-            st.align.set(if pdc { lmax_a.saturating_sub(st.latency) } else { 0 }, ch);
+            st.align.set(if pdc { lmax_a.saturating_sub(st.latency).saturating_add(early) } else { 0 }, ch);
             st.align.process(&mut st.buf, frames);
             st.send_post_age = st.send_post_age.delayed(st.align.len);
             st.out_extra.set(self.route_wait(s, t, &t.mixer.output), ch);
@@ -1366,6 +1452,8 @@ impl MixEngine {
         let transport = transport_at(s, pos, !self.monitor_only, self.recording);
         // The tracks and Aux returns in the main mix wait for the slowest.
         let mut age = send_automation::SignalAge::Known(0).delayed(self.track_latency + self.aux_latency);
+        let keyed = self.keyed;
+        let mut master_latency = 0usize;
         for t in s.tracks.iter().filter(|t| t.kind == TrackKind::Master) {
             if t.inactive {
                 // Nothing measures it now: its last reading would stay on the strip.
@@ -1385,10 +1473,36 @@ impl MixEngine {
                     if let (Some(ins), Some(Some(slot))) = (ins, strip.plugins.get_mut(i))
                         && slot.plays(ins)
                     {
+                        let sample_rate = self.sample_rate;
+                        let run = keyed.then(|| sidechain::InsertRun {
+                            session: s,
+                            feeds: Some(sidechain::Feeds { keys: &self.keys, busses: &self.busses, input: &self.input, returned: &self.aux_fed }),
+                            sample_rate,
+                            monitored: false,
+                        });
+                        let sound_age = self.track_latency + self.aux_latency + master_latency;
+                        let wait = run.as_ref().map_or(0, |r| r.wait(ins, slot, sound_age));
+                        age = age.delayed(wait);
+                        master_latency = master_latency.saturating_add(wait);
                         let clock = blk.clock(age);
                         apply_params(slot, ins, t, i, clock.at(0));
                         slot.plugin.set_transport(&transport);
-                        let ran = run_plugin(slot, ins, t, i, (clock, frames, transport.playing), &mut strip.buf, &mut strip.steps);
+                        let mut no_key = None;
+                        let state = strip.keys.get_mut(i).unwrap_or(&mut no_key);
+                        let mut key = run.as_ref().and_then(|r| r.key(ins, slot, state, &mut strip.buf, (wait, sound_age, frames)));
+                        let ran = run_plugin(
+                            slot,
+                            ins,
+                            t,
+                            i,
+                            (clock, frames, transport.playing),
+                            (&mut strip.buf, &mut strip.steps),
+                            key.as_deref_mut().map(|k| (k.buf.as_slice(), k.steps.as_mut_slice())),
+                        );
+                        if let Some(key) = key.filter(|_| ins.sidechain.as_ref().is_some_and(|c| c.listen)) {
+                            key.listen(&mut strip.buf, ran.latency, frames);
+                        }
+                        master_latency = master_latency.saturating_add(ran.latency);
                         if contain_failure(slot, &mut strip.buf, frames) {
                             strip.failures.record(i);
                         } else {
@@ -1481,7 +1595,7 @@ impl MixEngine {
             Route::Hardware(name) => output_index(s, name),
             _ => None,
         };
-        let aux_wait = !is_aux(t)
+        let aux_wait = !(is_aux(t) || self.keyed && sidechain::is_late(s, t))
             && match route {
                 Route::Main => true,
                 Route::Bus(b) => self.aux_fed.contains(b),
@@ -1734,6 +1848,43 @@ impl MixEngine {
 }
 
 /// The spans of `spans` that have frames.
+fn publish(keys: &mut sidechain::Keys, id: TrackId, strip: &Strip, frames: usize) {
+    if !strip.tapped {
+        return;
+    }
+    let age = strip.latency;
+    keys.publish(id, &strip.pre, age, false, frames);
+    keys.publish(id, &strip.buf, age, true, frames);
+}
+
+/// How late the sound of `t` is after its inserts, waits for side chains included, from `base`, without processing
+/// audio.
+#[allow(clippy::too_many_arguments)]
+fn keyed_latency(
+    keys: &sidechain::Keys,
+    busses: &HashMap<BusId, BusBuf>,
+    returned: &[BusId],
+    s: &Session,
+    t: &Track,
+    strip: &mut Strip,
+    blk: Block,
+    base: usize,
+) -> usize {
+    let mut latency = strip.instrument.as_ref().filter(|i| !i.failed && !is_aux(t)).map_or(0, |i| i.plugin.latency());
+    let feeds = sidechain::Feeds { keys, busses, input: &[], returned };
+    for (i, ins) in t.mixer.inserts.iter().enumerate() {
+        let (Some(ins), Some(Some(slot))) = (ins, strip.plugins.get_mut(i)) else { continue };
+        if !ins.active || ins.bypass || slot.failed {
+            continue;
+        }
+        let age = base.saturating_add(latency);
+        latency = latency.saturating_add(sidechain::wait_for(&feeds, s, ins, slot, age));
+        apply_params(slot, ins, t, i, blk.clock(send_automation::SignalAge::Known(0).delayed(base.saturating_add(latency))).at(0));
+        latency = latency.saturating_add(slot.plugin.latency());
+    }
+    base.saturating_add(latency)
+}
+
 fn nonempty(spans: &[(std::ops::Range<usize>, bool); 3]) -> impl Iterator<Item = (std::ops::Range<usize>, bool)> + '_ {
     spans.iter().filter(|(span, _)| !span.is_empty()).map(|(span, live)| (span.clone(), *live))
 }

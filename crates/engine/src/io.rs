@@ -35,8 +35,12 @@ mod strip;
 
 use bundle::BundleLimits;
 pub use bundle::{BUNDLE_EXTENSION, open_session_bytes, session_bundle};
-pub(crate) use import::RenderFolder;
 use import::soundtrack_name;
+/// Adds audio that is at the session's rate to the session, as a source a save writes.
+pub(crate) fn add_audio(s: &mut Session, name: &str, buf: AudioBuffer) -> SourceId {
+    import::add_source_audio(s, name, std::sync::Arc::new(soundcraft_model::SourceAudio::new(buf)), None, FileFormat::Wav)
+}
+
 pub use import::{
     DecodedImport, ImportTo, LargeImport, PreparedMovie, add_source, decode_import, decode_import_into, frames_on_disk, import_audio_bytes,
     load_sampler_bytes, prepare_movie, relink_videos,
@@ -44,6 +48,7 @@ pub use import::{
 #[cfg(test)]
 pub(crate) use import::{ImportLimit, WHOLE_READS};
 pub(crate) use import::{MAX_IMPORT_SAMPLES, Placed, at_rate, new_track_format, place_buffer, place_decoded, stamp_at_rate};
+pub(crate) use import::{RenderFolder, RenderPlace, Rendered};
 #[cfg(any(unix, windows))]
 pub use import::{decode_into, decode_link};
 pub use midi::{export_midi, import_midi_bytes};
@@ -984,6 +989,8 @@ pub struct Bounce {
     outcome: Option<LoudnessOutcome>,
     render: soundcraft_mix::RangeRender,
     alignment: soundcraft_mix::Alignment,
+    /// What the Clip Grid plays along, and when.
+    grid: Vec<(Samples, soundcraft_mix::GridAsk)>,
     block: Vec<Vec<f32>>,
     done: usize,
     gain: f32,
@@ -1171,6 +1178,7 @@ impl Bounce {
             outcome: None,
             render,
             alignment: soundcraft_mix::Alignment::default(),
+            grid: Vec::new(),
             block: Vec::new(),
             done: 0,
             gain: 1.0,
@@ -1209,6 +1217,19 @@ impl Bounce {
         self.alignment = a;
         self.render.set_alignment(a);
         self
+    }
+
+    /// Has the Clip Grid play along: each ask, in order of time, is made where it says. Call before the first step.
+    pub fn with_grid(mut self, asks: Vec<(Samples, soundcraft_mix::GridAsk)>) -> Self {
+        self.grid = asks;
+        self.play_grid();
+        self
+    }
+
+    fn play_grid(&mut self) {
+        if !self.grid.is_empty() {
+            self.render.play_grid(self.grid.iter().copied());
+        }
     }
 
     pub fn sample_rate(&self) -> SampleRate {
@@ -1326,6 +1347,7 @@ impl Bounce {
                     self.measuring = false;
                     self.render = soundcraft_mix::RangeRender::new(&self.session, self.bus, self.range, 1024);
                     self.render.set_alignment(self.alignment);
+                    self.play_grid();
                     if self.conversion.is_some() {
                         self.conversion = Some(soundcraft_dsp::offline::StreamResampler::new(
                             self.block.len(),
@@ -2215,6 +2237,12 @@ fn stem_session(s: &Session, id: TrackId, r: Range) -> Session {
     // stem's own effects chain and keeps its sends; one the solo mutes is cleared too,
     // as it can make sound of its own.
     let muted: Vec<bool> = solo.tracks.iter().map(|t| soundcraft_mix::solo_mutes(&solo, t)).collect();
+    // What a heard track's side chain listens to keeps its plugins: its key is taken behind them.
+    let keys = {
+        let heard: std::collections::HashSet<TrackId> =
+            solo.tracks.iter().zip(&muted).filter(|(t, m)| t.id == id || !**m).map(|(t, _)| t.id).collect();
+        soundcraft_mix::key_sources(&solo, |t| heard.contains(&t.id))
+    };
     for (t, muted) in solo.tracks.iter_mut().zip(muted).filter(|(t, _)| t.id != id) {
         let plays = matches!(t.kind, TrackKind::Audio | TrackKind::Instrument | TrackKind::Midi);
         let returns = matches!(t.kind, TrackKind::Aux | TrackKind::Folder);
@@ -2224,7 +2252,7 @@ fn stem_session(s: &Session, id: TrackId, r: Range) -> Session {
         // Muted and sending nothing, it can't be heard: none of its plugins are made. With every track's plugins made
         // for every stem, a big session made hundreds of copies. The track stays, as what it plays onto still waits for
         // it. Without delay compensation it is as late as its plugins make it, so there it keeps them.
-        if (plays || returns) && muted && s.edit.delay_compensation {
+        if (plays || returns) && muted && s.edit.delay_compensation && !keys.contains(&t.id) {
             t.instrument = None;
             t.mixer.inserts.iter_mut().for_each(|slot| *slot = None);
         }

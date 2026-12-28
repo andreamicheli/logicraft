@@ -156,7 +156,7 @@ impl Open {
         self.tuned.data.off = false;
         let s = e.session_mut();
         if let Some(t) = s.track_mut(self.track)
-            && warp::algorithm(t).is_none()
+            && warp::algorithm_of(t, &self.clip).is_none()
         {
             t.extensions.insert(TRACK_KEY.into(), json!({"algorithm": soundcraft_dsp::warp::Algorithm::Monophonic.id()}));
         }
