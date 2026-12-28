@@ -2252,6 +2252,9 @@ impl Engine {
                 // A command that adds or reorders tracks may leave a folder apart from its members
                 // (a new track inserted after a member, say): put the folder order back, in the same
                 // step.
+                if !Arc::ptr_eq(&before, &self.doc) && folders::tracks_changed(&before, &self.doc) {
+                    folders::sync_stack_faders(Arc::make_mut(&mut self.doc));
+                }
                 if !Arc::ptr_eq(&before, &self.doc) && folders::tracks_changed(&before, &self.doc) && !folders::in_folder_order(&self.doc) {
                     folders::normalize_folder_order(Arc::make_mut(&mut self.doc));
                 }

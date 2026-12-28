@@ -358,7 +358,7 @@ fn pan(app: &mut SoundApp, ui: &mut Ui, track: &Track, r: Rect) {
     let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("studio_pan", track.id.0)).max_rect(r));
     let tip = crate::localized_format!("{} pan", track.name);
     let resp = crate::widgets::pan_knob(&mut child, r.height(), &mut value, &tip);
-    if resp.double_clicked() {
+    if resp.double_clicked() || (resp.clicked() && ui.input(|i| i.modifiers.alt)) {
         crate::edit_window::reset_pan(app, track);
     } else if (value - now).abs() > f32::EPSILON {
         let to: Vec<f32> = if stereo { pans.iter().map(|p| (p + value - now).clamp(-1.0, 1.0)).collect() } else { vec![value] };

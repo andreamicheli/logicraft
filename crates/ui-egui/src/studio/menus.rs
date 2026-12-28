@@ -68,6 +68,8 @@ const PLAN: &[(&str, &[Item])] = &[
             Own("New Track with the Same Setup", "studio.duplicate_track"),
             Own("New Track with the Same Setup and Content", "studio.duplicate_track_content"),
             Own("Rename Track", "studio.rename_track"),
+            Own("New Track Stack...", "studio.new_stack"),
+            Own("Unpack Track Stack", "track.unpack_stack"),
             Classic("Track > Delete"),
             Own("Delete Unused Tracks", "studio.delete_unused_tracks"),
             Rest("Track"),

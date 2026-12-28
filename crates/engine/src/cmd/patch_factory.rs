@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 type Settings = &'static [(&'static str, f32)];
 
 fn plugin(id: &str, params: Settings) -> PatchPlugin {
-    PatchPlugin { plugin: id.into(), params: params.iter().map(|(k, v)| (k.to_string(), *v)).collect(), bypass: false, state: None }
+    PatchPlugin { plugin: id.into(), params: params.iter().map(|(k, v)| (k.to_string(), *v)).collect(), bypass: false, state: None, sample: None }
 }
 
 fn patch(name: &str, category: &str, kind: PatchKind, icon: &str) -> Patch {
@@ -21,6 +21,9 @@ fn patch(name: &str, category: &str, kind: PatchKind, icon: &str) -> Patch {
         inserts: Vec::new(),
         sends: Vec::new(),
         controls: None,
+        sampler: None,
+        zone_audio: Default::default(),
+        members: Vec::new(),
     }
 }
 

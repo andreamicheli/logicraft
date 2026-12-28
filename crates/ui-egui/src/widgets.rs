@@ -390,7 +390,7 @@ pub fn pan_knob(ui: &mut Ui, size: f32, value: &mut f32, tip: &str) -> Response 
         let fine = ui.input(|i| i.modifiers.command || i.modifiers.ctrl);
         *value = (*value + (d.x - d.y) * if fine { 0.001 } else { 0.01 }).clamp(-1.0, 1.0);
     }
-    if resp.double_clicked() {
+    if resp.double_clicked() || (resp.clicked() && ui.input(|i| i.modifiers.alt)) {
         *value = 0.0;
     }
     let p = ui.painter();

@@ -51,10 +51,13 @@ are their own, built from the Classic mixer's slots, faders and menus; the Class
 - `track.freeze {tracks?, value?}` — renders an audio or instrument track through trim, instrument and inserts
   (`crates/engine/src/cmd/freeze.rs`, `io::freeze_track`). The render is an audio source of the session, recorded in the
   track's extensions; the mixer plays it and makes no plugins for the track. Commands that would change the sound are
-  refused until it is unfrozen. Volume, pan, mute and sends stay live. The render rings on for at most 10 seconds.
+  refused until it is unfrozen: its regions, Warp and Tune edits, comps, patterns, region parameters, Clip Effects and
+  tempo where it reaches the sound. A track with Clip Grid cells does not freeze, and none can be added to a frozen one.
+  Volume, pan, mute and sends stay live. The render rings on for at most 10 seconds.
 - `patch.list|get|load|save|rename|delete` — patches (`crates/engine/src/cmd/patch.rs`): a track's kind, instrument, MIDI
   effects, inserts, sends, Quick Controls and icon. Factory patches are in `patch_factory.rs`; the user's are JSON files
-  in `patches/` of the settings folder. Loading keeps the regions and is one undo step; save, rename and delete change
+  in `patches/` of the settings folder, with the audio they play (Sampler sample, zones and slices, IR Reverb impulse) copied
+  into `patches/audio/`. `patch.favorite` marks favorites; in the pane Up and Down step through patches. Loading keeps the regions and is one undo step; save, rename and delete change
   files and are not undone. A send to a bus the session lacks makes the bus and an aux that returns it.
 
 ## Automation
@@ -94,3 +97,22 @@ inserts and instruments (from a plugin window or Quick Controls), one undo step 
   a text field keeps its typing.
 - **A menu item**: a row in `menus::PLAN`.
 - **A colour**: a field in `StudioColours`, in both palettes; read it from `Tokens::current().studio`.
+
+## Mixer
+
+In the mixer pane a fader move or a Mute or Solo click on one of several selected strips does the same to the others
+(`studio/multi.rs`). An empty send's menu has "Create New Auxiliary".
+
+## Control bar extras
+
+`studio/transport_extras.rs`: a right-click (or Menu, Shift+F10) on Metronome, Count-In, Record and Cycle shows their
+settings; Stop pressed while stopped goes to the cycle start while cycle is on, else to the start; Command on Rewind and
+Forward goes to the previous and next marker. The position's digits drag the playhead, and a double-click (or Enter) types
+one. A right-click on the bar adds the Capture Recording key (`studio.control_bar`, `event.retrospective_record`).
+
+## Track stacks
+
+A summing stack is a routing folder. A folder stack is a folder with no input bus: its members keep their outputs and are
+under its fader, mute and solo as under a VCA master (`soundcraft_mix::is_folder_stack`). `track.stack` and
+`track.unpack_stack` make and undo them (Command-Shift-G and Command-Shift-U in the Studio layout); dragging headers in and
+out of a folder moves tracks in and out of a stack. The "S" button over the headers clears the solos and brings them back.

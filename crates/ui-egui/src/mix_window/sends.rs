@@ -744,6 +744,8 @@ fn header_footer_menu<H, R, F>(
 enum SendFooter {
     /// A new bus in this format (`mono` or `stereo`), with the send going to it.
     NewBus(&'static str),
+    /// A new stereo bus, an aux that returns it, and the send going to it.
+    NewAux,
     /// The send goes to this track's input bus (`track.route_to_track`).
     Track(TrackId),
     RemoveSend,
@@ -844,6 +846,10 @@ fn send_route_menu(app: &mut SoundApp, ui: &Ui, field: &egui::Response, id: Trac
                     return Some(SendFooter::NewBus(format));
                 }
             }
+            if !has_send && ui.button(crate::localization::text("Create New Auxiliary")).clicked() {
+                ui.close();
+                return Some(SendFooter::NewAux);
+            }
             if let Some(destination) = super::routing::track_submenu(app, ui, id) {
                 ui.close();
                 return Some(SendFooter::Track(destination));
@@ -882,6 +888,18 @@ fn send_route_menu(app: &mut SoundApp, ui: &Ui, field: &egui::Response, id: Trac
             if app.run("mix.new_bus", json!({"name": name, "format": format})).is_ok() && app.run("mix.send", send_params(app, "bus", &name)).is_ok()
             {
                 show_new_send(app);
+            }
+        }
+        Some(SendFooter::NewAux) => {
+            let name = free_bus_name(app.engine.session());
+            let made = app
+                .run("mix.new_bus", json!({"name": name, "format": "stereo"}))
+                .and_then(|_| app.run("mix.send", send_params(app, "bus", &name)))
+                .and_then(|_| app.run("track.new", json!({"kind": "aux", "name": name, "format": "stereo"})))
+                .and_then(|aux| app.run("track.input", json!({"tracks": aux["tracks"], "input": name})));
+            match made {
+                Ok(_) => show_new_send(app),
+                Err(e) => app.ui.say(e),
             }
         }
         Some(SendFooter::Track(destination)) => {
