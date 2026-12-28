@@ -36,7 +36,7 @@ they stay between the points that are not picked. Delete removes them, Up and Do
 
 - Points are picked on one line at a time, not across tracks or parameters.
 - There is no keyboard way to move picked points in time.
-- The piano roll keeps the chosen grid value; it does not follow Smart.
+- The piano roll follows Smart by its own zoom, taking the meter at the song's start for a bar.
 
 ## Pointer gestures in the tracks area
 
