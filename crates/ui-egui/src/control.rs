@@ -634,6 +634,20 @@ fn command_list(app: &mut SoundApp, p: &Value) -> Value {
     ok(list)
 }
 
+/// Measures audio on a thread of its own, so the window goes on meanwhile, and sends `reply` when that is done.
+fn measure(app: &SoundApp, params: &Value, reply: Sender<Value>) -> Result<(), String> {
+    use soundcraft_engine::{analyze, cmd};
+    cmd::check_params(analyze::ID, params).map_err(|e| e.to_string())?;
+    let job = cmd::describe::analyze_job(&app.engine, params).map_err(|e| e.to_string())?;
+    let run = move || {
+        let _ = reply.send(match job.run() {
+            Ok(v) => ok(v),
+            Err(e) => err(e),
+        });
+    };
+    std::thread::Builder::new().name("analyze".into()).spawn(run).map(|_| ()).map_err(|e| format!("no thread to measure on: {e}"))
+}
+
 /// Dispatch one control method to commands, inspection, menus or queued scripted input. Methods that need a UI pass
 /// return `None` and reply later; everything else returns the reply for [`drain`] to send.
 fn handle(app: &mut SoundApp, ctx: &egui::Context, req: &ControlRequest) -> Option<Value> {
@@ -655,6 +669,9 @@ fn handle(app: &mut SoundApp, ctx: &egui::Context, req: &ControlRequest) -> Opti
             let params = p.get("params").cloned().unwrap_or(json!({}));
             if id == soundcraft_engine::io::BOUNCE_STEMS_ID {
                 return crate::bounce::start_stems(app, &params, req.reply.clone()).err().map(err);
+            }
+            if id == soundcraft_engine::analyze::ID {
+                return measure(app, &params, req.reply.clone()).err().map(err);
             }
             let waited = crate::rendering::newest(app);
             match app.run(id, params.clone()) {

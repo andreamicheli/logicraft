@@ -141,7 +141,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Render Clip Grid",
             [],
             None,
-            "{path: WAV file, start?, end, launches: [{at?: position (start), cell | scene, track?, action?: launch|stop|cells|regions, quantize?}]} — plays the grid offline over the tracks area → {frames, peak, events: [{at, track, event, cell?}]}",
+            "{path: WAV file, start?, end, launches: [{at?: position (start), cell | scene, track?, action?: launch|stop|cells|regions, quantize?}], replace?: false (write over a file that is there)} — plays the grid offline over the tracks area → {frames, peak, events: [{at, track, event, cell?}]}",
             always,
             render
         ),
@@ -853,6 +853,7 @@ fn render(e: &mut Engine, p: &Value) -> Result<Value> {
     const CMD: &str = "grid.render";
     let path = str_param(p, "path").filter(|s| !s.is_empty()).ok_or_else(|| bad(CMD, "`path` required"))?;
     io::check_export_target(path)?;
+    super::file::refuse_replacing(e, CMD, std::path::Path::new(path), p)?;
     let mut channels: Vec<Vec<f32>> = Vec::new();
     let (_, events) = play(e, CMD, p, |chunk, n| {
         channels.resize_with(chunk.len(), Vec::new);
