@@ -15,6 +15,7 @@ pub const KEYS: &[(&str, &str)] = &[
     // Transport.
     ("Space", "transport.toggle"),
     ("Shift+Space", "transport.play_selection"),
+    ("Q", "region.quantize"),
     ("R", "transport.record"),
     ("Shift+R", "event.retrospective_record"),
     ("C", "studio.cycle"),

@@ -136,9 +136,6 @@ fn tool(app: &mut SoundApp, p: &Value) -> Result<Value, String> {
         let names: Vec<&str> = ArrangeTool::ALL.iter().map(|t| t.id()).collect();
         format!("`tool` must be one of {}", names.join(", "))
     })?;
-    if let Some(why) = tool.refusal() {
-        return Err(crate::localization::text(why).to_owned());
-    }
     if p.get("alternate").and_then(Value::as_bool).unwrap_or(false) {
         app.ui.studio.command_tool = tool;
     } else {

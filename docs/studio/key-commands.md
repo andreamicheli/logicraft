@@ -53,6 +53,7 @@ brackets is reached like this:
 | Command-Up / Down | Tracks lower / taller | `studio.tracks_lower`, `studio.tracks_taller` |
 | Z | Fit the selection, or everything; again: back | `studio.zoom_fit` |
 | Command-G | Snap on or off | `studio.snap` |
+| Q | Quantize the selected MIDI regions with the grid last used | `region.quantize` |
 | T | Tool menu at the pointer; its letters choose, T again is the Pointer | `studio.tool_menu` |
 | Option-C, Option-K, Command-`,` | Colors, Keyboard Shortcuts, Preferences | `window.color_palette`, `window.shortcuts`, `setup.preferences` |
 

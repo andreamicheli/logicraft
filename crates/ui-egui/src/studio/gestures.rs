@@ -274,6 +274,12 @@ pub(crate) fn lane(app: &mut SoundApp, ui: &mut Ui, resp: &egui::Response, track
     if tool == ArrangeTool::Scrub {
         return false;
     }
+    // The picked points are ringed wherever the pointer is.
+    if let Some(line) = main_line(track) {
+        let area = regions::line_area(track, lane);
+        let painter = ui.painter().with_clip_rect(area.expand(5.0).intersect(ui.clip_rect()));
+        super::auto_select::draw(app, &painter, &shown(app), &line, area, tl);
+    }
     let press = ui.input(|i| i.pointer.press_origin()).filter(|_| resp.drag_started());
     let Some(p) = press.or_else(|| resp.interact_pointer_pos()).or_else(|| resp.hover_pos()) else { return true };
     let line = main_line(track).map(|line| (line, regions::line_area(track, lane))).filter(|(_, area)| p.y >= area.min.y);
@@ -302,12 +308,14 @@ pub(crate) fn lane(app: &mut SoundApp, ui: &mut Ui, resp: &egui::Response, track
 }
 
 const fn edits_automation(tool: ArrangeTool) -> bool {
-    matches!(tool, ArrangeTool::Pointer | ArrangeTool::Pencil | ArrangeTool::AutomationCurve)
+    matches!(tool, ArrangeTool::Pointer | ArrangeTool::Pencil | ArrangeTool::AutomationCurve | ArrangeTool::AutomationSelect)
 }
 
 /// Run an extra automation lane: `extra` is its place in its track's order and its line.
 pub(super) fn automation_lane(app: &mut SoundApp, ui: &mut Ui, resp: &egui::Response, track: &Track, extra: (usize, Line), area: Rect, tl: Rect) {
     let (index, line) = extra;
+    let painter = ui.painter().with_clip_rect(area.expand(5.0).intersect(ui.clip_rect()));
+    super::auto_select::draw(app, &painter, &shown(app), &line, area, tl);
     if matches!(app.gesture, Some(Gesture::Studio(_))) {
         return;
     }
@@ -323,9 +331,16 @@ pub(super) fn automation_lane(app: &mut SoundApp, ui: &mut Ui, resp: &egui::Resp
         cursor(ui, &here);
     }
     if resp.drag_started_by(PointerButton::Primary) {
-        if let Some(edit) = automation::begin(&s, &line, &grab, tool) {
+        let edit = if tool == ArrangeTool::AutomationSelect {
+            Some(super::auto_select::begin(app, &line, &grab, m.shift))
+        } else {
+            automation::begin(&s, &line, &grab, tool)
+        };
+        if let Some(edit) = edit {
             hold(app, ui, Kind::Automation { line, extra: Some(index), edit, change: None }, p, here.sample());
         }
+    } else if resp.clicked() && tool == ArrangeTool::AutomationSelect {
+        super::auto_select::click(app, &line, &grab, m.shift, resp.double_clicked());
     } else if resp.clicked() {
         automation::click(
             app,
@@ -385,6 +400,12 @@ fn pressed(app: &mut SoundApp, here: &At<'_>) {
         }
         return;
     }
+    if here.tool == ArrangeTool::Solo {
+        if let Some(clip) = here.zone.clip() {
+            super::solo::press(app, clip, here.sample());
+        }
+        return;
+    }
     if !matches!(here.tool, ArrangeTool::Pointer | ArrangeTool::Pencil | ArrangeTool::Text | ArrangeTool::Gain | ArrangeTool::Fade) {
         return;
     }
@@ -407,6 +428,10 @@ fn start(app: &mut SoundApp, here: &At<'_>) -> Option<Kind> {
     let s = app.engine.session_arc();
     let (track, at) = (here.track, here.sample());
     if let Some((line, grab, _)) = &here.line {
+        if here.tool == ArrangeTool::AutomationSelect {
+            let edit = super::auto_select::begin(app, line, grab, here.m.shift);
+            return Some(Kind::Automation { line: line.clone(), extra: None, edit, change: None });
+        }
         if here.m.shift && here.tool == ArrangeTool::Pointer {
             return Some(Kind::Marquee { track: track.id });
         }
@@ -497,12 +522,17 @@ fn clicked(app: &mut SoundApp, here: &At<'_>, double: bool) {
     let s = app.engine.session_arc();
     let (track, at) = (here.track, here.sample());
     if let Some((line, grab, area)) = &here.line {
+        if here.tool == ArrangeTool::AutomationSelect {
+            super::auto_select::click(app, line, grab, here.m.shift, double);
+            return;
+        }
         automation::click(app, line, grab, *area, &automation::Click { at, p: here.p, tool: here.tool, double, alt: here.m.alt });
         return;
     }
     let clip = here.zone.clip();
     let regions = |c: ClipId| targets(&s, track, c);
     match (here.tool, clip) {
+        (ArrangeTool::Solo, _) => {}
         (ArrangeTool::Pointer | ArrangeTool::Pencil, Some(c)) if double => {
             select(app, &whole(track, c));
             act(app, "studio.toggle_pane", json!({"pane": "editors", "value": true}));
@@ -749,6 +779,9 @@ impl Drag {
             Kind::Create { to, .. } => *to = at,
             Kind::Automation { line, extra, edit, change } => {
                 if let Some(area) = line_rect(app, &s, tl, line, *extra) {
+                    if let Edit::Band { kept } = edit {
+                        super::auto_select::band(app, line, area, tl, origin, p, kept);
+                    }
                     *change = edit.change(&s, line, area, &Pull { origin, p, pressed, at, fine });
                 }
             }
@@ -866,6 +899,7 @@ impl Drag {
             return crate::localization::error_text(why);
         }
         match &self.kind {
+            Kind::Automation { edit: Edit::Band { .. }, .. } => String::new(),
             Kind::Move { clip, part, by, copy, .. } => {
                 let now = part.or_else(|| region(clip)).map_or(0, |r| r.start);
                 let there = if self.preview.is_some() && part.is_none() && !copy { now } else { now.saturating_add(*by) };
@@ -923,6 +957,7 @@ impl Drag {
             return;
         }
         match &self.kind {
+            Kind::Automation { edit: Edit::Band { .. }, .. } => super::auto_select::announce(app),
             Kind::Create { track, to } => {
                 let s = app.engine.session_arc();
                 new_midi_clip(app, &s, *track, self.pressed, *to);
@@ -1037,6 +1072,10 @@ pub(super) fn overlay(app: &SoundApp, ui: &Ui, tl: Rect) {
     let ctx = ui.ctx();
     let line = Stroke::new(1.5, t.studio.region_edge_on);
     match &d.kind {
+        Kind::Automation { edit: Edit::Band { .. }, .. } => {
+            let r = Rect::from_two_pos(d.origin, d.p);
+            p.rect(r, 0.0, t.accent.gamma_multiply(0.18), Stroke::new(1.0, t.accent), StrokeKind::Inside);
+        }
         Kind::Band { y, .. } => {
             let from = pos2(x_of(&s, tl, d.pressed), tl.min.y - app.edit_layout.scroll_y + y);
             let r = Rect::from_two_pos(from, d.p);

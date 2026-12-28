@@ -1,5 +1,6 @@
 //! View menu commands that change saved view state (zoom, rulers, counters, grid/nudge).
 use super::{CommandSpec, always, bad, bool_or, f32_or, f64_or, i64_or, position_param, str_param};
+use soundcraft_model::SNAP_SMART;
 
 use crate::{Engine, Result, cmd};
 use serde_json::{Value, json};
@@ -84,7 +85,13 @@ pub fn specs() -> Vec<CommandSpec> {
             e.session_mut().edit.sub_counter = f;
             Ok(json!({"format": f}))
         }),
-        cmd!(noundo "view.grid", "Grid Value", [], Some("Shift+=/-"), "{value?, step?, format?: bars_beats|min_secs|timecode|feet_frames|samples|clips_markers, follow_main?: bool, lines?: bool}", always, |e, p| {
+        cmd!(noundo "view.grid", "Grid Value", [], Some("Shift+=/-"), "{value?: \"smart\" (follows the zoom: bar, beat or sixteenth) or a grid value, step?, format?: bars_beats|min_secs|timecode|feet_frames|samples|clips_markers, follow_main?: bool, lines?: bool}", always, |e, p| {
+            if str_param(p, "value") == Some("smart") {
+                let s = e.session_mut();
+                s.edit.set_flag(SNAP_SMART, true);
+                s.edit.grid_clips_markers = false;
+                return Ok(json!({"grid": "smart"}));
+            }
             let current = e.session().edit.grid;
             let requested_scale = str_param(p, "format").and_then(GridScale::from_id);
             let mut g = requested_grid_value(p, current).ok_or_else(|| bad("view.grid", "unknown grid value or format"))?;
@@ -98,6 +105,9 @@ pub fn specs() -> Vec<CommandSpec> {
             }
             let s = e.session_mut();
             s.edit.grid = g;
+            if p.get("value").is_some() || p.get("step").is_some() || requested_scale.is_some() {
+                s.edit.set_flag(SNAP_SMART, false);
+            }
             if p.get("value").is_some() || p.get("step").is_some() {
                 s.edit.grid_clips_markers = false;
             }

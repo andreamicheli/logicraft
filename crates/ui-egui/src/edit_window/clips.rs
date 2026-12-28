@@ -81,7 +81,7 @@ const COARSE_SECONDS: [f64; 13] = [1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0,
 pub(super) fn visible_grid(s: &Session, view: Range, max: usize) -> Vec<Samples> {
     let (sr, map, rate, spp) = (s.sample_rate, &s.tempo, s.frame_rate, s.edit.zoom.samples_per_px.max(0.01));
     let wide = |g: GridValue| g.step_samples(view.start, sr, map, rate) as f64 / spp > GRID_MIN_PX;
-    let grid = s.edit.grid;
+    let grid = s.grid_value(view.start);
     if s.edit.grid_clips_markers || wide(grid) {
         return s.grid_lines(view.start, view.end, max);
     }

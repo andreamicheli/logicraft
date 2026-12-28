@@ -149,6 +149,7 @@ mod studio_audio_editor;
 mod studio_gestures;
 mod studio_piano_roll;
 mod studio_warp;
+mod studio_tools;
 mod sub_counter;
 mod surround_panner;
 mod take_folders;

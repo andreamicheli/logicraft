@@ -38,6 +38,7 @@ pub mod record_safe;
 pub mod recovery;
 pub mod score;
 mod selection_repeat;
+pub mod solo_region;
 pub mod takes;
 pub mod tune;
 mod undo_options;
@@ -772,6 +773,8 @@ pub struct Engine {
     /// Recording over a region makes a take folder unless the session says otherwise. The window
     /// sets it in the layout that shows folders.
     pub prefers_take_folders: bool,
+    /// The region the Solo tool is playing alone ([`solo_region`]).
+    pub region_solo: Option<solo_region::RegionSolo>,
     /// That output has stopped asking for audio, and has not asked since: `file.preview_audio` then
     /// says that nothing was sent. The window sets it.
     pub output_stalled: bool,
@@ -1071,6 +1074,7 @@ impl Engine {
             note_clipboard: NoteClipboard::default(),
             transport_requests: Vec::new(),
             prefers_take_folders: false,
+            region_solo: None,
             transport: TransportStatus::default(),
             live_audio: false,
             output_stalled: false,
@@ -1320,6 +1324,24 @@ impl Engine {
 
     pub fn session_arc(&self) -> Arc<Session> {
         Arc::clone(&self.doc)
+    }
+
+    /// Gives a new, untouched session the Studio layout's musical defaults: Smart snap on, and
+    /// regions that don't overlap. Nothing to undo or save; a session that has been worked in, or
+    /// opened from a file, keeps its own.
+    pub fn start_studio_session(&mut self) {
+        const STARTED: &str = "studio.started";
+        let s = &self.doc;
+        if self.path.is_some() || self.is_dirty() || s.edit.flag(STARTED) || !s.tracks.is_empty() {
+            return;
+        }
+        let s = Arc::make_mut(&mut self.doc);
+        s.edit.set_flag(STARTED, true);
+        s.edit.set_flag(soundcraft_model::SNAP_SMART, true);
+        s.edit.edit_mode = soundcraft_model::EditMode::Grid;
+        arrange::DragMode::NoOverlap.set(s);
+        self.saved = Arc::clone(&self.doc);
+        self.revision = self.revision.wrapping_add(1);
     }
 
     /// Mutable access (copy-on-write). Callers outside commands should prefer `execute`.

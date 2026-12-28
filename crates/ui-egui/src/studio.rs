@@ -7,6 +7,7 @@
 pub(crate) mod actions;
 pub(crate) mod arrange;
 mod audio_editor;
+pub(crate) mod auto_select;
 mod automation;
 mod bottom;
 pub(crate) mod commands;
@@ -30,6 +31,7 @@ mod quick_controls;
 mod region_inspector;
 pub(crate) mod regions;
 mod right;
+pub(crate) mod solo;
 mod state;
 mod step_sequencer;
 pub(crate) mod tools;
@@ -73,6 +75,7 @@ pub(crate) fn follow(app: &mut SoundApp) {
     if !on(app) {
         return;
     }
+    app.engine.start_studio_session();
     // There is one window: asking for the Mix window opens the mixer in it.
     if app.ui.window == MainWindow::Mix {
         app.ui.window = MainWindow::Edit;

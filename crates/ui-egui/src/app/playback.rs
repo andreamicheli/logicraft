@@ -1305,6 +1305,9 @@ impl SoundApp {
     /// the moment it comes round a loop.
     pub(crate) fn session_to_play(&mut self) -> std::sync::Arc<soundcraft_model::Session> {
         let mut session = self.engine.session_arc();
+        if let Some(solo) = self.engine.region_solo {
+            session = soundcraft_engine::solo_region::soloed(&session, solo.clip);
+        }
         // Nothing is written yet since the start or a jump.
         if self.last_write_at == i64::MIN {
             return session;
