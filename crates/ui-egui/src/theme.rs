@@ -8,11 +8,14 @@ use egui::class::HasClasses;
 use egui::widget_style::{CheckboxStyle, StyleArgs, TextEditStyle, WidgetState};
 use egui::{Color32, FontFamily, FontId};
 use soundcraft_model::EditMode;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, PoisonError, RwLock};
 
-/// Whether the Light palette is active. Dark is the default (the incumbent is dark-only).
-static LIGHT_THEME: AtomicBool = AtomicBool::new(false);
+thread_local! {
+    /// Whether the interface this thread draws has the Light palette. Dark is the default. One thread draws a window from
+    /// one end of a frame to the other, so another that draws in another palette can't change colours in the middle of it.
+    static LIGHT_THEME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 /// Unit tests that change or read the process-wide palette must own it until their assertions
 /// finish. The lock is re-entrant per thread, so a test may hold it and still build apps
@@ -1097,7 +1100,7 @@ fn selected_lane(lane: Color32, text: Color32, mode: Mode) -> Color32 {
 
 /// Whether the Light palette is the active one.
 pub fn is_light() -> bool {
-    LIGHT_THEME.load(Ordering::Relaxed)
+    LIGHT_THEME.with(std::cell::Cell::get)
 }
 
 /// The OS theme Follow System uses: the one `reported` for the coming pass, or with none reported (Linux) the
@@ -1254,7 +1257,7 @@ pub fn mono(size: f32) -> FontId {
 
 /// Make `light` (or dark) the active palette and apply its visuals. Call only when it changes.
 pub fn apply(ctx: &egui::Context, light: bool) {
-    LIGHT_THEME.store(light, Ordering::Relaxed);
+    LIGHT_THEME.with(|l| l.set(light));
     let v = visuals(&Tokens::current(), light);
     // Keep receiving native OS appearance changes even when our palette is manual. On macOS,
     // pinning egui's theme also pins the window appearance and hides later OS changes.
@@ -1404,6 +1407,15 @@ mod tests {
         drop(app);
         // Other tests compete for the lock too, and some hold it for seconds: allow for a queue.
         assert!(rx.recv_timeout(std::time::Duration::from_secs(120)).is_ok(), "the palette lock must be released when every holder drops it");
+    }
+
+    #[test]
+    fn a_window_keeps_its_palette_while_another_thread_draws_in_the_other() {
+        let _palette = lock_test_palette();
+        apply(&egui::Context::default(), true);
+        let _ = std::thread::spawn(|| apply(&egui::Context::default(), false)).join();
+        assert!(is_light());
+        apply(&egui::Context::default(), false);
     }
 
     #[test]
