@@ -84,6 +84,7 @@ pub mod source_file;
 pub(crate) use source_file::Change;
 mod stacks;
 mod steps;
+mod strip_setting;
 mod strip_silence;
 mod surround;
 mod tab;
@@ -242,6 +243,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(freeze::specs());
         v.extend(patch::specs());
         v.extend(stacks::specs());
+        v.extend(strip_setting::specs());
         v.extend(track_rename::specs());
         v.extend(clip::specs());
         v.extend(event::specs());

@@ -2450,6 +2450,18 @@ impl Engine {
         }
     }
 
+    /// How many steps Undo can take back.
+    pub fn undo_steps(&self) -> usize {
+        self.undo.len()
+    }
+
+    /// Folds the newest `n` undo steps into the one before them: one Undo then takes all of them back. For edits
+    /// that follow another on the user's behalf.
+    pub fn join_undo_steps(&mut self, n: usize) {
+        // Each step holds the document from before its edit: without the newer ones, the older one goes back past them.
+        self.undo.truncate(self.undo.len().saturating_sub(n).max(1.min(self.undo.len())));
+    }
+
     /// The number of the open gesture's undo step, if any: no two gestures have the same, also when both
     /// have the held key (see [`Engine::hold_merge`]).
     pub fn merge_step(&self) -> Option<u64> {

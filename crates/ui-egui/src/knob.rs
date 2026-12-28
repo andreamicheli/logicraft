@@ -90,7 +90,7 @@ impl<'a> Knob<'a> {
 
     /// What the pointer, the keyboard and assistive technology did to the knob this pass.
     fn turn(&self, ui: &Ui, resp: &Response, value: &mut f32) {
-        let (fine, alt) = ui.input(|i| (i.modifiers.command || i.modifiers.ctrl, i.modifiers.alt));
+        let (fine, alt) = (crate::studio::pointer::fine(ui), ui.input(|i| i.modifiers.alt));
         if resp.double_clicked() || (alt && resp.clicked()) {
             *value = self.p.default;
             return;

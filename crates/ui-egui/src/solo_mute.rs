@@ -54,7 +54,10 @@ fn all_tracks(app: &SoundApp) -> Vec<u64> {
 /// A click on `track`'s Solo button, with the modifiers held.
 pub(crate) fn solo_click(app: &mut SoundApp, track: TrackId, mods: Modifiers) {
     let soloed = app.engine.session().track(track).is_some_and(|t| t.mixer.solo);
-    let _ = if mods.alt {
+    let _ = if mods.alt && !soloed && crate::studio::on(app) {
+        // Studio: Option on an unlit Solo solos that track alone.
+        app.run("mix.solo", json!({"track": track.0, "exclusive": true}))
+    } else if mods.alt {
         let tracks = all_tracks(app);
         app.run("mix.solo", json!({"tracks": tracks, "value": !soloed, "exclusive": false}))
     } else if mods.command {
