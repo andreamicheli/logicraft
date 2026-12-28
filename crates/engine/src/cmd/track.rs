@@ -20,7 +20,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "New...",
             ["Track"],
             Some("Cmd+Shift+N"),
-            "{count?: 1, format?: mono|stereo|5.1…, kind?: audio|aux|master|midi|instrument|vca|folder, name?, timebase?: samples|ticks, instrument?: plugin id, rows?: [objects with the same fields] (1–128 tracks total)} → {tracks: ids, names: as given, or with a number where the name is taken or only the kind's own}",
+            "{count?: 1, format?: mono|stereo|5.1…, kind?: audio|aux|master|midi|instrument|vca|folder, name?, timebase?: samples|ticks, instrument?: plugin id, rows?: [objects with the same fields] (1–128 tracks total)} → {tracks: ids, names: where a track got a number after the name asked for, as that was taken or is only its kind's}",
             always,
             new_track
         ),
@@ -423,7 +423,13 @@ pub(super) fn new_track(e: &mut Engine, p: &Value) -> Result<Value> {
     e.session_mut().edit.selected_tracks = ids.clone();
     let s = e.session();
     let names: Vec<&str> = ids.iter().filter_map(|id| s.track(*id)).map(|t| t.name.as_str()).collect();
-    Ok(json!({"tracks": ids, "names": names}))
+    let rows = p.get("rows").and_then(Value::as_array).into_iter().flatten();
+    let asked: Vec<&str> = std::iter::once(p).chain(rows).filter_map(|r| str_param(r, "name")).collect();
+    let mut made = json!({"tracks": ids});
+    if !asked.is_empty() && names.iter().any(|n| !asked.contains(n)) {
+        made["names"] = json!(names);
+    }
+    Ok(made)
 }
 
 /// All rows run inside one command, so failures roll back and Undo covers the whole creation.

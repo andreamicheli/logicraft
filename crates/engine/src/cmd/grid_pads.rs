@@ -9,7 +9,7 @@ use crate::loops::ItemKind;
 use crate::{Engine, Result, cmd};
 use serde_json::{Value, json};
 use soundcraft_mix::{Cell, has_cells};
-use soundcraft_model::{Clip, TrackId, TrackKind};
+use soundcraft_model::{Clip, Track, TrackId, TrackKind};
 
 /// The note of the first pad on most controllers.
 const FIRST_NOTE: i64 = 36;
@@ -158,11 +158,16 @@ fn scene_fill(e: &mut Engine, p: &Value) -> Result<Value> {
     let mut made = Vec::new();
     for path in paths {
         let kind = ItemKind::of(std::path::Path::new(&path)).ok_or_else(|| bad(CMD, format!("{path} is not an audio or MIDI file")))?;
-        let fits = |kind_of: TrackKind| match kind {
-            ItemKind::Audio => kind_of == TrackKind::Audio,
-            ItemKind::Midi => matches!(kind_of, TrackKind::Instrument | TrackKind::Midi),
+        // A track with fewer channels than the file wouldn't play all of it.
+        let width = match kind {
+            ItemKind::Audio => usize::from(crate::io::probe_file(std::path::Path::new(&path))?.channels),
+            ItemKind::Midi => 0,
         };
-        let free = e.session().tracks.iter().skip(from).find(|t| fits(t.kind) && cell_in(t, scene).is_none()).map(|t| t.id);
+        let fits = |t: &Track| match kind {
+            ItemKind::Audio => t.kind == TrackKind::Audio && t.channels() >= width,
+            ItemKind::Midi => matches!(t.kind, TrackKind::Instrument | TrackKind::Midi),
+        };
+        let free = e.session().tracks.iter().skip(from).find(|t| fits(t) && cell_in(t, scene).is_none()).map(|t| t.id);
         let mut one = json!({"path": path, "scene": scene});
         if let Some(t) = free {
             one["track"] = json!(t);

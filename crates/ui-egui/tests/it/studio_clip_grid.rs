@@ -177,6 +177,6 @@ fn a_new_cell_opens_in_its_editor() {
     let s = h.state().engine.session();
     let keys = s.tracks.iter().find(|t| t.name == "Keys").unwrap();
     let made = cell_in(keys, 2).unwrap().0.id;
-    assert_eq!(s.edit.selected_clips.iter().copied().collect::<Vec<_>>(), [made]);
+    assert_eq!(s.edit.selected_clips, [made]);
     h.get_by_label("Piano Roll");
 }

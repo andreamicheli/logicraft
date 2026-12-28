@@ -63,11 +63,11 @@ pub(super) fn items(app: &mut SoundApp, ui: &mut Ui, target: Target) {
         learn(app, target);
         ui.close();
     }
-    if let Some(pad) = now {
-        if ui.button(crate::localized_format!("Forget MIDI Pad ({note})", note = note_name(pad.note))).clicked() {
-            run(app, "grid.pad_clear", json!({"note": pad.note}));
-            ui.close();
-        }
+    if let Some(pad) = now
+        && ui.button(crate::localized_format!("Forget MIDI Pad ({note})", note = note_name(pad.note))).clicked()
+    {
+        run(app, "grid.pad_clear", json!({"note": pad.note}));
+        ui.close();
     }
 }
 

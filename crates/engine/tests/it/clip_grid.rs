@@ -278,6 +278,8 @@ fn a_pad_starts_what_its_place_holds_and_what_plays_becomes_a_scene() {
 fn several_loops_fill_a_scene_with_a_track_for_each() {
     let dir = tempfile::tempdir().unwrap();
     let (mut e, [(audio, _), (keys, _)]) = grid(dir.path());
+    // One the stereo loops don't fit on is passed over.
+    run(&mut e, "track.new", json!({"name": "Mono", "kind": "audio", "format": "mono"}));
     let before = e.session().tracks.len();
     let files = [wav(dir.path()), midi(dir.path()), wav(dir.path())];
     let made = run(&mut e, "grid.scene_fill", json!({"paths": files, "scene": 2}));
