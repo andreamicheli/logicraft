@@ -2231,6 +2231,12 @@ fn stem_session(s: &Session, id: TrackId, r: Range) -> Session {
     // stem's own effects chain and keeps its sends; one the solo mutes is cleared too,
     // as it can make sound of its own.
     let muted: Vec<bool> = solo.tracks.iter().map(|t| soundcraft_mix::solo_mutes(&solo, t)).collect();
+    // What a heard track's side chain listens to keeps its plugins: its key is taken behind them.
+    let keys = {
+        let heard: std::collections::HashSet<TrackId> =
+            solo.tracks.iter().zip(&muted).filter(|(t, m)| t.id == id || !**m).map(|(t, _)| t.id).collect();
+        soundcraft_mix::key_sources(&solo, |t| heard.contains(&t.id))
+    };
     for (t, muted) in solo.tracks.iter_mut().zip(muted).filter(|(t, _)| t.id != id) {
         let plays = matches!(t.kind, TrackKind::Audio | TrackKind::Instrument | TrackKind::Midi);
         let returns = matches!(t.kind, TrackKind::Aux | TrackKind::Folder);
@@ -2240,7 +2246,7 @@ fn stem_session(s: &Session, id: TrackId, r: Range) -> Session {
         // Muted and sending nothing, it can't be heard: none of its plugins are made. With every track's plugins made
         // for every stem, a big session made hundreds of copies. The track stays, as what it plays onto still waits for
         // it. Without delay compensation it is as late as its plugins make it, so there it keeps them.
-        if (plays || returns) && muted && s.edit.delay_compensation {
+        if (plays || returns) && muted && s.edit.delay_compensation && !keys.contains(&t.id) {
             t.instrument = None;
             t.mixer.inserts.iter_mut().for_each(|slot| *slot = None);
         }

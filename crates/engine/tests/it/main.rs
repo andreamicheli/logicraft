@@ -7,6 +7,7 @@ mod autosave_kill;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod big_session_memory;
 mod bounce;
+mod chords;
 mod clap_e2e;
 mod cleanq_solo;
 mod clip_effects;
@@ -62,6 +63,7 @@ mod region_parameters;
 mod selection_repeat;
 mod session_inspect;
 mod session_transport;
+mod sidechain;
 mod source_file;
 mod split_into_mono;
 mod step_grid;

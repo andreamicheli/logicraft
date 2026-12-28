@@ -10,6 +10,7 @@ pub(crate) mod audio_editor;
 pub(crate) mod auto_select;
 mod automation;
 mod bottom;
+mod chord_track;
 pub(crate) mod clip_grid;
 pub(crate) mod commands;
 mod control_bar;

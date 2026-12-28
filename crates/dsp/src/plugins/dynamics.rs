@@ -162,6 +162,33 @@ impl Plugin for Compressor {
     }
 
     fn process(&mut self, io: &mut [Vec<f32>], frames: usize) {
+        self.run(io, None, frames);
+    }
+
+    fn accepts_key(&self) -> bool {
+        true
+    }
+
+    fn process_keyed(&mut self, io: &mut [Vec<f32>], key: &[Vec<f32>], frames: usize) {
+        self.run(io, Some(key), frames);
+    }
+
+    fn latency(&self) -> usize {
+        self.lookahead
+    }
+
+    fn latency_params(&self) -> &'static [&'static str] {
+        &["lookahead"]
+    }
+
+    fn gain_reduction_db(&self) -> f32 {
+        self.gr_meter
+    }
+}
+
+impl Compressor {
+    /// Runs a block, detecting on `key` when there is one and else on the input.
+    fn run(&mut self, io: &mut [Vec<f32>], key: Option<&[Vec<f32>]>, frames: usize) {
         let ch = self.sc.len().min(io.len());
         let frames = frames_in(io, frames, ch);
         let hpf = self.p.on(6);
@@ -170,7 +197,7 @@ impl Plugin for Compressor {
         for n in 0..frames {
             let mut level = 0.0f32;
             for c in 0..ch {
-                let x = io.get(c).and_then(|b| b.get(n)).copied().unwrap_or(0.0);
+                let x = key.unwrap_or(io).get(c).and_then(|b| b.get(n)).copied().unwrap_or(0.0);
                 let s = match self.sc.get_mut(c) {
                     Some(f) if hpf => f.process_sample(x),
                     _ => x,
@@ -192,18 +219,6 @@ impl Plugin for Compressor {
             }
         }
         self.gr_meter = max_gr;
-    }
-
-    fn latency(&self) -> usize {
-        self.lookahead
-    }
-
-    fn latency_params(&self) -> &'static [&'static str] {
-        &["lookahead"]
-    }
-
-    fn gain_reduction_db(&self) -> f32 {
-        self.gr_meter
     }
 }
 
@@ -320,11 +335,30 @@ impl Plugin for ExpanderGate {
     fn resume(&mut self) {}
 
     fn process(&mut self, io: &mut [Vec<f32>], frames: usize) {
+        self.run(io, None, frames);
+    }
+
+    fn accepts_key(&self) -> bool {
+        true
+    }
+
+    fn process_keyed(&mut self, io: &mut [Vec<f32>], key: &[Vec<f32>], frames: usize) {
+        self.run(io, Some(key), frames);
+    }
+
+    fn gain_reduction_db(&self) -> f32 {
+        self.gr_meter
+    }
+}
+
+impl ExpanderGate {
+    /// Runs a block, detecting on `key` when there is one and else on the input.
+    fn run(&mut self, io: &mut [Vec<f32>], key: Option<&[Vec<f32>]>, frames: usize) {
         let ch = self.ch.min(io.len());
         let frames = frames_in(io, frames, ch);
         let mut max_gr = 0.0f32;
         for n in 0..frames {
-            let level = io.iter().take(ch).filter_map(|b| b.get(n)).fold(0.0f32, |m, v| m.max(v.abs()));
+            let level = key.unwrap_or(io).iter().take(ch).filter_map(|b| b.get(n)).fold(0.0f32, |m, v| m.max(v.abs()));
             let gr = self.tick(level);
             max_gr = max_gr.max(gr);
             let g = db_to_gain(-gr);
@@ -335,10 +369,6 @@ impl Plugin for ExpanderGate {
             }
         }
         self.gr_meter = max_gr;
-    }
-
-    fn gain_reduction_db(&self) -> f32 {
-        self.gr_meter
     }
 }
 

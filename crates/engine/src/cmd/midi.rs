@@ -247,7 +247,7 @@ fn editor_view(e: &mut Engine, p: &Value) -> Result<Value> {
 /// the CLI and headless MCP, no instrument on the track, or an inactive track), so a caller never
 /// takes a silent note for a played one. Releases follow the same path: whoever sounds a note
 /// releases it, or releases them all with `{track, on: false}`.
-fn audition(e: &mut Engine, p: &Value) -> Result<Value> {
+pub(super) fn audition(e: &mut Engine, p: &Value) -> Result<Value> {
     const CMD: &str = "midi.audition";
     let track = track_param(e, CMD, p, "track")?.ok_or_else(|| bad(CMD, "`track` required"))?;
     let on = p.get("on").ok_or_else(|| bad(CMD, "`on` required: true sounds the note, false releases it"))?;

@@ -12,7 +12,7 @@ const SYNTH: &str = "clap:org.soundcraft.test.synth";
 fn scan_lists_both_fixture_plugins() {
     let dir = fixture_dir();
     let found = soundcraft_clap_host::scan_paths(&[dir.to_path_buf()]);
-    assert_eq!(found.len(), 11);
+    assert_eq!(found.len(), 12);
     let g = found.iter().find(|d| d.id == GAIN).unwrap();
     assert_eq!(g.name, "Fixture Gain");
     assert_eq!(g.vendor, "SoundCraft tests");
@@ -251,6 +251,21 @@ fn a_plugin_with_dozens_of_ports_plays() {
     let mut io = vec![vec![0.5f32; 64]; 2];
     p.process(&mut io, 64);
     assert!(io.iter().flatten().all(|&x| x == 1.0), "it ran, with a buffer for every port: {:?}", &io[0][..4]);
+}
+
+#[test]
+fn a_side_chain_port_hears_the_key_and_silence_without_one() {
+    fixture_dir();
+    let mut p = soundcraft_clap_host::create("clap:org.soundcraft.test.keyed").unwrap();
+    p.prepare(44_100.0, 64, 2);
+    assert!(p.accepts_key());
+    let key = vec![vec![0.25f32; 64]; 2];
+    let mut io = vec![vec![0.5f32; 64]; 2];
+    p.process_keyed(&mut io, &key, 64);
+    assert!(io.iter().flatten().all(|&x| x == 0.75), "{:?}", &io[0][..4]);
+    let mut io = vec![vec![0.5f32; 64]; 2];
+    p.process(&mut io, 64);
+    assert!(io.iter().flatten().all(|&x| x == 0.5), "nothing is left in the port: {:?}", &io[0][..4]);
 }
 
 #[test]
