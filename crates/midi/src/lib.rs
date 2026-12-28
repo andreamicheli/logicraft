@@ -6,9 +6,11 @@
 //!   `craft-midi` in craft-libs, shared with the other Craft apps, and are re-exported so the rest
 //!   of SoundCraft names them from here.
 //! - [`ops`]: MIDI editing operations (quantize, transpose, velocity, duration, split).
+//! - [`is_muted`], [`with_mute`]: muting single notes.
 //! - [`note_name`], [`gm_drum_name`], [`gm_program_name`]: display names.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+mod mute;
 mod names;
 pub mod ops;
 mod rng;
@@ -17,5 +19,6 @@ pub use craft_midi::{
     CtrlEvent, CtrlKind, LenientRead, MAX_EVENTS, MAX_SYSEX_BYTES, MAX_TRACKS, MidiError, Note, PPQ, Sequence, Smf, SmfTrack, SysExEvent, read_smf,
     read_smf_lenient, write_smf,
 };
+pub use mute::{is_muted, release_velocity, with_mute};
 pub use names::{gm_drum_name, gm_program_name, note_name};
 pub use rng::XorShift;

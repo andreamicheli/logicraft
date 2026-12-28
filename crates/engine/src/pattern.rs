@@ -882,13 +882,18 @@ pub fn from_sequence(seq: &Sequence, span: i64, rate: Rate, palette: &[[u8; 3]])
         let key = (Target::Note { pitch: n.pitch }, n.channel);
         let Some(row) = keys.iter().position(|k| *k == key).and_then(|i| p.rows.get_mut(i)) else { continue };
         let (i, off) = place(n.start);
+        let muted = soundcraft_midi::is_muted(n);
         row.edit_step(i, |s| {
+            if s.on && muted {
+                return;
+            }
             if s.on {
                 // A second note in the step is a repeat of it.
                 s.put(Param::Repeat, s.get(Param::Repeat) + 1);
                 return;
             }
-            s.on = true;
+            // A muted note is a step that is off and keeps its values.
+            s.on = !muted;
             s.put(Param::Velocity, i32::from(n.velocity));
             s.put(Param::Gate, (n.length * 100 / len).min(400) as i32);
             s.put(Param::StartOffset, off);

@@ -721,7 +721,8 @@ fn from_midi(e: &mut Engine, p: &Value) -> Result<Value> {
     }
     let span = clip_ticks(s, clip).1;
     let found = from_sequence(sequence, span, rate, &TRACK_COLORS).map_err(|m| bad(CMD, m))?;
-    let was: Vec<(i64, i64, u8, u8)> = sequence.notes.iter().map(|n| (n.start, n.length, n.pitch, n.velocity)).collect();
+    let was: Vec<(i64, i64, u8, u8)> =
+        sequence.notes.iter().filter(|n| !soundcraft_midi::is_muted(n)).map(|n| (n.start, n.length, n.pitch, n.velocity)).collect();
     let data = PatternClip { pattern: found, offset: 0, detached: false };
     let mut now = data.pattern.generate(0, span).notes.iter().map(|n| (n.start, n.length, n.pitch, n.velocity)).collect::<Vec<_>>();
     let mut was_sorted = was;

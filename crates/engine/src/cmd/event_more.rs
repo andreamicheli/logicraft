@@ -652,7 +652,7 @@ fn midi_tick_notes(s: &Session, tracks: &[TrackId]) -> Vec<(i64, i64, u8)> {
             let ClipContent::Midi { sequence } = &c.content else { continue };
             let base = s.tempo.samples_to_ticks(c.start, s.sample_rate);
             let end = s.tempo.samples_to_ticks(c.end(), s.sample_rate);
-            for n in &sequence.notes {
+            for n in sequence.notes.iter().filter(|n| !soundcraft_midi::is_muted(n)) {
                 let a = base.saturating_add(n.start);
                 let b = base.saturating_add(n.end()).min(end);
                 if b > a {
