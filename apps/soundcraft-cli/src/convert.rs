@@ -25,7 +25,10 @@ pub(crate) fn convert(args: &ConvertArgs, out: &mut dyn Write) -> Result<(), Cli
         log::warn!("{}: {} damaged packet(s) decoded as silence", input.display(), info.damaged);
     }
     let source_rate = buf.sample_rate;
-    if let Some(rate) = rate {
+    // Lossy only for the message: an extension that is not valid Unicode names no format.
+    let out_ext = output.extension().map_or_else(|| "wav".into(), |e| e.to_string_lossy().to_ascii_lowercase());
+    let mp3 = mp3_config(args, &out_ext, source_rate, buf.channels.len())?;
+    if let Some(rate) = rate.or(mp3.map(|m| m.sample_rate)) {
         // `resample` cuts its output off at this many samples per channel.
         let cap = soundcraft_dsp::offline::MAX_OFFLINE_SAMPLES as u64;
         if rate != source_rate && soundcraft_dsp::offline::converted_len(buf.frames() as u64, source_rate, rate) > cap {
@@ -40,8 +43,13 @@ pub(crate) fn convert(args: &ConvertArgs, out: &mut dyn Write) -> Result<(), Cli
     }
     let processed = rate.is_some_and(|r| r != info.sample_rate) || normalize;
     let dither = dither_flag.unwrap_or_else(|| auto_dither(info.sample_format, bit_depth, processed));
-    // Lossy only for the message: an extension that is not valid Unicode names no format.
-    let out_ext = output.extension().map_or_else(|| "wav".into(), |e| e.to_string_lossy().to_ascii_lowercase());
+    if let Some(config) = mp3 {
+        let failed = |source| CliError::File { path: output.clone(), source };
+        let mut file = soundcraft_mp3::FileWriter::new(std::io::Cursor::new(Vec::new()), config, &soundcraft_mp3::Tags::default()).map_err(failed)?;
+        file.write(&buf.channels, buf.frames()).map_err(failed)?;
+        let bytes = file.finish().map_err(failed)?.into_inner();
+        return write(args, &buf, &bytes, out);
+    }
     let Some(format) = craft_audio::encode_format_for(&out_ext) else {
         return Err(ConvertError::OutputFormat { output: output.clone(), ext: out_ext }.into());
     };
@@ -58,10 +66,30 @@ pub(crate) fn convert(args: &ConvertArgs, out: &mut dyn Write) -> Result<(), Cli
         b
     });
     let bytes = craft_audio::encode(&buf, &opts).map_err(|source| CliError::Audio { path: output.clone(), source })?;
+    write(args, &buf, &bytes, out)
+}
+
+fn write(args: &ConvertArgs, buf: &craft_audio::AudioBuffer, bytes: &[u8], out: &mut dyn Write) -> Result<(), CliError> {
+    let output = &args.output;
     // Whole or not at all: --in-place replaces the only copy.
-    craft_atomic::atomic_write(&args.write_path(), &bytes).map_err(|source| CliError::File { path: output.clone(), source })?;
+    craft_atomic::atomic_write(&args.write_path(), bytes).map_err(|source| CliError::File { path: output.clone(), source })?;
     outln!(out, "wrote {} ({} ch, {} Hz, {:.2} s)", output.display(), buf.num_channels(), buf.sample_rate, buf.duration_secs());
     Ok(())
+}
+
+/// How to encode `channels` channels at `source_rate` when the output `ext` is MP3.
+fn mp3_config(args: &ConvertArgs, ext: &str, source_rate: u32, channels: usize) -> Result<Option<soundcraft_mp3::Config>, ConvertError> {
+    use soundcraft_mp3::{Config, Encoder, Rate, nearest_sample_rate};
+    if !soundcraft_engine::io::is_mp3(ext) {
+        let given = args.mp3_bitrate.is_some() || args.mp3_quality.is_some();
+        return if given { Err(ConvertError::NotMp3 { output: args.output.clone() }) } else { Ok(None) };
+    }
+    let rate = args.mp3_quality.map_or(Rate::Constant(args.mp3_bitrate.unwrap_or(320)), Rate::Variable);
+    let sample_rate = args.rate.map_or_else(|| nearest_sample_rate(source_rate), NonZeroU32::get);
+    let config = Config::new(sample_rate, channels, rate);
+    // Refused before any work is done.
+    Encoder::new(config).map_err(|source| ConvertError::Mp3 { output: args.output.clone(), source })?;
+    Ok(Some(config))
 }
 
 /// The sample position `pos` at `from` Hz as the nearest sample at `to` Hz.

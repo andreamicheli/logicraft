@@ -27,6 +27,7 @@ soundcraft-cli help convert              # the same as `convert --help`
 soundcraft-cli info session.scraft
 soundcraft-cli convert in.wav out.flac --bit-depth 16 --rate 44100
 soundcraft-cli run --demo --cmd 'mix.volume={"track":"Kick","db":-6}' --bounce mix.wav
+soundcraft-cli run --in song.scraft --bounce song.mp3 --mp3-bitrate 192
 soundcraft-cli script steps.txt --demo --keep-going --save out.scraft
 soundcraft-cli commands bounce
 soundcraft-cli commands --json --compact
