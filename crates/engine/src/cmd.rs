@@ -11,6 +11,7 @@ pub use track_paths::{PathRef, PathView, feeds_output, path_view, tracks_using_p
 
 mod aaf;
 mod arrange;
+pub mod arrangement;
 mod audio_midi;
 mod audiosuite;
 mod auto_rename;
@@ -271,6 +272,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(room_tone::specs());
         v.extend(extension::specs());
         v.extend(section::specs());
+        v.extend(arrangement::specs());
         v.extend(region_edit::specs());
         v.extend(reverse::specs());
         v.extend(region::specs());

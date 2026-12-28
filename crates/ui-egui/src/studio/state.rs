@@ -187,6 +187,9 @@ pub struct StudioState {
     pub inspector: bool,
     pub toolbar: bool,
     pub global_tracks: bool,
+    /// Global tracks left out of view, and the heights dragged.
+    pub global_hidden: Vec<String>,
+    pub global_heights: std::collections::BTreeMap<String, f32>,
     pub bottom: Option<Bottom>,
     pub right: Option<Right>,
     pub library_w: f32,
@@ -273,6 +276,8 @@ impl Default for StudioState {
             inspector: true,
             toolbar: false,
             global_tracks: false,
+            global_hidden: Vec::new(),
+            global_heights: std::collections::BTreeMap::new(),
             bottom: None,
             right: None,
             library_w: 240.0,

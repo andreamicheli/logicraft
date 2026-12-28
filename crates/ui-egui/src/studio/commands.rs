@@ -29,6 +29,8 @@ pub(crate) fn params_doc(id: &str) -> Option<&'static str> {
         ),
         "studio.repeat_dialog" => "{} — asks how often to repeat the selected regions, as copies or aliases, and how far apart",
         "studio.zoom_focused_track" => "{} — the selected tracks tall, or back to the height they had",
+        "studio.global_row" => "{row: arrangement|markers|tempo|meter|key, visible?: bool, height?: points} — one global track",
+        "studio.new_marker" => "{name?} — a marker at the playhead",
         "studio.tool" => {
             "{tool: \"pointer\"|\"pencil\"|\"eraser\"|\"text\"|\"scissors\"|\"glue\"|\"mute\"|\"zoom\"|\"fade\"|\"automation_curve\"|\"marquee\"|\"gain\", alternate?: bool} — `alternate` sets the Command-click tool"
         }
@@ -65,6 +67,12 @@ pub(crate) fn run(app: &mut SoundApp, id: &str, p: &Value) -> Option<Result<Valu
         "studio.musical_typing" => super::typing::command(app, p),
         "studio.cycle_selection" => cycle::from_selection(app),
         "studio.tool" => tool(app, p),
+        "studio.global_row" => super::global::set_row(app, p),
+        "studio.new_marker" => {
+            let mut params = p.clone();
+            params["at"] = json!(app.position());
+            app.run("markers.add", params)
+        }
         "studio.zoom_focused_track" => super::lane_menu::zoom_focused(app),
         "studio.repeat_dialog" => super::repeat::open(app),
         "studio.tool_menu" => {

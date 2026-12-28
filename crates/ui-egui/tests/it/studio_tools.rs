@@ -347,3 +347,57 @@ fn trim_loop_split_playhead_and_cycle_all_land_on_the_smart_grid() {
     let cycle = h.state().engine.session().edit.timeline_selection;
     assert!(!cycle.is_empty() && on_grid(&h, cycle.start) && on_grid(&h, cycle.end), "cycle {cycle:?}");
 }
+
+#[test]
+fn global_tracks_add_and_move_sections_and_points_by_pointer_and_hide_by_row() {
+    let (mut h, _) = set_up();
+    run(&mut h, "studio.global_tracks", json!({}));
+    run(&mut h, "edit.mode", json!({"mode": "slip"}));
+    run(&mut h, "view.scroll", json!({"to": 0}));
+    let rate = h.state().engine.session().sample_rate.as_f64();
+    run(&mut h, "view.zoom_set", json!({"samples_per_px": rate / 25.0}));
+    run(&mut h, "arrangement.add", json!({"at": 0, "name": "Intro"}));
+    run(&mut h, "arrangement.add", json!({"name": "Verse"}));
+    let names = |h: &H| {
+        let parts = soundcraft_engine::cmd::arrangement::parts(h.state().engine.session());
+        parts.into_iter().map(|p| (p.name, p.start)).collect::<Vec<_>>()
+    };
+    let tl = rect(h.state().edit_layout.timeline);
+    let at = |h: &H, sample: i64, y: f32| pos2(x_of(h.state().engine.session(), tl, sample), y);
+    // The rows end where the lanes begin: arrangement, markers, tempo, signature, key.
+    let row = |h: &H, label: &str| {
+        use egui_kittest::kittest::Queryable;
+        h.get_by_label(label).rect().center().y
+    };
+    let (sections, tempo) = (row(&h, "Arrangement track"), row(&h, "Tempo track"));
+    let starts: Vec<i64> = names(&h).iter().map(|n| n.1).collect();
+    let bar = starts[1] / 8;
+    // Drag the second section onto the first half of the first.
+    let (from, to) = (at(&h, starts[1] + 2 * bar, sections), at(&h, bar, sections));
+    drag(&mut h, from, to);
+    assert_eq!(names(&h)[0].0, "Verse", "{:?} {:?}", names(&h), h.state().ui.status);
+    // A double-click adds a tempo point, and dragging it up raises its tempo.
+    let p = at(&h, 4 * bar, tempo);
+    h.hover_at(p);
+    h.run_steps(2);
+    for _ in 0..2 {
+        button(&mut h, p, true);
+        button(&mut h, p, false);
+    }
+    h.run_steps(3);
+    let tempos = |h: &H| h.state().engine.session().tempo.tempos().to_vec();
+    assert_eq!(tempos(&h).len(), 2, "a double-click adds a point: {:?}", h.state().ui.status);
+    let point = {
+        use egui_kittest::kittest::Queryable;
+        h.get_by_label("Tempo 104 at bar 5").rect().center()
+    };
+    drag(&mut h, point, point - vec2(0.0, 20.0));
+    assert!(tempos(&h).last().unwrap().bpm > 110.0, "{:?} {:?}", tempos(&h), h.state().ui.status);
+    run(&mut h, "studio.global_row", json!({"row": "tempo", "visible": false}));
+    use egui_kittest::kittest::Queryable;
+    assert!(h.query_by_label("Tempo track").is_none());
+    let markers = h.state().engine.session().markers.len();
+    h.key_press_modifiers(Modifiers::ALT, Key::Quote);
+    h.run_steps(3);
+    assert_eq!(h.state().engine.session().markers.len(), markers + 1, "{:?}", h.state().ui.status);
+}

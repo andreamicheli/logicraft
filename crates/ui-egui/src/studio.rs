@@ -18,6 +18,7 @@ pub(crate) mod cycle;
 pub(crate) mod drop_choice;
 mod editors;
 pub(crate) mod gestures;
+pub(crate) mod global;
 mod icons;
 mod inspector;
 pub mod keys;

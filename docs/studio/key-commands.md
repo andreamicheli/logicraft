@@ -53,6 +53,7 @@ brackets is reached like this:
 | X, E, P | Mixer, Editors, Piano Roll | `studio.mixer`, `studio.editors`, `studio.piano_roll` |
 | O, F, D | Loop Browser, File Browser, List Editors | `studio.loop_browser`, `studio.file_browser`, `studio.list_editors` |
 | G, A, W | Global Tracks, automation, Warp | `studio.global_tracks`, `studio.automation_view`, `studio.warp_view` |
+| Option-', Option-, / . | New marker at the playhead; previous and next marker | `studio.new_marker`, `markers.previous`, `markers.next` |
 | Option-B, Option-N | [Clip Grid](clip-grid.md), tracks area | `studio.clip_grid`, `studio.tracks_area` |
 | Command-Left / Right | Zoom out / in along the time | `view.zoom_out`, `view.zoom_in` |
 | Command-Up / Down | Tracks lower / taller | `studio.tracks_lower`, `studio.tracks_taller` |

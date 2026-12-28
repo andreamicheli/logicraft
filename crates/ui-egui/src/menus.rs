@@ -32,6 +32,8 @@ pub const UI_COMMANDS: &[(&str, &str, &str, Option<&str>)] = &[
     ("studio.cycle", "Cycle Range", "", None),
     ("studio.cycle_selection", "Set the Cycle to the Selection", "", None),
     ("studio.tool", "Studio Tool", "", None),
+    ("studio.global_row", "Show or Size a Global Track", "", None),
+    ("studio.new_marker", "New Marker at Playhead", "", None),
     ("studio.zoom_focused_track", "Zoom Focused Track", "", None),
     ("studio.repeat_dialog", "Repeat Multiple...", "", None),
     ("studio.tool_menu", "Studio Tool Menu", "", None),
