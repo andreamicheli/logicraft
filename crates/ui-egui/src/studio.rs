@@ -30,6 +30,7 @@ mod midifx_ui;
 mod mixer;
 mod multi;
 mod piano_roll;
+pub(crate) mod plugin_bar;
 pub(crate) mod pointer;
 mod quick_controls;
 mod region_inspector;

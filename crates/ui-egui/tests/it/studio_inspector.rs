@@ -262,3 +262,17 @@ fn option_click_solos_one_track_alone_and_bypasses_an_insert() {
     let kick = h.state().engine.session().track_by_name("Kick").unwrap();
     assert!(kick.mixer.inserts[0].as_ref().is_some_and(|i| i.bypass));
 }
+
+#[test]
+fn the_plugin_window_copies_pastes_and_compares_its_settings() {
+    let mut h = harness(vec2(1440.0, 900.0));
+    run(&mut h, "window.plugin", json!({"track": "Keys", "slot": "instrument"}));
+    let before = cutoff(&h);
+    run(&mut h, "mix.insert_params", json!({"track": "Keys", "slot": "instrument", "params": {"cutoff": before * 0.5}}));
+    h.get_by_label("Compare").click();
+    h.run_steps(3);
+    assert_eq!(cutoff(&h), before);
+    h.get_by_label("Compare").click();
+    h.run_steps(3);
+    assert!(cutoff(&h) < before);
+}

@@ -203,6 +203,9 @@ pub(super) fn plugin_windows(app: &mut SoundApp, ctx: &egui::Context) {
                     }
                 }
             });
+            if crate::studio::on(app) {
+                crate::studio::plugin_bar::show(app, ui, tid, &slot_value(slot), info, &ins);
+            }
             if instrument && soundcraft_mix::is_third_party(&ins.plugin) {
                 // A hosted instrument keeps its sounds and settings in its own editor.
                 ui.label(
