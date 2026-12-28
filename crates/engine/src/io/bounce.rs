@@ -5,7 +5,9 @@
 use std::path::Path;
 use std::path::PathBuf;
 
-use soundcraft_model::{AutoParam, ChannelFormat, ClipId, Mixer};
+#[cfg(not(target_arch = "wasm32"))]
+use soundcraft_model::ChannelFormat;
+use soundcraft_model::{AutoParam, ClipId, Mixer};
 
 use super::import::{RenderFolder, add_rendered};
 use super::{AudioBuffer, Clip, Engine, EngineError, Range, Result, Samples, Session, TrackId, TrackKind};

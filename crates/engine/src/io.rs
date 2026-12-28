@@ -2534,6 +2534,7 @@ pub fn export_clips(e: &Engine, ids: &[soundcraft_model::ClipId], dir: &str, opt
 }
 
 /// How many backups a session file keeps.
+#[cfg(not(target_arch = "wasm32"))]
 const BACKUPS: usize = 10;
 
 /// The start of the names of `file`'s backups. They lie beside it, so its audio is found from them.

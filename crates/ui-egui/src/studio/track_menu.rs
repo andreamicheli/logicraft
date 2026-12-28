@@ -32,6 +32,12 @@ pub(super) fn extras(app: &mut SoundApp, ui: &mut Ui, track: TrackId) {
     });
     item(app, ui, "New Track with the Same Setup", "studio.duplicate_track", json!({}));
     item(app, ui, "Delete Unused Tracks", "studio.delete_unused_tracks", json!({}));
-    item(app, ui, "Create Stack", "track.move_to_new_folder", json!({"tracks": tracks}));
+    if ui.button(text("Create Stack")).clicked() {
+        // The stack dialog works on the selection.
+        if let Err(e) = app.run("edit.select", json!({"tracks": tracks})) {
+            app.ui.say(e);
+        }
+        run(app, ui, "studio.new_stack", json!({}));
+    }
     item(app, ui, "Bounce in Place...", "studio.bounce_in_place", json!({"tracks": tracks}));
 }
