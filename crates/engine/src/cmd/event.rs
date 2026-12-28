@@ -302,6 +302,7 @@ fn insert_time(e: &mut Engine, p: &Value) -> Result<Value> {
     let ids: Vec<_> = s.tracks.iter().map(|t| t.id).collect();
     add_time(s, &ids, r);
     add_time_to_song(s, r);
+    super::arrangement::inserted(s, r)?;
     move_tempo_and_meter(s, r.start, r.start, r.end).map_err(|err| bad("event.insert_time", err.to_string()))?;
     super::chord_song::inserted(s, r)?;
     Ok(json!({"inserted": r.len()}))
@@ -446,6 +447,7 @@ pub(super) fn cut_time(e: &mut Engine, p: &Value) -> Result<Value> {
     let ids: Vec<_> = s.tracks.iter().map(|t| t.id).collect();
     remove_time(s, &ids, r);
     move_song_start_with(s, r.start, r.end, -r.len());
+    super::arrangement::removed(s, r)?;
     s.markers.retain(|m| !r.contains(m.start));
     for m in &mut s.markers {
         if m.start >= r.end {

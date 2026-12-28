@@ -179,6 +179,26 @@ impl Edge {
     }
 }
 
+/// A dialog's question on its way to the next frame.
+#[derive(Clone, Debug)]
+pub(crate) struct Asked(std::sync::Arc<dyn std::any::Any + Send + Sync>);
+
+impl Asked {
+    pub(super) fn new(what: impl std::any::Any + Send + Sync) -> Self {
+        Self(std::sync::Arc::new(what))
+    }
+
+    pub(super) fn get<T: 'static>(&self) -> Option<&T> {
+        self.0.downcast_ref()
+    }
+}
+
+impl PartialEq for Asked {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 /// The Studio layout's own state, saved with the interface settings and read by `ui.get`.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -187,6 +207,9 @@ pub struct StudioState {
     pub inspector: bool,
     pub toolbar: bool,
     pub global_tracks: bool,
+    /// Global tracks left out of view, and the heights dragged.
+    pub global_hidden: Vec<String>,
+    pub global_heights: std::collections::BTreeMap<String, f32>,
     pub bottom: Option<Bottom>,
     pub right: Option<Right>,
     pub library_w: f32,
@@ -266,6 +289,15 @@ pub struct StudioState {
     /// Repeat Multiple was asked for.
     #[serde(skip)]
     pub(super) repeat_asked: bool,
+    /// New Tracks was asked for.
+    #[serde(skip)]
+    pub(super) new_tracks_asked: bool,
+    /// What Bounce in Place or Export as Loop was asked with, for the next frame.
+    #[serde(skip)]
+    pub(super) bounce_asked: Option<Asked>,
+    /// New from Template or Backups, asked for.
+    #[serde(skip)]
+    pub(super) project_asked: Option<Asked>,
     /// The height the focused track had before it was zoomed.
     #[serde(skip)]
     pub(super) unzoomed: Option<f32>,
@@ -284,6 +316,8 @@ impl Default for StudioState {
             inspector: true,
             toolbar: false,
             global_tracks: false,
+            global_hidden: Vec::new(),
+            global_heights: std::collections::BTreeMap::new(),
             bottom: None,
             right: None,
             library_w: 240.0,
@@ -318,6 +352,9 @@ impl Default for StudioState {
             typing: Default::default(),
             holding_solo: false,
             repeat_asked: false,
+            new_tracks_asked: false,
+            bounce_asked: None,
+            project_asked: None,
             unzoomed: None,
             picked: None,
             zooms: Vec::new(),
