@@ -165,7 +165,8 @@ pub(crate) struct RunArgs {
 
 /// Run a file of engine commands, one `ID JSON` per line
 ///
-/// Blank lines and lines starting with # are skipped. A failing line stops the script unless
+/// Blank lines and lines starting with # are skipped. `NAME = ID JSON` keeps the command's reply, and the JSON of a later
+/// line can use it: "$NAME.tracks.0" is the first track in it, "$last" the reply just before. A failing line stops the script unless
 /// --keep-going is given.
 #[derive(Args)]
 pub(crate) struct ScriptArgs {

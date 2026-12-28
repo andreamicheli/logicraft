@@ -3,6 +3,8 @@
 //! goes through exactly the same code as a click.
 //!
 //! Methods:
+//! - `engine.batch {calls: [{command, params, as}], one_undo_step, keep_going}`: several, a later one using earlier
+//!   replies (`soundcraft_engine::batch`)
 //! - `engine.execute {command, params}` (alias `command`): run any command programmatically (no dialogs)
 //! - `engine.commands {filter?}`, `engine.parity`, `session.inspect {detail?}`, `ui.inspect`
 //! - `ui.menu.list`, `ui.menu.invoke {path: "Track > New..." | id}` (menu-style: may open dialogs)
@@ -89,6 +91,14 @@ fn unrestricted_folders() -> Value {
 /// `ui.screenshot` writes its file after the frame, outside the request, so its path is checked
 /// here; the other methods' files go through the engine's checks while the request runs.
 fn agent_refuses(method: &str, p: &Value, scope: &AgentScope) -> Result<(), String> {
+    if method == "engine.batch" {
+        let calls = p.get("calls").and_then(Value::as_array).into_iter().flatten();
+        return calls.into_iter().try_for_each(|call| {
+            // As it is run.
+            let id = call.get("command").and_then(Value::as_str).unwrap_or("").trim();
+            agent_refuses("engine.execute", &json!({"command": id}), scope)
+        });
+    }
     let command = match method {
         "ui.set" => Some("ui.set".to_string()),
         "engine.execute" | "command" => p.get("command").or_else(|| p.get("id")).and_then(Value::as_str).map(str::to_string),
@@ -591,6 +601,20 @@ fn primary_with(ctx: &egui::Context, m: egui::Modifiers) -> egui::PointerButton 
     if ctx.os().is_mac() && m.ctrl && !m.alt && !m.command { egui::PointerButton::Secondary } else { egui::PointerButton::Primary }
 }
 
+/// What one of the window's own commands takes, where it is documented.
+pub(crate) fn window_params_doc(id: &str) -> Option<&'static str> {
+    crate::plugin_windows::params_doc(id).or_else(|| crate::look::params_doc(id)).or_else(|| crate::studio::commands::params_doc(id))
+}
+
+impl soundcraft_engine::batch::Host for SoundApp {
+    fn engine(&mut self) -> &mut soundcraft_engine::Engine {
+        &mut self.engine
+    }
+    fn run(&mut self, command: &str, params: &Value) -> Result<Value, String> {
+        SoundApp::run(self, command, params.clone())
+    }
+}
+
 /// List engine commands plus UI commands, applying the same case-insensitive id/label filter to both.
 fn command_list(app: &mut SoundApp, p: &Value) -> Value {
     let mut list = match app.engine.execute("engine.commands", p) {
@@ -603,10 +627,7 @@ fn command_list(app: &mut SoundApp, p: &Value) -> Value {
         |id: &str, label: &str| filter.as_deref().is_none_or(|f| id.to_ascii_lowercase().contains(f) || label.to_ascii_lowercase().contains(f));
     if let Some(arr) = list.as_array_mut() {
         for (id, label, path, sc) in crate::menus::UI_COMMANDS.iter().filter(|c| matches(c.0, c.1)) {
-            let params = crate::plugin_windows::params_doc(id)
-                .or_else(|| crate::look::params_doc(id))
-                .or_else(|| crate::studio::commands::params_doc(id))
-                .unwrap_or("{}");
+            let params = window_params_doc(id).unwrap_or("{}");
             arr.push(json!({"id": id, "label": label, "menu": path, "shortcut": sc, "enabled": true, "params": params}));
         }
     }
@@ -647,6 +668,10 @@ fn handle(app: &mut SoundApp, ctx: &egui::Context, req: &ControlRequest) -> Opti
                 Err(e) => err(e),
             }
         }
+        "engine.batch" => match soundcraft_engine::batch::run(app, p) {
+            Ok(v) => ok(v),
+            Err(e) => err(e),
+        },
         "engine.commands" => command_list(app, p),
         "engine.parity" => ok(crate::menus::parity()),
         "session.inspect" | "document.inspect" => {

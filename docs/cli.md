@@ -13,7 +13,7 @@ flags, values and defaults. This page does not repeat them.
 | `info` | Prints an audio file's format as JSON, or a `.scraft` session's summary |
 | `convert` | Converts an audio file: resample, change the bit depth, normalize |
 | `run` | Runs engine commands on a new, demo or saved session; can bounce, save and inspect |
-| `script` | Runs a file of engine commands, one `ID JSON` per line |
+| `script` | Runs a file of engine commands, one `ID JSON` per line; a later line can use an earlier reply ([below](#replies-in-scripts)) |
 | `commands` | Lists the engine commands; with `--json`, each one's details as `describe` prints them |
 | `describe` | Prints one engine command's details as JSON |
 | `app` | Calls a running app's control channel (see [the control protocol](control-protocol.md)) |
@@ -54,6 +54,21 @@ Synth to other tracks. The WAV contains the resulting session mix. With neither 
 `--bounce` renders from the start through the end of the session content. To leave time for synth
 release or effects to decay, add `--start 0 --end 12.5`, replacing `12.5` with an end time in seconds
 that extends far enough past the last note.
+
+
+### Replies in scripts
+
+`NAME = ID JSON` keeps the reply of a command. In the JSON of a later line, a text that is `$NAME` with the way to one of its
+values stands for that value; `$last` is the reply just before, also for `run --cmd`. Lists count from 0, or from the end with
+-1, and `$$` begins a text with a plain dollar.
+
+```text
+bass = track.new {"kind": "instrument", "name": "Bass"}
+midi.new_clip {"track": "$bass.tracks.0", "start": 0, "end": "5|1|000"}
+midi.note_add {"clip": "$last.clip", "pitch": 40, "start_ticks": 0}
+```
+
+A name that isn't there, or a value the reply doesn't have, fails the line and says what there is.
 
 ## Commands that need the open window
 

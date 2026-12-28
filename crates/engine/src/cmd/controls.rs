@@ -7,7 +7,7 @@
 
 use super::extension::{self, Scope};
 use super::mix::{PluginSlot, lookup_param};
-use super::{CommandSpec, bad, has_selection, param_id, tracks_required};
+use super::{CommandSpec, always, bad, has_selection, param_id, str_param, tracks_required};
 use crate::{Engine, Result, cmd};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -65,8 +65,8 @@ pub fn specs() -> Vec<CommandSpec> {
             "Get Quick Controls",
             [],
             None,
-            "{track?, at?: samples (show what the track's automation plays there)} — {track, custom, knobs: [{index, name, group, value: 0..1 or null, text, available, targets: [{slot, plugin, param, name, min, max, invert, available}]}]}",
-            has_selection,
+            "{track? | plugin?: a plugin's id | patch?: its name, for the knobs either gets without placing it on a track, at?: samples (show what the track's automation plays there)} — {track, custom, knobs: [{index, name, group, value: 0..1 or null, text, available, targets: [{slot, plugin, param, name, min, max, invert, available}]}]}",
+            always,
             get
         ),
         cmd!(
@@ -289,7 +289,19 @@ fn describe(t: &Track, index: usize, knob: &Knob, at: Option<i64>) -> Value {
 }
 
 fn get(e: &mut Engine, p: &Value) -> Result<Value> {
-    let t = track_of(e, "controls.get", p)?;
+    const CMD: &str = "controls.get";
+    let alone = match (str_param(p, "plugin"), str_param(p, "patch")) {
+        (Some(plugin), None) => Some(super::patch::try_plugin(CMD, plugin)?),
+        (None, Some(name)) => Some(super::patch::try_patch(e, CMD, name)?.0),
+        (Some(_), Some(_)) => return Err(bad(CMD, "give a `plugin` or a `patch`, not both")),
+        _ => None,
+    };
+    if let Some((mut e, track)) = alone {
+        let mut knobs = get(&mut e, &json!({"track": track}))?;
+        knobs["track"] = Value::Null;
+        return Ok(knobs);
+    }
+    let t = track_of(e, CMD, p)?;
     let (knobs, custom) = knobs_of(e, t)?;
     let track = e.session().track(t).ok_or_else(|| bad("controls.get", "no track"))?;
     let knobs: Vec<Value> = knobs.iter().enumerate().map(|(i, k)| describe(track, i, k, p.get("at").and_then(Value::as_i64))).collect();

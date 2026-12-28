@@ -6,9 +6,11 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 pub mod aaf;
+pub mod analyze;
 pub mod arrange;
 mod audition;
 pub mod autosave;
+pub mod batch;
 pub mod catalog;
 pub mod catalog_more;
 mod clip_effects;

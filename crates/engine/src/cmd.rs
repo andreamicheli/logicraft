@@ -20,6 +20,7 @@ mod clip;
 mod clip_list;
 mod clip_more;
 pub mod controls;
+pub mod describe;
 mod edit;
 mod edit_more;
 mod event;
@@ -262,6 +263,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(vst3::specs());
         v.extend(surround::specs());
         v.extend(plugin_params::specs());
+        v.extend(describe::specs());
         v.extend(plugin_presets::specs());
         v.extend(plugin_state::specs());
         v.extend(plugins::specs());

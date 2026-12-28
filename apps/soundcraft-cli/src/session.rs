@@ -2,6 +2,7 @@ use super::args::{CmdSpec, EngineArgs, RunArgs, ScriptArgs, TimeArg};
 use super::error::{CliError, unicode};
 use super::output::print_json;
 use serde_json::{Value, json};
+use soundcraft_engine::batch::Replies;
 use soundcraft_engine::{Engine, EngineError};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -156,12 +157,16 @@ pub(crate) fn run_cmds(args: &RunArgs, settings: Option<&Path>, out: &mut dyn Wr
 }
 
 fn each_cmd(e: &mut Engine, args: &RunArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), CliError> {
+    let mut replies = Replies::default();
     for CmdSpec { id, params } in &args.cmd {
         let before = e.messages_total();
-        let result = execute(e, id, params);
+        let result = replies.fill(params).map_err(|why| EngineError::BadParams(id.clone(), why)).and_then(|params| execute(e, id, &params));
         warn_messages(e, before, err);
         match result {
-            Ok(v) => outln!(out, "{id}: {v}"),
+            Ok(v) => {
+                replies.keep(None, &v);
+                outln!(out, "{id}: {v}");
+            }
             Err(source) => return Err(CliError::Command { id: id.clone(), source }),
         }
     }
@@ -185,18 +190,24 @@ fn each_line(e: &mut Engine, args: &ScriptArgs, text: &str, out: &mut dyn Write,
     let path = &args.file;
     let keep = args.keep_going;
     let mut failed = false;
+    let mut replies = Replies::default();
     for (n, line) in text.lines().enumerate() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
+        let (name, line) = Replies::naming(line);
         let (id, p) = line.split_once(char::is_whitespace).unwrap_or((line, "{}"));
         let params = serde_json::from_str::<Value>(p.trim()).map_err(|source| CliError::ScriptJson { path: path.clone(), line: n + 1, source })?;
         let before = e.messages_total();
-        let result = execute(e, id, &params);
+        let filled = name.map_or(Ok(()), Replies::check_name).and_then(|()| replies.fill(&params));
+        let result = filled.map_err(|why| EngineError::BadParams(id.to_owned(), why)).and_then(|params| execute(e, id, &params));
         warn_messages(e, before, err);
         match result {
-            Ok(v) => outln!(out, "{id}: {v}"),
+            Ok(v) => {
+                replies.keep(name, &v);
+                outln!(out, "{id}: {v}");
+            }
             Err(source) => {
                 let failure = CliError::ScriptLine { path: path.clone(), line: n + 1, id: id.to_owned(), source };
                 if !keep {

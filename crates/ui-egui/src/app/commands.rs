@@ -446,6 +446,9 @@ impl SoundApp {
         if !releasing_audition && let Some(result) = bounce::publication_command(self, id) {
             return result;
         }
+        if let Some(doc) = crate::control::window_params_doc(id) {
+            soundcraft_engine::cmd::check_params_against(id, doc, &params).map_err(|e| e.to_string())?;
+        }
         self.add_timeline_width(id, &mut params);
         if matches!(id, "session.new" | "session.open" | "session.close" | "session.revert" | "session.recovery.open")
             && bounce::refuses_session_switch(self)

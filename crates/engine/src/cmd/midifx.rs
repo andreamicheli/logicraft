@@ -182,6 +182,11 @@ fn patch(cmd: &str, ty: &FxType, p: &Value, into: &mut Map<String, Value>) -> Re
     Ok(())
 }
 
+/// The kinds of effect on `t` that aren't bypassed, in order.
+pub(super) fn types_on(t: &soundcraft_model::Track) -> Vec<String> {
+    read_midi_fx(&t.extensions).into_iter().filter(|fx| !fx.bypass).map(|fx| fx.kind).collect()
+}
+
 fn reply(s: &Session, t: TrackId) -> Value {
     let effects = chain(s, t).into_iter().map(|fx| {
         let ty = midi_fx_type(&fx.kind);

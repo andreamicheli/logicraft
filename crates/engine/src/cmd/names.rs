@@ -16,13 +16,17 @@ pub(crate) fn resolved<'a>(e: &Engine, cmd: &str, params: &'a Value) -> Result<C
         _ => false,
     };
     let keys: Vec<&str> = ["clip", "clips", "cell", "cells"].into_iter().filter(|k| named(k)).collect();
-    let launches = params.get("launches").and_then(Value::as_array).is_some_and(|l| l.iter().any(|x| x.get("cell").is_some_and(Value::is_string)));
-    if keys.is_empty() && !launches {
+    let listed = [("launches", "cell"), ("takes", "clip")].map(|(list, key)| {
+        (list, key, params.get(list).and_then(Value::as_array).is_some_and(|l| l.iter().any(|x| x.get(key).is_some_and(Value::is_string))))
+    });
+    if keys.is_empty() && !listed.iter().any(|(_, _, named)| *named) {
         return Ok(Cow::Borrowed(params));
     }
     let mut out = params.clone();
-    for v in out.get_mut("launches").and_then(Value::as_array_mut).into_iter().flatten().filter_map(|x| x.get_mut("cell")) {
-        find(e, cmd, v, true)?;
+    for (list, key, _) in listed.iter().filter(|(_, _, named)| *named) {
+        for v in out.get_mut(*list).and_then(Value::as_array_mut).into_iter().flatten().filter_map(|x| x.get_mut(*key)) {
+            find(e, cmd, v, *key == "cell")?;
+        }
     }
     for key in keys {
         let cells = key.starts_with("cell");

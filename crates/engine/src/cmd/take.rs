@@ -8,6 +8,8 @@ use serde_json::{Value, json};
 use soundcraft_model::{Clip, ClipContent, ClipId, TrackId};
 use soundcraft_time::{Range, Samples};
 
+mod add;
+
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         cmd!(query "take.get", "Get Take Folders", [], None, "{clip? | track?} → {folders: [{track, clip, folder, name, start, end, takes, comp, comps}]}", always, get),
@@ -44,6 +46,15 @@ pub fn specs() -> Vec<CommandSpec> {
             flatten_merge
         ),
         cmd!("take.unpack", "Unpack Takes to New Tracks", [], None, "{clip} → {tracks}", always, unpack),
+        cmd!(
+            "take.add",
+            "Add Takes",
+            [],
+            None,
+            "{takes: [{clip?: a region's id or name | path?: an audio or MIDI file, name?}], track?: default the first region's, at?: position, default the first region's, keep?: false (true leaves the regions where they are too)} — each becomes a take that starts at `at`: in the take folder there, or in a new one with what the track has there as its first take. The last plays until comp.set chooses → the folder as in take.get",
+            always,
+            add::add
+        ),
         cmd!(
             "take.pack",
             "Pack Into Take Folder",

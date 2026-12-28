@@ -1,11 +1,11 @@
 //! Read-only plugin parameter metadata for agents (`mix.plugin_params`).
 use super::mix::{PluginSlot, plugin_slot_index, track_plugin_slot};
-use super::{CommandSpec, bad, has_selection};
+use super::{CommandSpec, always, bad, str_param};
 
 use crate::{Engine, LivePlugins, Result, cmd};
 use serde_json::{Value, json};
 use soundcraft_dsp::{ParamInfo, Plugin, PluginInfo, Unit};
-use soundcraft_model::Insert;
+use soundcraft_model::{Insert, TrackId};
 
 const CMD: &str = "mix.plugin_params";
 const DEFAULT_LIMIT: usize = 200;
@@ -17,8 +17,8 @@ pub fn specs() -> Vec<CommandSpec> {
         "List Plugin Parameters",
         [],
         None,
-        "{track?, slot: 0..9 | a..j | \"instrument\", filter?: string (max 200 characters), offset?: 0, limit?: 200 (1..1000), probe?: false} → {plugin, name, total, offset, limit, has_more, next_offset (null on the last page), params: [{id, name, min, max, default, unit, taper, steps, values, value, value_source, display, display_min?, display_max?}], warnings?}. Filter is a Unicode-lowercase substring of id or name; total is the filtered count before pagination. Unit is None|Db|Hz|Ms|Percent|Ratio|Semitones|Cents|Seconds|Toggle|Choice; taper is Linear|Log|Curve (the plug-in's own). Toggle/Choice value is a numeric index into values; Toggle values are always [\"Off\",\"On\"] (host-provided toggle strings are not yet read), and continuous values is []. Non-finite min/max/default/value is null. Without probe, value/value_source come from the session map or default; display uses SoundCraft formatting for built-ins and is null for hosted plugins. With probe, a parameter stored in the session is authoritative: value is that stored value and value_source is \"session\", because the live instance only receives the new value on the next UI frame or audio block. Its display is the plugin's own text for that stored value — the live instance's value_text when the app has the same plugin loaded in the slot (no temporary instance is created), otherwise a temporary instance's value_text, otherwise SoundCraft formatting. A parameter that is not stored is read from that same instance with value_source \"plugin\". display_min and display_max are the plugin's text at the endpoints. Probing is read-only with no session side effects. A temporary instance of a large hosted instrument can take seconds; the live instance does not. The desktop app loads no temporary instance of a hosted plugin: until the plugin runs in its slot, a probe there answers as without probe, and warnings says so.",
-        has_selection,
+        "{track?, slot: 0..9 | a..j | \"instrument\" | plugin?: its id (plugins.list), for what a plugin has without placing it on a track; values are then its defaults, filter?: string (max 200 characters), offset?: 0, limit?: 200 (1..1000), probe?: false} → {plugin, name, total, offset, limit, has_more, next_offset (null on the last page), params: [{id, name, min, max, default, unit, taper, steps, values, value, value_source, display, display_min?, display_max?}], warnings?}. Filter is a Unicode-lowercase substring of id or name; total is the filtered count before pagination. Unit is None|Db|Hz|Ms|Percent|Ratio|Semitones|Cents|Seconds|Toggle|Choice; taper is Linear|Log|Curve (the plug-in's own). Toggle/Choice value is a numeric index into values; Toggle values are always [\"Off\",\"On\"] (host-provided toggle strings are not yet read), and continuous values is []. Non-finite min/max/default/value is null. Without probe, value/value_source come from the session map or default; display uses SoundCraft formatting for built-ins and is null for hosted plugins. With probe, a parameter stored in the session is authoritative: value is that stored value and value_source is \"session\", because the live instance only receives the new value on the next UI frame or audio block. Its display is the plugin's own text for that stored value — the live instance's value_text when the app has the same plugin loaded in the slot (no temporary instance is created), otherwise a temporary instance's value_text, otherwise SoundCraft formatting. A parameter that is not stored is read from that same instance with value_source \"plugin\". display_min and display_max are the plugin's text at the endpoints. Probing is read-only with no session side effects. A temporary instance of a large hosted instrument can take seconds; the live instance does not. The desktop app loads no temporary instance of a hosted plugin: until the plugin runs in its slot, a probe there answers as without probe, and warnings says so.",
+        always,
         plugin_params
     )]
 }
@@ -126,6 +126,11 @@ fn parameter_json(param: &ParamInfo, insert: &Insert, hosted: bool, mut probe: O
     result
 }
 
+/// All parameters of `insert`, as [`plugin_params`] lists them.
+pub(super) fn all_of(insert: &Insert) -> Option<Value> {
+    super::clap::plugin_info(&insert.plugin).map(|info| response(info, insert, None, 0, MAX_LIMIT, None))
+}
+
 fn response(info: &PluginInfo, insert: &Insert, filter: Option<&str>, offset: usize, limit: usize, probe: Option<&mut dyn Probe>) -> Value {
     let matching: Vec<_> = info.params.iter().filter(|param| filter.is_none_or(|needle| matches_filter(param, needle))).collect();
     let total = matching.len();
@@ -156,8 +161,14 @@ fn page_has_params(info: &PluginInfo, filter: Option<&str>, offset: usize) -> bo
 }
 
 fn plugin_params(e: &mut Engine, p: &Value) -> Result<Value> {
+    if let Some(id) = str_param(p, "plugin") {
+        if p.get("track").or_else(|| p.get("slot")).is_some_and(|v| !v.is_null()) {
+            return Err(bad(CMD, "give a `plugin`, or a `track` and `slot`, not both"));
+        }
+        super::clap::plugin_info(id).ok_or_else(|| bad(CMD, super::names::unknown_plugin(id)))?;
+        return listed(e, p, None, &Insert::new(id));
+    }
     let (track, slot) = track_plugin_slot(e, p, CMD)?;
-    let index = plugin_slot_index(slot);
     let insert = {
         let tr = e.session().track(track).ok_or_else(|| bad(CMD, "no track"))?;
         match slot {
@@ -165,6 +176,11 @@ fn plugin_params(e: &mut Engine, p: &Value) -> Result<Value> {
             PluginSlot::Instrument => tr.instrument.clone().ok_or_else(|| bad(CMD, "the track has no instrument")),
         }?
     };
+    listed(e, p, Some((track, plugin_slot_index(slot))), &insert)
+}
+
+/// The parameters of `insert`, which is in the slot `at` or in none.
+fn listed(e: &mut Engine, p: &Value, at: Option<(TrackId, usize)>, insert: &Insert) -> Result<Value> {
     let filter = match p.get("filter") {
         None => None,
         Some(value) => {
@@ -187,16 +203,17 @@ fn plugin_params(e: &mut Engine, p: &Value) -> Result<Value> {
     // not stored. A stored parameter keeps the session value. An absent live value is not a reason
     // to create a temporary instance.
     if probe
+        && let Some((track, index)) = at
         && let Some(live) = e.live_plugins_mut()
         && live.plugin_id(track, index).as_deref() == Some(insert.plugin.as_str())
     {
         let mut source = LiveProbe { live, at: crate::LiveSlot { track, slot: index, plugin: &insert.plugin } };
-        return Ok(response(info, &insert, filter.as_deref(), offset, limit, Some(&mut source)));
+        return Ok(response(info, insert, filter.as_deref(), offset, limit, Some(&mut source)));
     }
     let wants_instance = probe && page_has_params(info, filter.as_deref(), offset);
     // The desktop app loads no hosted plugin here: a large one would stall the window.
     if wants_instance && soundcraft_mix::is_third_party(&insert.plugin) && !e.plugin_sources().temporary {
-        let mut reply = response(info, &insert, filter.as_deref(), offset, limit, None);
+        let mut reply = response(info, insert, filter.as_deref(), offset, limit, None);
         reply["warnings"] = json!([format!(
             "not probed: `{}` is not running in this slot yet, and the app does not load a plugin just to read its parameters; these are the session's values and the defaults. Probe again once it runs",
             insert.plugin
@@ -218,9 +235,9 @@ fn plugin_params(e: &mut Engine, p: &Value) -> Result<Value> {
     match instance.as_mut() {
         Some(instance) => {
             let mut source = PluginProbe(&mut *instance.plugin);
-            Ok(response(info, &insert, filter.as_deref(), offset, limit, Some(&mut source)))
+            Ok(response(info, insert, filter.as_deref(), offset, limit, Some(&mut source)))
         }
-        None => Ok(response(info, &insert, filter.as_deref(), offset, limit, None)),
+        None => Ok(response(info, insert, filter.as_deref(), offset, limit, None)),
     }
 }
 
@@ -574,5 +591,26 @@ mod tests {
         let past_end = response(&info, &insert, None, 10_000, DEFAULT_LIMIT, None);
         assert_eq!(past_end["has_more"], false);
         assert!(listed_params(&past_end).is_empty());
+    }
+
+    /// What a plugin has is known before it is placed, and nothing is placed to know it.
+    #[test]
+    fn a_plugin_and_a_patch_are_listed_without_a_track() {
+        let mut e = Engine::default();
+        let before = e.session_arc();
+        let alone = e.execute(CMD, &json!({"plugin": "eq_7band"})).unwrap();
+        let knobs = e.execute("controls.get", &json!({"plugin": "eq_7band"})).unwrap();
+        let patch = e.execute("patch.params", &json!({"name": "Arp Runner"})).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&before, &e.session_arc()));
+        assert!(!knobs["knobs"].as_array().unwrap().is_empty());
+        assert!(!patch["midi_effects"].as_array().unwrap().is_empty());
+        assert!(listed_params(&patch["instrument"]).iter().any(|x| x["value"] != x["default"]), "the patch's own values are shown");
+        assert_eq!(patch["notes"], json!([]));
+        let track = insert_eq(&mut e);
+        let placed = e.execute(CMD, &json!({"track": track, "slot": 0})).unwrap();
+        let values = |all: &Value| listed_params(all).iter().map(|x| (x["id"].clone(), x["value"].clone())).collect::<Vec<_>>();
+        assert!(values(&alone) == values(&placed), "as on a track");
+        assert!(e.execute(CMD, &json!({"plugin": "eq_7bnad"})).unwrap_err().to_string().contains("eq_7band"));
+        assert!(e.execute(CMD, &json!({"plugin": "eq_7band", "track": track})).is_err());
     }
 }

@@ -375,7 +375,12 @@ fn cell_new(e: &mut Engine, p: &Value) -> Result<Value> {
 }
 
 /// The region that `make` puts on a track of its own, which goes again. Without `kind`, `make` adds that track.
-fn aside(e: &mut Engine, make: impl FnOnce(&mut Engine, Option<TrackId>) -> Result<Value>, kind: Option<TrackKind>, name: &str) -> Result<Clip> {
+pub(super) fn aside(
+    e: &mut Engine,
+    make: impl FnOnce(&mut Engine, Option<TrackId>) -> Result<Value>,
+    kind: Option<TrackKind>,
+    name: &str,
+) -> Result<Clip> {
     let edit = e.session().edit.clone();
     let track = kind.map(|kind| e.session_mut().add_track(kind, ChannelFormat::Stereo, None));
     let made = make(e, track)?;

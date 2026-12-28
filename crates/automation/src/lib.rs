@@ -88,6 +88,7 @@ impl Headless {
                 self.engine.transport_requests.clear();
                 r
             }
+            "engine.batch" => soundcraft_engine::batch::run(self, &params),
             "engine.commands" => self.engine.execute("engine.commands", &params).map_err(|e| e.to_string()),
             "engine.parity" => Ok(soundcraft_engine::catalog::parity_json()),
             "session.inspect" | "document.inspect" => {
@@ -98,6 +99,15 @@ impl Headless {
             m if m.starts_with("ui.") => Err(format!("`{m}` {}", if self.no_window { NO_WINDOW } else { NEEDS_APP })),
             other => Err(format!("unknown method `{other}`")),
         }
+    }
+}
+
+impl soundcraft_engine::batch::Host for Headless {
+    fn engine(&mut self) -> &mut Engine {
+        &mut self.engine
+    }
+    fn run(&mut self, command: &str, params: &Value) -> Result<Value, String> {
+        self.answer("engine.execute", json!({"command": command, "params": params}))
     }
 }
 

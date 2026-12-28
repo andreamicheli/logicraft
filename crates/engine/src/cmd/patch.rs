@@ -113,6 +113,15 @@ pub fn specs() -> Vec<CommandSpec> {
             serde_json::to_value(find(e, "patch.get", name)?.0).map_err(|err| bad("patch.get", err.to_string()))
         }),
         cmd!(
+            query "patch.params",
+            "List Patch Settings",
+            [],
+            None,
+            "{name} — all that a patch sets, without loading it → {name, category, kind, instrument: null or a plugin's parameters as in mix.plugin_params, with the patch's values, midi_effects: as in midifx.get, inserts: [{slot, bypass, ..those of the plugin}], sends: [{bus, level_db, pan, pre_fader}], knobs: as in controls.get, notes: what is not available here}",
+            always,
+            params
+        ),
+        cmd!(
             "patch.load",
             "Load Patch",
             [],
@@ -208,6 +217,64 @@ fn target(e: &Engine, cmd: &str, p: &Value) -> Result<Option<TrackId>> {
         Some(t) => Ok(Some(t)),
         None => Ok(e.session().edit.selected_tracks.first().copied().filter(|t| e.session().track(*t).is_some())),
     }
+}
+
+/// A session of its own with one track that has the plugin `id`, the instrument or in the first slot.
+pub(super) fn try_plugin(cmd: &str, id: &str) -> Result<(Engine, TrackId)> {
+    let info = super::clap::plugin_info(id).ok_or_else(|| bad(cmd, super::names::unknown_plugin(id)))?;
+    let mut s = Session::default();
+    let kind = if info.is_instrument { TrackKind::Instrument } else { TrackKind::Audio };
+    let track = s.add_track(kind, ChannelFormat::Stereo, None);
+    if let Some(t) = s.track_mut(track) {
+        if info.is_instrument {
+            t.instrument = Some(Insert::new(id));
+        } else if let Some(slot) = t.mixer.inserts.first_mut() {
+            *slot = Some(Insert::new(id));
+        }
+    }
+    Ok((Engine::new(s), track))
+}
+
+/// A session of its own with one track that has the patch `name`, the patch and what of it is not available.
+pub(super) fn try_patch(e: &Engine, cmd: &str, name: &str) -> Result<((Engine, TrackId), Patch, Vec<String>)> {
+    let (patch, _) = find(e, cmd, name)?;
+    let mut s = Session::default();
+    let kind = match patch.kind {
+        PatchKind::Instrument => TrackKind::Instrument,
+        PatchKind::Audio => TrackKind::Audio,
+        PatchKind::Aux => TrackKind::Aux,
+    };
+    let track = s.add_track(kind, ChannelFormat::Stereo, None);
+    let mut tried = Engine::new(s);
+    let mut notes = Vec::new();
+    apply(&mut tried, track, &patch, &mut notes)?;
+    Ok(((tried, track), patch, notes))
+}
+
+fn params(e: &mut Engine, p: &Value) -> Result<Value> {
+    const CMD: &str = "patch.params";
+    let ((mut tried, track), patch, notes) = try_patch(e, CMD, name_of(p, CMD)?)?;
+    let knobs = tried.execute("controls.get", &json!({"track": track}))?;
+    let effects = tried.execute("midifx.get", &json!({"track": track}))?;
+    let t = tried.session().track(track).ok_or_else(|| bad(CMD, "no track"))?;
+    let inserts = t.mixer.inserts.iter().enumerate().filter_map(|(slot, x)| {
+        let x = x.as_ref()?;
+        let mut all = super::plugin_params::all_of(x)?;
+        (all["slot"], all["bypass"]) = (json!(slot), json!(x.bypass));
+        Some(all)
+    });
+    let sends = patch.sends.iter().map(|x| json!({"bus": x.bus, "level_db": x.level_db, "pan": x.pan, "pre_fader": x.pre_fader}));
+    Ok(json!({
+        "name": patch.name,
+        "category": patch.category,
+        "kind": patch.kind,
+        "instrument": t.instrument.as_ref().and_then(super::plugin_params::all_of),
+        "midi_effects": effects["effects"],
+        "inserts": inserts.collect::<Vec<_>>(),
+        "sends": sends.collect::<Vec<_>>(),
+        "knobs": knobs["knobs"],
+        "notes": notes,
+    }))
 }
 
 fn load(e: &mut Engine, p: &Value) -> Result<Value> {
