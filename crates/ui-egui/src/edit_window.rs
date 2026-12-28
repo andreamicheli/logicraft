@@ -39,7 +39,7 @@ use clips::{
     ClipCut, PILL_BG, PILL_HEIGHT, PILL_INSET, PILL_MIN_WIDTH, PILL_PAD, clip_cut, clip_cut_in, clip_cuts, clip_marks, marks_pill_left,
     name_pill_width,
 };
-pub(crate) use clips::{draw_clip_labels, fade_curve_points};
+pub(crate) use clips::{draw_clip_labels, draw_loose, fade_curve_points};
 pub use drag::ClipDrag;
 #[cfg(test)]
 use drag::fade_drag_range;

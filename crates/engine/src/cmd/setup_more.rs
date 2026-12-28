@@ -950,6 +950,8 @@ fn import_session_data(e: &mut Engine, p: &Value) -> Result<Value> {
                 }
                 effects.give(s, c.id);
                 crate::warp::renumber(c, |id| map.get(&id.0).copied());
+                // The takes of a folder stay with the session they were recorded in.
+                c.extensions.remove(crate::takes::PART_KEY);
                 if let ClipContent::Audio { source, .. } = &mut c.content
                     && let Some(n) = map.get(&source.0)
                 {

@@ -559,7 +559,7 @@ fn keep_used_media(s: &mut Session) {
     // A warped clip plays a rendered file and goes back to the one it was rendered from.
     let unwarped = s.all_clips().filter_map(|c| super::clip::warp_original(s, c.id)).map(|orig| orig.source);
     let played = s.all_clips().flat_map(crate::warp::sources).chain(s.tracks.iter().flat_map(crate::plugin_sources));
-    let audio: BTreeSet<_> = played.chain(unwarped).collect();
+    let audio: BTreeSet<_> = played.chain(unwarped).chain(crate::takes::sources(s)).collect();
     for src in s.sources.iter().filter(|src| !audio.contains(&src.id)) {
         // Not `remove`: that hands the audio back, and reads a recording played from disk whole for it.
         s.pool.discard(src.id);

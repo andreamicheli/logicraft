@@ -13,6 +13,7 @@ pub(crate) mod commands;
 mod control_bar;
 mod controls;
 pub(crate) mod cycle;
+pub(crate) mod drop_choice;
 mod editors;
 pub(crate) mod gestures;
 mod icons;
@@ -35,6 +36,7 @@ pub(crate) mod tools;
 pub(crate) mod track_header;
 pub(crate) use piano_roll::take_key as piano_roll_take_key;
 mod strip;
+pub(crate) mod takes;
 mod track_icons;
 mod track_inspector;
 mod value;
@@ -66,6 +68,8 @@ pub(crate) fn on(app: &SoundApp) -> bool {
 
 /// Keep the parts of the interface state the layouts share in step, before a frame's keys and widgets.
 pub(crate) fn follow(app: &mut SoundApp) {
+    // Recording over a region in this layout stacks takes in a folder.
+    app.engine.prefers_take_folders = on(app);
     if !on(app) {
         return;
     }

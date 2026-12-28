@@ -143,6 +143,9 @@ fn warped(s: &Session, cmd: &str, id: ClipId) -> Result<(Clip, WarpClip)> {
     if !c.is_audio() {
         return Err(bad(cmd, format!("“{}” is not an audio region", c.name)));
     }
+    if warp::in_folder(c) {
+        return Err(bad(cmd, warp::why_not_in_folder(c)));
+    }
     if s.track(t).and_then(warp::algorithm).is_none() {
         return Err(bad(cmd, format!("Warp is off for the track of “{}”; `warp.track` turns it on", c.name)));
     }
@@ -169,6 +172,9 @@ fn region(e: &mut Engine, p: &Value) -> Result<Value> {
     let mut all = Vec::new();
     for id in ids {
         let (t, c) = s.find_clip(id).ok_or_else(|| bad(REGION, format!("no clip {} on a playlist shown", id.0)))?;
+        if warp::in_folder(c) {
+            return Err(bad(REGION, warp::why_not_in_folder(c)));
+        }
         let w = WarpClip::of(s, c).filter(|_| s.track(t).and_then(warp::algorithm).is_some());
         all.push((id, w.ok_or_else(|| bad(REGION, format!("“{}” is not an audio region on a track with Warp on", c.name)))?));
     }

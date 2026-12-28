@@ -117,7 +117,7 @@ pub(super) fn follows(s: &Session, clip: &Clip) -> bool {
 }
 
 fn on_track(s: &Session, clip: &Clip) -> bool {
-    clip.is_audio() && s.find_clip(clip.id).and_then(|(t, _)| s.track(t)).is_some_and(|t| warp::algorithm(t).is_some())
+    clip.is_audio() && !warp::in_folder(clip) && s.find_clip(clip.id).and_then(|(t, _)| s.track(t)).is_some_and(|t| warp::algorithm(t).is_some())
 }
 
 /// The inspector's Warp row for those of `clips` that are on tracks with Warp on.

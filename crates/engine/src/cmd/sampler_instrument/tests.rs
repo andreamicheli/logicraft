@@ -169,6 +169,14 @@ fn a_sample_that_follows_the_tempo_keeps_its_slices_and_its_pitch() {
     assert_eq!(e.session().sources.len(), files + 1);
     e.undo();
     assert_eq!(get(&mut e)["sample"], slow["sample"]);
+    // A preset holds the sample as it was loaded, and how it follows.
+    let preset = d.join("loop.json").to_string_lossy().into_owned();
+    e.execute("track.save_preset", &json!({"path": preset, "track": t})).unwrap();
+    let other = id(&e.execute("sampler.create_track", &json!({})).unwrap(), "track");
+    e.execute("track.load_preset", &json!({"path": preset, "tracks": [other]})).unwrap();
+    let copy = e.execute("sampler.get", &json!({"track": other})).unwrap();
+    assert_eq!((&copy["follow_tempo"]["bpm"], &copy["sample"]["frames"]), (&json!(120.0), &slow["sample"]["frames"]));
+    e.execute("track.delete", &json!({"tracks": [other]})).unwrap();
     e.execute("sampler.follow_tempo", &json!({"track": t, "on": false})).unwrap();
     assert_eq!((get(&mut e)["sample"]["source"].clone(), e.session().sources.len()), (made["source"].clone(), files));
 
@@ -178,4 +186,51 @@ fn a_sample_that_follows_the_tempo_keeps_its_slices_and_its_pitch() {
     let now = get(&mut e);
     assert_eq!((&now["sample"]["source"], &now["follow_tempo"], e.session().sources.len()), (&new["source"], &Value::Null, files));
     let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_track_preset_keeps_the_sampler_zones_and_slices() {
+    let d = dir("preset");
+    let file = d.join("loop.wav");
+    wav(&file, hits());
+    let mut e = Engine::default();
+    let t = id(&e.execute("sampler.create_track", &json!({"path": file.to_string_lossy()})).unwrap(), "track");
+    e.execute("sampler.add_zone", &json!({"track": t, "path": file.to_string_lossy(), "root": 40, "key_low": 36, "key_high": 47})).unwrap();
+    e.execute("sampler.slice", &json!({"track": t, "by": "transients"})).unwrap();
+    let want = e.execute("sampler.get", &json!({"track": t})).unwrap();
+    let preset = d.join("kit.json").to_string_lossy().into_owned();
+    let saved = e.execute("track.save_preset", &json!({"path": preset, "track": t})).unwrap();
+    assert!(saved.get("warning").is_none(), "{saved}");
+    let other = id(&e.execute("sampler.create_track", &json!({})).unwrap(), "track");
+    e.execute("track.load_preset", &json!({"path": preset, "tracks": [other]})).unwrap();
+    let got = e.execute("sampler.get", &json!({"track": other})).unwrap();
+    // The same audio may be in the session twice; the zone may come back on either copy.
+    let zones = |v: &Value| {
+        let mut zones = v["zones"].as_array().unwrap().clone();
+        zones.iter_mut().for_each(|z| z["source"] = Value::Null);
+        (zones, v["slices"].clone())
+    };
+    assert_eq!(zones(&got), zones(&want));
+    assert!(got["zones"][0]["source"].as_u64().is_some());
+}
+
+#[test]
+fn several_files_make_one_track_with_a_key_each() {
+    let d = dir("kit");
+    let paths: Vec<String> = ["a", "b"]
+        .iter()
+        .enumerate()
+        .map(|(i, n)| {
+            let file = d.join(format!("{n}.wav"));
+            wav(&file, tone(220.0 * (i + 1) as f32, 4_800));
+            file.to_string_lossy().into_owned()
+        })
+        .collect();
+    let mut e = Engine::default();
+    let t = id(&e.execute("sampler.create_track", &json!({"paths": paths})).unwrap(), "track");
+    let zones = e.execute("sampler.get", &json!({"track": t})).unwrap()["zones"].clone();
+    let keys: Vec<u64> = zones.as_array().unwrap().iter().map(|z| z["root"].as_u64().unwrap()).collect();
+    assert_eq!(keys, [36, 37]);
+    e.undo();
+    assert!(e.session().tracks.is_empty(), "one step");
 }

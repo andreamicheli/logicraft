@@ -111,8 +111,11 @@ impl WarpClip {
         }
     }
 
-    /// What clip `c` of `s` remembers, unless its audio was replaced since or the source is gone.
+    /// What clip `c` of `s` remembers, unless its audio was replaced since or the source is gone, or it [`in_folder`].
     pub fn of(s: &Session, c: &Clip) -> Option<WarpClip> {
+        if in_folder(c) {
+            return None;
+        }
         let w = Self::read(c)?;
         let ClipContent::Audio { source, .. } = c.content else { return None };
         let own = source.0 == w.source || w.render.as_ref().is_some_and(|r| r.source == source.0);
@@ -128,7 +131,7 @@ impl WarpClip {
     fn new(s: &Session, c: &Clip, clock: &Clock) -> Option<WarpClip> {
         let ClipContent::Audio { source, offset } = c.content else { return None };
         let frames = s.source(source)?.frames;
-        if frames < 2 || (c.stretch - 1.0).abs() > 1e-9 {
+        if in_folder(c) || frames < 2 || (c.stretch - 1.0).abs() > 1e-9 {
             return None;
         }
         // Where the file's first sample is, and the song's ticks from there.
@@ -254,6 +257,16 @@ impl Ticks {
     fn turns(&self) -> impl Iterator<Item = f64> + '_ {
         self.base.pins().iter().map(|p| p.src).chain(self.warp.pins().iter().map(|p| self.base.src_at(p.src)))
     }
+}
+
+/// Whether `c` is a part of a take folder. Its place is that of the takes, which play at the speed they were recorded
+/// with, so Warp and Tune leave it alone until the folder is flattened.
+pub fn in_folder(c: &Clip) -> bool {
+    c.extensions.contains_key(crate::takes::PART_KEY)
+}
+
+pub(crate) fn why_not_in_folder(c: &Clip) -> String {
+    format!("“{}” is part of a take folder; flatten the folder to use Warp or Tune on it", c.name)
 }
 
 /// The files a clip needs: the one it plays and, when that was rendered, the one it was rendered from.

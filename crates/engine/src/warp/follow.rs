@@ -95,6 +95,9 @@ impl Edit {
                     if !c.is_audio() || now.is_none() && !c.extensions.contains_key(KEY) {
                         continue;
                     }
+                    if super::in_folder(c) {
+                        continue;
+                    }
                     // The repeats of a loop are made anew from the region that loops.
                     if crate::live_loop::repeats(c).is_some_and(|id| ids.contains(&id)) {
                         continue;
@@ -292,6 +295,9 @@ fn forget_unused(before: &Session, doc: &mut Arc<Session>) {
     let gone: Vec<SourceId> = made(before).into_iter().filter(|id| !used.contains(id) && doc.source(*id).is_some()).collect();
     let stray = doc.extensions.get(TRANSIENTS_KEY).and_then(|v| v.as_object()).into_iter().flatten();
     let stray: Vec<u64> = stray.filter_map(|(k, _)| k.parse().ok()).filter(|id| doc.source(SourceId(*id)).is_none()).collect();
+    // A take that isn't in the comp plays it, too.
+    let takes = if gone.is_empty() { BTreeSet::new() } else { crate::takes::sources(doc) };
+    let gone: Vec<SourceId> = gone.into_iter().filter(|id| !takes.contains(id)).collect();
     if gone.is_empty() && stray.is_empty() {
         return;
     }

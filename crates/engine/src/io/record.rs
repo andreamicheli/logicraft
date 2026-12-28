@@ -391,6 +391,7 @@ fn add_recording_in(
     let mut kept_for_offset = Vec::new();
     let mut unread = Vec::new();
     let mut retry = Vec::new();
+    let fold = crate::takes::audio_folders(e);
     for (tid, paths) in tracks {
         let mut files = Vec::new();
         let count = paths.len();
@@ -454,7 +455,7 @@ fn add_recording_in(
         let unshifted = shift.saturating_add(record_offset);
         let kept_without_offset = record_offset != 0 && held > 0 && !kept_spans(start, unshifted, held, pass, punch).is_empty();
         let kept_without_offset = kept_without_offset && all_read && e.session().track(tid).is_some();
-        let (clips, skipped, placing) = place_take(e.session_mut(), tid, files, start, shift, pass, punch, stream);
+        let (clips, skipped, placing) = place_take_as(e.session_mut(), tid, files, start, shift, (pass, punch), (stream, fold));
         let failed = !problems.is_empty() || !placing.is_empty();
         if managed && failed && linked && !deleted && (pass.is_none() || clips.is_empty()) {
             retry.push(tid);
@@ -608,10 +609,8 @@ fn measure_take_file(path: &Path, hz: u32) -> Result<TakeFile, EngineError> {
     Ok(TakeFile { path: path.to_path_buf(), len, unsaved: resampled, audio: None, name: take_name(path), link: None, placed: false })
 }
 
-/// Place one track's take, from its files in order, as [`add_recording_in`] says. A file that
-/// holds a kept span and isn't loaded yet is loaded now; one that can't be ends the take there,
-/// as an unreadable file does, and that file and what went wrong are returned beside the clips, after
-/// the take's files when nothing at all was placed from it.
+/// [`place_take_as`] onto playlists.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn place_take(
     s: &mut Session,
@@ -622,6 +621,23 @@ fn place_take(
     pass: Option<Samples>,
     punch: Option<Range>,
     stream: bool,
+) -> (Vec<soundcraft_model::ClipId>, Vec<PathBuf>, Vec<(PathBuf, String)>) {
+    place_take_as(s, tid, files, start, shift, (pass, punch), (stream, false))
+}
+
+/// Place one track's take, from its files in order, as [`add_recording_in`] says. A file that
+/// holds a kept span and isn't loaded yet is loaded now; one that can't be ends the take there,
+/// as an unreadable file does, and that file and what went wrong are returned beside the clips, after
+/// the take's files when nothing at all was placed from it.
+#[allow(clippy::too_many_arguments)]
+fn place_take_as(
+    s: &mut Session,
+    tid: TrackId,
+    files: Vec<TakeFile>,
+    start: Samples,
+    shift: Samples,
+    (pass, punch): (Option<Samples>, Option<Range>),
+    (stream, fold): (bool, bool),
 ) -> (Vec<soundcraft_model::ClipId>, Vec<PathBuf>, Vec<(PathBuf, String)>) {
     let mut problems = Vec::new();
     // A track deleted while it recorded gets nothing: none of its files is placed from.
@@ -681,6 +697,26 @@ fn place_take(
         }
         sources.push((src, name, span));
     }
+    // With take folders, each pass is a take.
+    if fold {
+        let takes: Vec<Vec<Clip>> = kept_passes
+            .iter()
+            .map(|(_, kept, clip_start)| {
+                sources
+                    .iter()
+                    .filter_map(|(src, name, span)| {
+                        let piece = kept.intersect(span)?;
+                        let at = clip_start.saturating_add(piece.start - kept.start);
+                        Some(Clip::audio(s.new_clip_id(), name.as_str(), *src, piece.start - span.start, at, piece.len()))
+                    })
+                    .collect()
+            })
+            .collect();
+        if let Some(out) = fold_takes(s, tid, &takes) {
+            let unused = if sources.is_empty() && problems.is_empty() { unused } else { Vec::new() };
+            return (out, unused, problems);
+        }
+    }
     let mut out = Vec::new();
     // The first pass that keeps anything goes on the playlist in use, each later one on a new
     // playlist: a pass capture had not reached yet, or one outside the punch, takes none.
@@ -704,6 +740,15 @@ fn place_take(
     // take's other files stay with it.
     let unused = if sources.is_empty() && problems.is_empty() { unused } else { Vec::new() };
     (out, unused, problems)
+}
+
+/// Puts recorded `takes` on `tid` as a take folder and returns the parts cut from them. `None` when
+/// there is nothing to fold, or the folder could not be made: the takes are then placed as clips.
+pub(super) fn fold_takes(s: &mut Session, tid: TrackId, takes: &[Vec<Clip>]) -> Option<Vec<soundcraft_model::ClipId>> {
+    crate::takes::record_takes(s, tid, takes).unwrap_or_else(|e| {
+        log::warn!("recording: no take folder made: {e}");
+        None
+    })
 }
 
 /// What a take of `len` samples keeps, as (pass index, span of the take, timeline start of that

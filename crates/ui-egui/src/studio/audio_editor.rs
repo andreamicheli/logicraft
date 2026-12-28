@@ -427,6 +427,10 @@ fn warp(app: &mut SoundApp, ui: &mut Ui, v: &Shown<'_>) {
         hint(ui, v.body, crate::localization::text("Warp is off for this track. Pick an algorithm above to stretch its regions."));
         return;
     }
+    if soundcraft_engine::warp::in_folder(v.clip) {
+        hint(ui, v.body, crate::localization::text("This region is part of a take folder. Flatten the folder to warp it."));
+        return;
+    }
     let r = Rect::from_x_y_ranges(v.x(v.clip.start)..=v.x(v.clip.end()), v.body.y_range());
     points::show(app, ui, v.track, v.clip, points::Place { view: v.view, tl: v.body, body: r, edits: true }, "studio_audio_warp");
 }

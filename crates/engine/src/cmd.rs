@@ -61,6 +61,7 @@ mod steps;
 mod strip_silence;
 mod surround;
 mod tab;
+pub mod take;
 pub(crate) mod track;
 pub mod track_icon;
 pub(crate) mod track_more;
@@ -246,6 +247,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(sampler::specs());
         v.extend(sampler_instrument::specs());
         v.extend(sampler_tempo::specs());
+        v.extend(take::specs());
         v.extend(impulse::specs());
         v.extend(impulse_library::specs());
         v.extend(video::specs());

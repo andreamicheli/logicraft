@@ -65,7 +65,7 @@ pub(crate) fn draw_name(app: &SoundApp, painter: &Painter, r: Rect, visible: Rec
     }
     let ink = if clip.muted || strip == 0.0 { t.text } else { c.ink };
     // A region scrolled in from the left keeps its name in view.
-    let left = r.min.x.max(visible.min.x) + 6.0;
+    let left = r.min.x.max(visible.min.x) + 6.0 + super::takes::name_indent(&s, clip);
     let mut right = r.max.x.min(visible.max.x) - 5.0;
     if clip.loop_id.is_some() && right - left > 30.0 {
         super::icons::draw(&p, Rect::from_center_size(pos2(right - 6.0, bar.center().y), vec2(13.0, 13.0)), super::icons::Icon::Loops, ink);

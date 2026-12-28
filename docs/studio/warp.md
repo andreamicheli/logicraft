@@ -81,6 +81,8 @@ Not beside the window yet: the operations of the Audio File tab, which first cha
 - Each change renders the region again. The time goes with the length of the recording, not of the change. In the window
   that runs beside it, with a card for its progress and **Cancel** (`render.cancel`); headless, the command returns when it
   is done. See [Rendering beside the window](#rendering-beside-the-window).
+- The regions of a take folder play as they were recorded: they don't follow the bars and take no markers or Tune, and the
+  commands say so. **Flatten** the folder first. A warped region packed into a folder keeps the sound it had.
 - Undo keeps the rendered audio of each step in memory.
 - MIDI regions don't move when the tempo changes; warped audio regions do.
 - Transients of one source are shared by every region that plays it. Those edited by hand don't come along to another

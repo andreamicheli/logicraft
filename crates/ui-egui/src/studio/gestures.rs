@@ -221,7 +221,9 @@ fn act(app: &mut SoundApp, id: &str, params: Value) {
 }
 
 fn select(app: &mut SoundApp, clips: &[ClipId]) {
-    act(app, "edit.select", json!({"clips": ids(clips)}));
+    // A take folder is picked whole.
+    let clips = soundcraft_engine::takes::with_folders(app.engine.session(), clips);
+    act(app, "edit.select", json!({"clips": ids(&clips)}));
 }
 
 /// The selected regions when `clip` is one of them, else `clip` with its loops.

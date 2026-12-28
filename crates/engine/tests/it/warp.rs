@@ -232,3 +232,29 @@ fn a_warped_region_takes_its_recording_along() {
     let beats: Vec<i64> = found.windows(2).map(|w| w[1] - w[0]).collect();
     at(&beats, &[24_000; 6]);
 }
+
+#[test]
+fn regions_of_a_take_folder_keep_their_sound_until_it_is_flattened() {
+    let (mut e, a) = session(&[SR / 2, 2 * SR], 0);
+    run(&mut e, "warp.track", json!({"on": true}));
+    run(&mut e, "warp.marker_move", json!({"clip": a.0, "marker": SR / 2, "to": SR}));
+    let (t, was) = e.session().find_clip(a).map(|(t, c)| (t, c.clone())).unwrap();
+    let b = e.session_mut().new_clip_id();
+    let raw = soundcraft_engine::warp::WarpClip::of(e.session(), &was).unwrap().source;
+    e.session_mut().track_mut(t).unwrap().playlist_mut().unwrap().clips.push(Clip::audio(b, "two", soundcraft_model::SourceId(raw), 0, 0, SR as i64));
+    let warped = was.source().unwrap();
+    run(&mut e, "take.pack", json!({"clips": [a.0, b.0]}));
+    // Whatever the comp plays now, the takes' files stay, and tempo changes and Warp leave the parts as they are.
+    run(&mut e, "event.tempo", json!({"bpm": 90}));
+    let part = e.session().all_clips().next().unwrap().clone();
+    assert!(soundcraft_engine::warp::in_folder(&part) && e.session().source(warped).is_some());
+    let refused = e.execute("warp.marker_move", &json!({"clip": part.id.0, "marker": SR, "to": 2 * SR})).unwrap_err();
+    assert!(refused.to_string().contains("take folder"), "{refused}");
+    let ids: Vec<u64> = e.session().all_clips().map(|c| c.id.0).collect();
+    let before: Vec<_> = e.session().all_clips().map(|c| (c.start, c.length, c.source())).collect();
+    run(&mut e, "event.tempo", json!({"bpm": 100}));
+    assert_eq!(e.session().all_clips().map(|c| (c.start, c.length, c.source())).collect::<Vec<_>>(), before);
+    run(&mut e, "take.flatten", json!({"clip": ids[0]}));
+    let flat = e.session().all_clips().next().unwrap().id.0;
+    run(&mut e, "warp.marker_move", json!({"clip": flat, "marker": SR / 2, "to": SR * 5 / 8}));
+}

@@ -63,6 +63,9 @@ fn clear(e: &mut Engine, p: &Value) -> Result<Value> {
     {
         return Err(bad(CLEAR, format!("`{}` is played by a plugin on `{}`; pass `with_clips: true` to take it from there too", f.name, track.name)));
     }
+    if !with_clips && let Some(f) = files.iter().find(|f| crate::takes::sources(s).contains(&f.id)) {
+        return Err(bad(CLEAR, format!("`{}` is a take in a take folder; pass `with_clips: true` to take it from there too", f.name)));
+    }
     let gone: BTreeSet<ClipId> = clips.iter().copied().chain(sources.iter().flat_map(|f| s.clips_using(*f).map(|c| c.id))).collect();
     let s = e.session_mut();
     for pl in s.tracks.iter_mut().flat_map(|t| t.playlists.iter_mut()) {
@@ -75,6 +78,7 @@ fn clear(e: &mut Engine, p: &Value) -> Result<Value> {
     for t in &mut s.tracks {
         soundcraft_model::remap_sampler_sources(t, |f| (!sources.contains(&f)).then_some(f));
     }
+    crate::takes::remove_sources(s, &sources);
     s.sources.retain(|f| !sources.contains(&f.id));
     // The room tone plays one of the removed files: nothing is left for it to play.
     if s.room_tone.is_some_and(|t| sources.contains(&t.source)) {

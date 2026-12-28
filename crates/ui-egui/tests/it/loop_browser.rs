@@ -122,3 +122,13 @@ fn a_row_dragged_onto_the_tracks_lands_on_a_bar_and_only_on_a_track_that_takes_i
     drag_row(&mut h, "Line", below);
     assert_eq!(kinds(&h), [TrackKind::Audio, TrackKind::Instrument]);
 }
+
+#[test]
+fn a_loop_let_go_in_the_sampler_zone_makes_a_sampler_track() {
+    let dir = loops();
+    let mut h = browser(dir.path());
+    let lanes = h.state().edit_layout.timeline;
+    drag_row(&mut h, "Kick 120bpm", pos2(lanes[0] + 260.0, lanes[3] - 20.0));
+    assert_eq!(kinds(&h), [TrackKind::Instrument]);
+    assert!(h.state().engine.session().tracks[0].instrument.as_ref().is_some_and(|i| i.plugin == "sampler"));
+}

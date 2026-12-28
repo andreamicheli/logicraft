@@ -92,6 +92,9 @@ impl Tuned {
         if !c.is_audio() {
             return Err(format!("“{}” is not an audio region", c.name));
         }
+        if warp::in_folder(c) {
+            return Err(warp::why_not_in_folder(c));
+        }
         let data = WarpClip::of_or_new(s, c).ok_or_else(|| format!("“{}” can't be tuned: its speed was changed or its audio is missing", c.name))?;
         let voice = voice_of(s, data.source)?;
         let on = warp::algorithm(t).is_some() && !data.off;

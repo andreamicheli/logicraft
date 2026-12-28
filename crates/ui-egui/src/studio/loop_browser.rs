@@ -75,6 +75,11 @@ struct Scan {
 }
 
 impl Browser {
+    /// Whether an audio loop is being dragged.
+    pub(crate) fn dragging_audio(&self) -> bool {
+        self.drag.as_ref().is_some_and(|d| d.kind == soundcraft_engine::loops::ItemKind::Audio)
+    }
+
     pub(super) fn scanning(&self) -> Option<usize> {
         self.scan.as_ref().map(|s| s.seen.load(std::sync::atomic::Ordering::Relaxed))
     }
