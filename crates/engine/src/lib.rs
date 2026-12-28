@@ -775,6 +775,9 @@ pub struct Engine {
     /// Recording over a region makes a take folder unless the session says otherwise. The window
     /// sets it in the layout that shows folders.
     pub prefers_take_folders: bool,
+    /// Paste with no `at` goes to the playhead and moves it past what was pasted, not to the
+    /// edit selection. The window sets it in the layout that works that way.
+    pub pastes_at_playhead: bool,
     /// The region the Solo tool is playing alone ([`solo_region`]).
     pub region_solo: Option<solo_region::RegionSolo>,
     /// That output has stopped asking for audio, and has not asked since: `file.preview_audio` then
@@ -1078,6 +1081,7 @@ impl Engine {
             note_clipboard: NoteClipboard::default(),
             transport_requests: Vec::new(),
             prefers_take_folders: false,
+            pastes_at_playhead: false,
             region_solo: None,
             transport: TransportStatus::default(),
             live_audio: false,

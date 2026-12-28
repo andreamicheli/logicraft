@@ -74,6 +74,7 @@ pub(crate) fn on(app: &SoundApp) -> bool {
 pub(crate) fn follow(app: &mut SoundApp) {
     // Recording over a region in this layout stacks takes in a folder.
     app.engine.prefers_take_folders = on(app);
+    app.engine.pastes_at_playhead = on(app);
     if !on(app) {
         return;
     }

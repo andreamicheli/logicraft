@@ -31,7 +31,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Paste",
             ["Edit"],
             Some("Cmd+V"),
-            "{tracks?, at?} → {pasted: clips, skipped_lanes: automation left out because the plugin on that track doesn't let the parameter be automated}",
+            "{tracks?, at?, at_playhead?: paste there and move the playhead past it} → {pasted: clips, skipped_lanes: automation left out because the plugin on that track doesn't let the parameter be automated}",
             has_clipboard,
             paste
         ),
@@ -522,8 +522,18 @@ pub(super) fn clipboard_for_paste(e: &mut Engine, id: &str, dest: usize, until: 
 
 /// Pastes the clipboard at an explicit position or at the current edit insertion point.
 fn paste(e: &mut Engine, p: &Value) -> Result<Value> {
-    let tracks = tracks_required(e, "edit.paste", p)?;
+    let mut tracks = tracks_required(e, "edit.paste", p)?;
     let given = position_param(e, "edit.paste", p, "at")?;
+    let at_playhead = given.is_none() && p.get("at_playhead").and_then(Value::as_bool).unwrap_or(e.pastes_at_playhead);
+    // A window's playhead is the transport's; without one, the session's.
+    let head = if e.transport.playing || e.pastes_at_playhead { e.transport.position } else { e.session().edit.playhead };
+    // Several copied tracks with one selected fill the tracks below it.
+    if at_playhead && let Some(last) = tracks.last().copied() {
+        let more = e.clipboard.tracks.len().saturating_sub(tracks.len());
+        let below: Vec<TrackId> =
+            e.session().tracks.iter().skip_while(|t| t.id != last).skip(1).filter(|t| t.kind.has_playlist()).take(more).map(|t| t.id).collect();
+        tracks.extend(below);
+    }
     // Refuse before `clipboard_for_paste` takes the session mutably: that would end the undo step an
     // automation pass holds even though the refusal then changes nothing.
     check_paste_targets(e.session(), &e.clipboard, &tracks, |_| true).map_err(|why| bad("edit.paste", why))?;
@@ -531,6 +541,7 @@ fn paste(e: &mut Engine, p: &Value) -> Result<Value> {
     let s = e.session();
     let at = match given {
         Some(at) => at,
+        None if at_playhead => head.max(0),
         None if s.edit.edit_mode == EditMode::GridRelative && s.edit.selection.is_empty() && cb.cut_from == Some(s.edit.selection.start) => {
             s.edit.selection.start
         }
@@ -619,7 +630,13 @@ fn paste(e: &mut Engine, p: &Value) -> Result<Value> {
     if pasted != 0 || (replace.is_some() && !cb.tracks.is_empty()) {
         retain_existing_clip_selection(s);
     }
-    s.edit.selection = soundcraft_time::Range::new(at, at.saturating_add(lengths.into_iter().max().unwrap_or(cb.length)));
+    let end = at.saturating_add(lengths.into_iter().max().unwrap_or(cb.length));
+    s.edit.selection = soundcraft_time::Range::new(at, end);
+    if at_playhead && !e.transport.playing {
+        e.session_mut().edit.playhead = end;
+        e.transport.position = end;
+        e.transport_requests.push(crate::TransportRequest::Locate(end));
+    }
     e.clipboard = cb;
     Ok(json!({"pasted": pasted, "skipped_lanes": skipped_lanes}))
 }
@@ -2565,5 +2582,30 @@ mod tests {
         e.execute("edit.paste", &json!({"tracks": ["Lead"], "at": at})).unwrap();
         let err = e.execute("edit.paste", &json!({"tracks": ["Lead", "Hats"], "at": at + 48_000})).unwrap_err();
         assert!(err.to_string().contains("96000 Hz"), "{err}");
+    }
+}
+
+#[cfg(test)]
+mod paste_at_playhead_tests {
+    use serde_json::json;
+
+    use crate::demo::demo_engine;
+
+    #[test]
+    fn paste_lands_on_the_selected_track_at_the_playhead_and_moves_it_past() {
+        let mut e = demo_engine();
+        let id = |e: &crate::Engine, n: &str| e.session().track_by_name(n).unwrap().id;
+        let (kick, snare) = (id(&e, "Kick"), id(&e, "Snare"));
+        let c = e.session().track(kick).unwrap().clips()[0].range();
+        for command in ["edit.copy", "edit.cut"] {
+            e.execute("edit.select", &json!({"tracks": [kick.0], "start": c.start, "end": c.end, "exact": true})).unwrap();
+            e.execute(command, &json!({})).unwrap();
+            let at = e.session().content_end() + 10_000;
+            e.execute("edit.select", &json!({"tracks": [snare.0]})).unwrap();
+            e.execute("transport.locate", &json!({"at": at})).unwrap();
+            e.execute("edit.paste", &json!({"at_playhead": true})).unwrap();
+            assert!(e.session().track(snare).unwrap().clips().iter().any(|n| n.start == at && n.length == c.len()), "{command}");
+            assert_eq!(e.session().edit.playhead, at + c.len(), "{command}");
+        }
     }
 }

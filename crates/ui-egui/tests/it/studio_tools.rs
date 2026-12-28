@@ -141,3 +141,23 @@ fn a_dragged_region_lands_on_the_smart_grid_and_control_goes_finer() {
     h.event(Event::ModifiersChanged(Modifiers::NONE));
     assert_ne!(h.state().engine.session().snap_to_grid(clip(&h).start), clip(&h).start, "between the Smart lines");
 }
+
+#[test]
+fn command_v_pastes_at_the_playhead_and_leaves_it_after_the_paste() {
+    let (mut h, kick) = set_up();
+    run(&mut h, "studio.automation_view", json!({"value": false}));
+    let clip = h.state().engine.session().track(kick).unwrap().clips()[0].clone();
+    run(&mut h, "edit.select", json!({"tracks": [kick.0], "clips": [clip.id.0]}));
+    let count = h.state().engine.session().track(kick).unwrap().clips().len();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::C);
+    h.run_steps(3);
+    let at = h.state().engine.session().content_end() + 48_000;
+    run(&mut h, "transport.locate", json!({"at": at}));
+    h.key_press_modifiers(Modifiers::COMMAND, Key::V);
+    h.run_steps(4);
+    let s = h.state().engine.session();
+    let clips = s.track(kick).unwrap().clips();
+    assert_eq!(clips.len(), count + 1, "{:?}", h.state().ui.status);
+    assert!(clips.iter().any(|c| c.start == at));
+    assert_eq!(h.state().position(), at + clip.length);
+}
