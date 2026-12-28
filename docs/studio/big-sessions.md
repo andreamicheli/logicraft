@@ -29,7 +29,7 @@ window's thread as well.
 A session whose audio files are gone opens, and the **Missing Audio** window (SoundCraft menu, `window.missing_audio`) lists
 them. *Locate…* names one file, *Search a Folder…* looks for all of them below a folder. `media.relink {path, source?}` does
 the same without the window; its reply says which are back (`brought_online`), which found file did not fit and why
-(`failed`), and which are `still_missing`. A file has to have the length, rate and channels the session expects. Of several
+(`failed`), and which are `still_missing`. A file has to have the length and the channels the session expects. Of several
 files with the same name the one whose folders are named alike is taken; when that doesn't decide it, none is.
 
 ## Plugins that crash or hang
