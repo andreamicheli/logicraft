@@ -189,3 +189,47 @@ fn the_pointer_fades_from_a_regions_upper_corners_and_loops_below_them() {
     drag(&mut h, from, beyond);
     assert!(count(&h) > was, "{:?}", h.state().ui.status);
 }
+
+#[test]
+fn option_zooms_to_a_box_and_back_and_shift_places_the_playhead_and_cycle_edges() {
+    let (mut h, kick) = set_up();
+    run(&mut h, "studio.automation_view", json!({"value": false}));
+    let zoom = |h: &H| h.state().engine.session().edit.zoom.samples_per_px;
+    let was = zoom(&h);
+    let held = |h: &mut H, m: Modifiers| {
+        h.event(Event::ModifiersChanged(m));
+        h.run_steps(1);
+    };
+    // Before the first Kick region: empty lane.
+    let from = spot(&h, kick, 48_000, 0.6);
+    held(&mut h, Modifiers::ALT);
+    drag(&mut h, from, from + vec2(150.0, 0.0));
+    assert!(zoom(&h) < was, "zoomed to the box");
+    let at = spot(&h, kick, h.state().engine.session().edit.zoom.scroll + 4_800, 0.6);
+    h.hover_at(at);
+    button(&mut h, at, true);
+    button(&mut h, at, false);
+    h.run_steps(3);
+    assert!((zoom(&h) - was).abs() < 1e-6, "back");
+    held(&mut h, Modifiers::SHIFT);
+    h.run_steps(40);
+    let at = spot(&h, kick, 96_000, 0.6);
+    h.hover_at(at);
+    button(&mut h, at, true);
+    button(&mut h, at, false);
+    h.run_steps(3);
+    assert!((h.state().position() - 96_000).abs() < 4_800);
+    held(&mut h, Modifiers::NONE);
+    run(&mut h, "studio.cycle", json!({"start": 48_000, "end": 192_000}));
+    held(&mut h, Modifiers::SHIFT);
+    let tl = rect(h.state().edit_layout.timeline);
+    let x = x_of(h.state().engine.session(), tl, 240_000);
+    let ruler = pos2(x, tl.min.y - 6.0);
+    h.hover_at(ruler);
+    button(&mut h, ruler, true);
+    button(&mut h, ruler, false);
+    h.run_steps(3);
+    let cycle = h.state().engine.session().edit.timeline_selection;
+    assert_eq!(cycle.start, 48_000);
+    assert!(cycle.end > 192_000, "the nearer edge moved");
+}

@@ -476,6 +476,8 @@ fn start(app: &mut SoundApp, here: &At<'_>) -> Option<Kind> {
     };
     match here.tool {
         ArrangeTool::Pencil if here.zone == Zone::Empty && track.kind.is_midi() => Some(Kind::Create { track: track.id, to: at }),
+        // Option-drag from empty space zooms to the box, as the Zoom tool does.
+        ArrangeTool::Pointer if here.m.alt && here.zone == Zone::Empty => Some(Kind::Zoom),
         ArrangeTool::Pointer | ArrangeTool::Pencil => match here.zone {
             Zone::Empty => band(app),
             Zone::Body(clip) => {
@@ -603,12 +605,12 @@ fn clicked(app: &mut SoundApp, here: &At<'_>, double: bool) {
             remember_zoom(app);
             act(app, "view.zoom_by", json!({"factor": 2.0, "x": here.p.x - here.tl.min.x}));
         }
-        (ArrangeTool::Zoom, None) => {
-            if let Some((spp, scroll)) = app.ui.studio.zooms.pop() {
-                act(app, "view.zoom_set", json!({"samples_per_px": spp}));
-                act(app, "view.scroll", json!({"to": scroll}));
-            }
+        (ArrangeTool::Pointer, None) if here.m.shift => {
+            let at = super::arrange::snap_at(app, here.m, at);
+            act(app, "studio.locate", json!({"at": at}));
         }
+        (ArrangeTool::Zoom, None) => zoom_back(app),
+        (ArrangeTool::Pointer, None) if here.m.alt => zoom_back(app),
         (ArrangeTool::Marquee, _) => marquee_click(app, here, &s, at, clip, double),
         _ => {}
     }
@@ -647,6 +649,14 @@ fn marquee_click(app: &mut SoundApp, here: &At<'_>, s: &Session, at: Samples, cl
         }
     } else {
         act(app, "edit.select", json!({"tracks": [track.id.0], "start": at, "clips": []}));
+    }
+}
+
+/// Back to the zoom before the last one the pointer made.
+fn zoom_back(app: &mut SoundApp) {
+    if let Some((spp, scroll)) = app.ui.studio.zooms.pop() {
+        act(app, "view.zoom_set", json!({"samples_per_px": spp}));
+        act(app, "view.scroll", json!({"to": scroll}));
     }
 }
 

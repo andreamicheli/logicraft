@@ -93,7 +93,11 @@ fn header_corner(app: &mut SoundApp, ui: &mut Ui, r: Rect) {
 
 /// `at` as Snap leaves it: Control for the finer grid, Control-Shift (or Command on a Mac) free.
 pub(super) fn snapped(app: &SoundApp, ui: &Ui, at: Samples) -> Samples {
-    let m = ui.input(|i| i.modifiers);
+    snap_at(app, ui.input(|i| i.modifiers), at)
+}
+
+/// [`snapped`] with the keys that were held.
+pub(super) fn snap_at(app: &SoundApp, m: egui::Modifiers, at: Samples) -> Samples {
     let at = at.max(0);
     if m.ctrl && m.shift || m.command && !m.ctrl {
         return at;
@@ -117,8 +121,21 @@ fn ruler(app: &mut SoundApp, ui: &mut Ui, tl: Rect, r: Rect) {
         && let Some(p) = resp.interact_pointer_pos()
     {
         let at = snapped(app, ui, sample_at(&s, tl, p.x.clamp(tl.min.x, tl.max.x)));
-        if at != app.position() {
-            let _ = app.run("studio.locate", json!({"at": at}));
+        // Shift moves the nearer end of the cycle there; without a cycle it is a plain press.
+        match cycle::range(app.engine.session()).filter(|_| ui.input(|i| i.modifiers.shift && !i.modifiers.ctrl)) {
+            Some(range) => {
+                let edge = if (at - range.start).abs() <= (at - range.end).abs() { "start" } else { "end" };
+                let held = if edge == "start" { range.start } else { range.end };
+                if at != held
+                    && let Err(e) = app.run("studio.cycle", json!({edge: at, "on": cycle::active(app.engine.session()).is_some()}))
+                {
+                    app.ui.say(e);
+                }
+            }
+            None if at != app.position() => {
+                let _ = app.run("studio.locate", json!({"at": at}));
+            }
+            None => {}
         }
     }
     if resp.double_clicked() {
