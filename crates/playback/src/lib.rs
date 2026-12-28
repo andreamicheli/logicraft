@@ -33,6 +33,7 @@ pub mod devices;
 pub mod latency;
 mod load;
 pub mod midi;
+pub mod pads;
 pub mod record;
 
 pub use devices::AudioConfig;

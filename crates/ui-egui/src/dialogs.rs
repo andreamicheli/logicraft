@@ -59,6 +59,7 @@ pub enum Dialog {
         sample_rate: u32,
         normalize: bool,
         dither: bool,
+        grid: crate::studio::GridBounce,
     },
     ClipGain {
         id: ClipId,
@@ -761,6 +762,7 @@ impl Dialogs {
                     sample_rate: e.session().sample_rate.hz(),
                     normalize: false,
                     dither: false,
+                    grid: Default::default(),
                 }
             }
             "file.import_audio" => {
@@ -1554,7 +1556,7 @@ pub fn show(app: &mut SoundApp, ui: &mut egui::Ui) {
                         action = Some(("track.new".into(), params));
                     }
                 }
-                Dialog::Bounce { path, format, bit_depth, sample_rate, normalize, dither } => {
+                Dialog::Bounce { path, format, bit_depth, sample_rate, normalize, dither, grid } => {
                     bounce_file_row(app, ui, path, format);
                     let mp3 = &mut app.dialogs.mp3;
                     let rate = bounce_format_rows(ui, mp3, format, bit_depth, sample_rate);
@@ -1564,6 +1566,8 @@ pub fn show(app: &mut SoundApp, ui: &mut egui::Ui) {
                     crate::widgets::checkbox_enabled(ui, !mp3.only && bit_depth.as_str() != "32f", dither, crate::localization::text("Dither (TPDF)"))
                         .on_hover_text(crate::localization::text("Adds ±1 LSB triangular dither when writing 16- or 24-bit files. Leave it off when the master chain already dithers."));
                     mp3.show(ui);
+                    grid.show(app, ui);
+                    let mp3 = &app.dialogs.mp3;
                     ui.label(
                         egui::RichText::new(crate::localization::text("Bounces the edit selection, or the whole session when nothing is selected."))
                             .small()
@@ -1593,6 +1597,7 @@ pub fn show(app: &mut SoundApp, ui: &mut egui::Ui) {
                     if buttons_with_focus(ui, ok, enter && !replace, true, focus) {
                         let mut params = json!({"path": destination.to_string_lossy(), "format": format.extension(), "bit_depth": bit_depth, "normalize": normalize, "dither": *dither && bit_depth.as_str() != "32f", "replace": replace});
                         app.dialogs.mp3.add_params(&mut params);
+                        grid.add_to(app.engine.session(), &mut params);
                         if rate != app.engine.session().sample_rate.hz() {
                             params["sample_rate"] = json!(rate);
                         }

@@ -35,7 +35,7 @@ fn spot(app: &SoundApp, p: Pos2) -> Option<Spot> {
 }
 
 /// The place that takes the drop, and what is beside the pointer.
-fn draw(ctx: &egui::Context, p: Pos2, spot: Option<Rect>, refused: bool, label: &str) {
+pub(crate) fn draw(ctx: &egui::Context, p: Pos2, spot: Option<Rect>, refused: bool, label: &str) {
     let t = Tokens::current();
     let painter = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::unique("clip_grid_drag")));
     if let Some(r) = spot {
@@ -48,6 +48,19 @@ fn draw(ctx: &egui::Context, p: Pos2, spot: Option<Rect>, refused: bool, label: 
     painter.galley(tag.min + vec2(6.0, 4.0), galley, t.text);
     ctx.set_cursor_icon(if refused || spot.is_none() { egui::CursorIcon::NotAllowed } else { egui::CursorIcon::Grabbing });
     ctx.request_repaint();
+}
+
+/// Several loops over the grid: a drop fills the scene with them, from the track under the pointer down. False while the
+/// pointer is elsewhere.
+pub(crate) fn loops_over(app: &mut SoundApp, ctx: &egui::Context, paths: &[String], p: Pos2, released: bool) -> bool {
+    let Some(spot) = spot(app, p) else { return false };
+    if !released {
+        let label = crate::localized_format!("{n} loops", n = paths.len());
+        draw(ctx, p, Some(spot.r), spot.scene.is_none(), &label);
+    } else if let Some(scene) = spot.scene {
+        super::menu::fill(app, paths, scene, spot.track);
+    }
+    true
 }
 
 /// A loop over the grid. False while the pointer is elsewhere.

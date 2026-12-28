@@ -983,6 +983,8 @@ pub struct Bounce {
     outcome: Option<LoudnessOutcome>,
     render: soundcraft_mix::RangeRender,
     alignment: soundcraft_mix::Alignment,
+    /// What the Clip Grid plays along, and when.
+    grid: Vec<(Samples, soundcraft_mix::GridAsk)>,
     block: Vec<Vec<f32>>,
     done: usize,
     gain: f32,
@@ -1170,6 +1172,7 @@ impl Bounce {
             outcome: None,
             render,
             alignment: soundcraft_mix::Alignment::default(),
+            grid: Vec::new(),
             block: Vec::new(),
             done: 0,
             gain: 1.0,
@@ -1208,6 +1211,19 @@ impl Bounce {
         self.alignment = a;
         self.render.set_alignment(a);
         self
+    }
+
+    /// Has the Clip Grid play along: each ask, in order of time, is made where it says. Call before the first step.
+    pub fn with_grid(mut self, asks: Vec<(Samples, soundcraft_mix::GridAsk)>) -> Self {
+        self.grid = asks;
+        self.play_grid();
+        self
+    }
+
+    fn play_grid(&mut self) {
+        if !self.grid.is_empty() {
+            self.render.play_grid(self.grid.iter().copied());
+        }
     }
 
     pub fn sample_rate(&self) -> SampleRate {
@@ -1325,6 +1341,7 @@ impl Bounce {
                     self.measuring = false;
                     self.render = soundcraft_mix::RangeRender::new(&self.session, self.bus, self.range, 1024);
                     self.render.set_alignment(self.alignment);
+                    self.play_grid();
                     if self.conversion.is_some() {
                         self.conversion = Some(soundcraft_dsp::offline::StreamResampler::new(
                             self.block.len(),

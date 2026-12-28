@@ -72,7 +72,7 @@ fn set_instrument(e: &mut Engine, p: &Value) -> Result<Value> {
         ));
     }
     let plugin = str_param(p, "plugin").ok_or_else(|| bad("mix.instrument", "`plugin` required"))?;
-    let info = super::clap::plugin_info(plugin).ok_or_else(|| bad("mix.instrument", format!("unknown plugin `{plugin}`")))?;
+    let info = super::clap::plugin_info(plugin).ok_or_else(|| bad("mix.instrument", super::names::unknown_plugin(plugin)))?;
     if !info.is_instrument {
         return Err(bad("mix.instrument", format!("`{plugin}` is not an instrument")));
     }

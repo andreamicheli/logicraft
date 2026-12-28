@@ -37,6 +37,17 @@ pub(super) fn open_editor(app: &mut SoundApp, clip: &Clip) {
     run(app, "studio.toggle_pane", json!({"pane": "editors", "value": true}));
 }
 
+/// A new cell in its editor: a pattern on a track that has patterns already, else MIDI, and the other with `other`.
+pub(super) fn new_in_editor(app: &mut SoundApp, track: &Track, scene: u64, other: bool) {
+    let s = app.engine.session_arc();
+    let patterns = scenes(&s).iter().any(|x| cell_in(track, x.id).is_some_and(|(c, _)| c.extensions.contains_key(soundcraft_engine::pattern::KEY)));
+    new_cell(app, track, scene, if patterns != other { "pattern" } else { "midi" });
+    let s = app.engine.session_arc();
+    if let Some((clip, _)) = s.track(track.id).and_then(|t| cell_in(t, scene)) {
+        open_editor(app, clip);
+    }
+}
+
 /// An empty MIDI or pattern cell, chosen. An audio track has nothing to make one from.
 pub(super) fn new_cell(app: &mut SoundApp, track: &Track, scene: u64, kind: &str) {
     if !track.kind.is_midi() {
@@ -142,7 +153,27 @@ fn empty(app: &mut SoundApp, ui: &mut Ui, here: &Here<'_>) {
     let path = app.loop_browser.selected.clone();
     let params = json!({"path": path, "track": here.track.id.0, "scene": here.scene, "transpose": !app.ui.studio.loop_original_key});
     item(app, ui, path.is_some(), "Add the Loop Chosen in the Loop Browser", "grid.cell_from_file", params);
+    add_loops(app, ui, here.scene, Some(here.track.id));
     paste(app, ui, here);
+    ui.separator();
+    super::pads::items(app, ui, (Some(here.track.id), Some(here.scene)));
+}
+
+/// Fills the scene with the loops chosen in the Loop Browser, from `track` down.
+pub(super) fn add_loops(app: &mut SoundApp, ui: &mut Ui, scene: u64, track: Option<TrackId>) {
+    let paths = app.loop_browser.chosen();
+    if ui.add_enabled(paths.len() > 1, egui::Button::new(text("Add the Loops Chosen in the Loop Browser to the Scene"))).clicked() {
+        fill(app, &paths, scene, track);
+        ui.close();
+    }
+}
+
+pub(super) fn fill(app: &mut SoundApp, paths: &[String], scene: u64, track: Option<TrackId>) {
+    let mut params = json!({"paths": paths, "scene": scene, "transpose": !app.ui.studio.loop_original_key});
+    if let Some(t) = track {
+        params["track"] = json!(t);
+    }
+    run(app, "grid.scene_fill", params);
 }
 
 fn full(app: &mut SoundApp, ui: &mut Ui, here: &Here<'_>, clip: &Clip, cell: &Cell) {
@@ -204,4 +235,6 @@ fn full(app: &mut SoundApp, ui: &mut Ui, here: &Here<'_>, clip: &Clip, cell: &Ce
             choice(ui, cell.from == from, text(from_label(from)), json!({"cell": id, "from": key}));
         }
     });
+    ui.separator();
+    super::pads::items(app, ui, (Some(here.track.id), Some(here.scene)));
 }

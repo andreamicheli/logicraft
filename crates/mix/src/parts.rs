@@ -9,14 +9,14 @@
 //!
 //! Parts are only an offer: what doesn't fit, or isn't there, `sync` makes as before.
 
-use super::clips::{ClipFx, clip_fx_modules};
+use super::clips::{ClipFx, OTHER_HAND, clip_fx_modules};
 use super::instances::{INSTRUMENT_SLOT, PreparedInstance, create_instance_for, is_third_party, made_outside};
 use super::lfe::LfeFeeds;
 use super::routing::{processing_order, structure_fingerprint};
 use super::send_automation::SignalAge;
 use super::strip::{BusBuf, DelayLine, PluginSlot, SlotRoom, Strip, strip_channels};
 use super::{MAX_CHANNELS, MixEngine, Overlaps, SampleSource, StripMeter, is_live, main_channels, waits_as_output};
-use soundcraft_model::{Bus, BusId, Insert, Session, SourceAudio, Track, TrackId};
+use soundcraft_model::{Bus, BusId, Clip, Insert, Session, SourceAudio, Track, TrackId};
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Bound;
 use std::sync::Arc;
@@ -217,7 +217,7 @@ impl Offered {
                     continue;
                 }
                 for (clip, fx) in offered.iter_mut() {
-                    let wanted = clip_fx_modules(s, *clip);
+                    let wanted = clip_fx_modules(s, *clip & !OTHER_HAND);
                     if let Some(own) = strip.clip_fx.get_mut(clip) {
                         fx.take_over(own, wanted);
                     }
@@ -375,7 +375,10 @@ fn clip_effects(s: &Session) -> ClipEffects {
     let mut out = ClipEffects::new();
     if !modules.is_empty() {
         for t in &s.tracks {
-            let of_track: BTreeMap<_, _> = t.clips().iter().filter(|c| c.is_audio()).filter_map(|c| Some((c.id.0, *modules.get(&c.id.0)?))).collect();
+            let of = |c: &Clip, key: u64| c.is_audio().then(|| Some((key, *modules.get(&c.id.0)?))).flatten();
+            let regions = t.clips().iter().filter_map(|c| of(c, c.id.0));
+            let cells = crate::grid::cells(t).flat_map(|(c, _)| [of(c, c.id.0), of(c, c.id.0 | OTHER_HAND)]).flatten();
+            let of_track: BTreeMap<_, _> = regions.chain(cells).collect();
             if !of_track.is_empty() {
                 out.insert(t.id, of_track);
             }

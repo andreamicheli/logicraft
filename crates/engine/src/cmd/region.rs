@@ -156,7 +156,7 @@ const FOR_AUDIO: [&str; 3] = ["grid", "swing", "strength"];
 
 /// Whether `c` is an audio region that Warp can move to a grid.
 fn takes_quantize(s: &Session, track: TrackId, c: &Clip) -> bool {
-    s.track(track).and_then(crate::warp::algorithm).is_some() && crate::warp::WarpClip::of(s, c).is_some_and(|w| !w.off)
+    s.track(track).and_then(|t| crate::warp::algorithm_of(t, c)).is_some() && crate::warp::WarpClip::of(s, c).is_some_and(|w| !w.off)
 }
 
 fn loop_status(s: &Session, track: TrackId, c: &Clip) -> Value {

@@ -4,7 +4,7 @@
 mod live;
 mod rows;
 
-use super::{CommandSpec, always, bad, clip_id, str_param, track_param};
+use super::{CommandSpec, always, bad, clip_id, position_param, str_param, track_param};
 use crate::pattern::{
     self, MAX_ROWS, MAX_STEPS, Mode, Param, Pattern, PatternClip, Rate, Row, Scale, Step, Target, clip_ticks, from_sequence, target_name,
 };
@@ -24,7 +24,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "New Pattern Region",
             [],
             None,
-            "{track: MIDI or instrument track, at?: samples (the bar the selection starts in), bars?: 1..256 (1), template?: \"drums\"|\"melodic\"|\"empty\" (drums)} → {clip, start, end}",
+            "{track: MIDI or instrument track, at?: position (the bar the selection starts in), bars?: 1..256 (1), name?, template?: \"drums\"|\"melodic\"|\"empty\" (drums)} → {clip, start, end}",
             always,
             create
         ),
@@ -51,7 +51,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Set Pattern Steps",
             [],
             None,
-            "{clip, steps: [{row, step: 0-based, on?, velocity?: 0..127, gate?: 5..400 percent of the step, note?: -24..24 scale degrees, octave?: -4..4, repeat?: 1..8, chance?: 0..100, tie?, skip?, start_offset?: -50..50 percent of the step}]} → {changed}",
+            "{clip, steps: [{row, step: 0-based, on?, velocity?: 0..127, gate?: 5..400 percent of the step, note?: -24..24 scale degrees, octave?: -4..4, repeat?: 1..8, chance?: 0..100, tie?, skip?, start_offset?: -50..50 percent of the step}]} — a step is silent until it is `on`; its other values wait → {changed, off: how many of them are silent}",
             always,
             set_steps
         ),
@@ -341,8 +341,8 @@ pub(super) fn create(e: &mut Engine, p: &Value) -> Result<Value> {
         }
     };
     let s = e.session();
-    let at = match whole(p, CMD, "at", 0..=1 << 45)? {
-        Some(at) => at,
+    let at = match position_param(e, CMD, p, "at")? {
+        Some(at) => at.max(0),
         None => {
             // The bar the insertion point is in.
             let bar = soundcraft_time::GridValue::Note { value: soundcraft_time::NoteValue::Bar, dotted: false, triplet: false };
@@ -363,7 +363,7 @@ pub(super) fn create(e: &mut Engine, p: &Value) -> Result<Value> {
         }
         _ => {}
     }
-    let name = s.track(track).map(|t| t.name.clone()).unwrap_or_default();
+    let name = str_param(p, "name").map_or_else(|| s.track(track).map(|t| t.name.clone()).unwrap_or_default(), str::to_owned);
     let s = e.session_mut();
     let id = s.new_clip_id();
     let mut clip = Clip::midi(id, name, at, end.saturating_sub(at).max(1), Sequence::default());
@@ -453,7 +453,7 @@ fn set_steps(e: &mut Engine, p: &Value) -> Result<Value> {
         return Err(bad(CMD, "too many steps in one call"));
     }
     edit(e, CMD, p, |_, d| {
-        let mut changed = 0;
+        let (mut changed, mut off) = (0, 0);
         for item in list {
             let o = item.as_object().ok_or_else(|| bad(CMD, "each of `steps` must be an object"))?;
             let i = step_index(o.get("step"), CMD)?;
@@ -462,8 +462,9 @@ fn set_steps(e: &mut Engine, p: &Value) -> Result<Value> {
             let was = row.step(i);
             row.edit_step(i, |s| changes.iter().for_each(|(p, v)| s.put(*p, *v)));
             changed += usize::from(row.step(i) != was);
+            off += usize::from(!row.step(i).on);
         }
-        Ok(json!({"changed": changed}))
+        Ok(json!({"changed": changed, "off": off}))
     })
 }
 
