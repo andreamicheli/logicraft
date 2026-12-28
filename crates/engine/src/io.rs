@@ -71,9 +71,10 @@ pub use render::{
     render_clip_gain, render_limit, sanitize_name,
 };
 pub(crate) use render::{
-    add_rendered, begin_rendered, end_rendered, missing_audio, note_failed_plugins, refuse_missing_clip, render_track_checked, report_failed_plugins,
-    report_missing_audio, with_ending,
+    Strays, add_rendered, begin_rendered, end_rendered, missing_audio, note_failed_plugins, refuse_missing_clip, render_track_checked,
+    report_failed_plugins, report_missing_audio, with_ending,
 };
+pub(crate) use session::STREAM_MIN_SAMPLES;
 #[cfg(test)]
 pub(crate) use session::StreamThreshold;
 pub(crate) use session::save_session_copy_to;

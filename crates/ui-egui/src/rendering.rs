@@ -1,4 +1,4 @@
-//! Edits that need audio rendered first (Warp, Tune): the work runs on a thread of its own while the window goes on, a
+//! Edits that need audio rendered first (Warp, Tune, Reverse, Freeze and the like): the work runs on a thread of its own while the window goes on, a
 //! card shows how far it is, and Cancel or Undo drops the edit. The engine's side is `soundcraft_engine::deferred`.
 
 use crate::SoundApp;
@@ -96,9 +96,12 @@ pub(crate) fn step(app: &mut SoundApp, ctx: &egui::Context) {
 /// Tells how edits came out that wait no longer.
 fn settle(app: &mut SoundApp) {
     let made = app.engine.made_renders();
-    for (ticket, made) in &made {
+    for (ticket, id, made) in &made {
         match made {
-            Ok(v) => crate::studio::audio_editor::file::made(app, *ticket, v),
+            Ok(v) => {
+                crate::studio::audio_editor::file::made(app, *ticket, v);
+                app.report_rendered(id, v);
+            }
             Err(e) => app.ui.say(crate::localization::error_text(&e.to_string())),
         }
     }
@@ -109,9 +112,9 @@ fn settle(app: &mut SoundApp) {
             app.rendering.replies.push((ticket, reply));
             continue;
         }
-        let _ = reply.send(match made.iter().find(|(t, _)| *t == ticket) {
-            Some((_, Ok(v))) => crate::control::ok(v.clone()),
-            Some((_, Err(e))) => crate::control::err(e),
+        let _ = reply.send(match made.iter().find(|(t, ..)| *t == ticket) {
+            Some((_, _, Ok(v))) => crate::control::ok(v.clone()),
+            Some((_, _, Err(e))) => crate::control::err(e),
             None => crate::control::err("the edit was cancelled while its audio was rendered"),
         });
     }

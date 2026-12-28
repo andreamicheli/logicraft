@@ -35,8 +35,8 @@ pub struct Pending {
     gens: (Arc<StateGenerations>, Arc<StateGenerations>),
     undo_name: Option<&'static str>,
     value: Value,
-    tasks: Vec<Task>,
-    goes: u32,
+    pub(crate) tasks: Vec<Task>,
+    pub(crate) goes: u32,
     /// Its command asked for the audio before it changed anything, so it has to run once that is there.
     unmade: bool,
 }
@@ -138,8 +138,8 @@ impl Engine {
         }
     }
 
-    /// The edits that were made since this was last asked, by their tickets, as their commands answered.
-    pub fn made_renders(&mut self) -> Vec<(u64, Result<Value>)> {
+    /// The edits that were made since this was last asked: their tickets, their commands and what those answered.
+    pub fn made_renders(&mut self) -> Vec<(u64, String, Result<Value>)> {
         std::mem::take(&mut self.made)
     }
 
@@ -166,7 +166,7 @@ impl Engine {
         if ended {
             (self.merge_key, self.merge_start) = (None, None);
         }
-        self.made.push((ticket, made));
+        self.made.push((ticket, id, made));
         false
     }
 

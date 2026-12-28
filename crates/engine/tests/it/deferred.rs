@@ -39,7 +39,7 @@ fn finish(e: &mut Engine) -> usize {
         e.finish_render(serial, done);
         goes += 1;
     }
-    assert!(e.made_renders().iter().all(|(_, made)| made.is_ok()));
+    assert!(e.made_renders().iter().all(|(_, _, made)| made.is_ok()));
     goes
 }
 
@@ -141,4 +141,64 @@ fn file_changes_and_transients_wait_too_and_come_out_the_same() {
     let before = later.session_arc();
     later.execute("file.process", &json!({"clip": id, "op": "gain", "db": 3.0})).unwrap();
     assert!(later.cancel_renders() && !later.edited_since(&before));
+}
+
+/// A stereo track with `seconds` of audio on it.
+fn long(seconds: usize) -> (Engine, u64, u64) {
+    let mut s = Session::default();
+    let t = s.add_track(TrackKind::Audio, ChannelFormat::Stereo, Some("Take"));
+    let ramp = |k: f32| (0..48_000 * seconds).map(|i| (i as f32 / 900.0 * k).sin() * 0.5).collect::<Vec<f32>>();
+    let audio = craft_audio::AudioBuffer { sample_rate: 48_000, channels: vec![ramp(1.0), ramp(1.3)] };
+    let src = soundcraft_engine::io::add_source(&mut s, "take", audio, None, FileFormat::Wav);
+    let id = s.new_clip_id();
+    s.track_mut(t).unwrap().playlist_mut().unwrap().clips.push(Clip::audio(id, "Take", src, 0, 0, 48_000 * seconds as i64));
+    (Engine::new(s), t.0, id.0)
+}
+
+#[test]
+fn a_long_command_done_elsewhere_ends_as_one_done_here() {
+    // More than is worked through at once: of what is only copied, that is a lot.
+    const LONG: usize = 90;
+    let (_, t, c) = long(1);
+    for (seconds, id, params) in [
+        (LONG, "clip.reverse", json!({"clip": c})),
+        (15, "audiosuite.process", json!({"clips": [c], "process": "normalize"})),
+        (LONG, "edit.consolidate", json!({"tracks": [t], "start": 0, "end": 48_000 * LONG})),
+        (LONG, "track.split_into_mono", json!({"tracks": [t]})),
+        (15, "track.freeze", json!({"tracks": [t], "value": true})),
+    ] {
+        let (mut now, mut later) = (long(seconds).0, long(seconds).0);
+        later.defer_renders(true);
+        let (before, steps) = (later.session_arc(), later.undo_history().len());
+        let answer = now.execute(id, &params).unwrap();
+        assert!(later.execute(id, &params).unwrap().is_null(), "{id} is not made yet");
+        assert!(!later.edited_since(&before));
+        later.execute("view.zoom_in", &json!({})).unwrap();
+        let zoom = later.session().edit.zoom.samples_per_px;
+        let (serial, work) = later.pending_render().map(|p| (p.serial(), p.work())).unwrap();
+        let done = std::thread::spawn(move || work.run(&Arc::new(Watch::default()))).join().unwrap().unwrap();
+        later.finish_render(serial, done);
+        let made = later.made_renders();
+        assert!(matches!(&made[..], [(_, _, Ok(v))] if *v == answer), "{id} answers the same: {made:?} and {answer}");
+        assert_eq!(later.session().tracks, now.session().tracks, "{id}");
+        assert_eq!(later.session().edit.zoom.samples_per_px, zoom, "the view stays where it was moved to");
+        assert_eq!(later.undo_history().len(), steps + 1);
+        later.execute("edit.undo", &json!({})).unwrap();
+        assert!(!later.edited_since(&before), "{id} is one step to undo");
+    }
+}
+
+#[test]
+fn a_long_command_works_on_what_was_selected_when_it_was_asked_for() {
+    let (mut e, t, c) = long(90);
+    e.defer_renders(true);
+    e.execute("edit.select", &json!({"clips": [c]})).unwrap();
+    assert!(e.execute("clip.reverse", &json!({})).unwrap().is_null());
+    // The document changes and something else is selected before it is done.
+    e.execute("track.rename", &json!({"track": t, "name": "Other"})).unwrap();
+    e.execute("edit.select", &json!({"clips": []})).unwrap();
+    assert!(finish(&mut e) > 1, "it is done again on the document as it is now");
+    assert!(soundcraft_engine::cmd::reverse::reversed(&clip(&e)));
+    assert_eq!(e.session().tracks[0].name, "Other");
+    assert!(e.session().edit.selected_clips.is_empty(), "the selection stays as it was made since");
 }

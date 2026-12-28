@@ -1,5 +1,5 @@
 use super::import::{RenderFolder, add_source};
-pub(crate) use super::import::{add_rendered, begin_rendered, end_rendered};
+pub(crate) use super::import::{Strays, add_rendered, begin_rendered, end_rendered};
 #[cfg(test)]
 use super::midi::{MAX_MIDI_METERS, MAX_MIDI_TEMPOS, MAX_MIDI_TRACKS, import_midi_bytes};
 use super::{AudioBuffer, Clip, ClipContent, Engine, EngineError, FileFormat, Range, Result, Samples, Session, TrackId, TrackKind};
