@@ -368,8 +368,8 @@ pub fn loudness_weight(sp: Speaker) -> f32 {
 /// then behind the Bounce dialog, so the change came late or never.
 fn moves_hosted_knobs(t: &Track, first: bool) -> bool {
     let hosted = |ins: &Insert| is_third_party(&ins.plugin);
-    let instrument = t.instrument.as_ref().is_some_and(hosted);
-    if first && (instrument || t.mixer.inserts.iter().flatten().any(hosted)) {
+    let instrument = t.loaded_instrument().is_some_and(hosted);
+    if first && (instrument || t.loaded_inserts().iter().flatten().any(hosted)) {
         return true;
     }
     // The engine drives a plugin lane only when it has points and the track's automation mode reads.
@@ -379,7 +379,7 @@ fn moves_hosted_knobs(t: &Track, first: bool) -> bool {
             && !l.points.is_empty()
             && match l.param {
                 AutoParam::Plugin { slot: INSTRUMENT_AUTO_SLOT, .. } => instrument,
-                AutoParam::Plugin { slot, .. } => t.mixer.inserts.get(usize::from(slot)).and_then(Option::as_ref).is_some_and(hosted),
+                AutoParam::Plugin { slot, .. } => t.loaded_inserts().get(usize::from(slot)).and_then(Option::as_ref).is_some_and(hosted),
                 _ => false,
             }
     };
@@ -872,12 +872,13 @@ impl MixEngine {
                     strip.outbuf.resize_with(ch, || Vec::with_capacity(mb));
                 }
             }
-            while strip.plugins.len() > t.mixer.inserts.len() {
+            let inserts = t.loaded_inserts();
+            while strip.plugins.len() > inserts.len() {
                 let p = strip.plugins.pop().flatten();
                 cx.retire(p);
             }
-            strip.plugins.resize_with(t.mixer.inserts.len(), || None);
-            for (idx, (slot, ins)) in strip.plugins.iter_mut().zip(t.mixer.inserts.iter()).enumerate() {
+            strip.plugins.resize_with(inserts.len(), || None);
+            for (idx, (slot, ins)) in strip.plugins.iter_mut().zip(inserts.iter()).enumerate() {
                 match ins {
                     Some(i) if slot.as_ref().is_none_or(|p| p.id != i.plugin || p.ch != ch) || cx.waiting(t.id, idx) => {
                         let old = slot.take();
@@ -894,7 +895,7 @@ impl MixEngine {
                     sync_impulse(slot, i, s, cx.external);
                 }
             }
-            let want = t.instrument.as_ref();
+            let want = t.loaded_instrument();
             let ich = ch.max(2);
             if strip.instrument.as_ref().map(|p| (p.id.as_str(), p.ch)) != want.map(|i| (i.plugin.as_str(), ich))
                 || (want.is_some() && cx.waiting(t.id, INSTRUMENT_SLOT))

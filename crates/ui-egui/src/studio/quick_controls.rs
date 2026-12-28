@@ -91,7 +91,13 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
         super::not_available(ui, area, super::icons::Icon::QuickControls, text("No track selected"), what);
         return;
     };
-    let reply = match app.engine.execute("controls.get", &json!({"track": track.id.0})) {
+    // While playing, the knobs stand where the automation has them.
+    let mut ask = json!({"track": track.id.0});
+    if app.is_playing() {
+        ask["at"] = json!(app.engine.transport.position);
+        ui.ctx().request_repaint();
+    }
+    let reply = match app.engine.execute("controls.get", &ask) {
         Ok(v) => v,
         Err(e) => {
             ui.label(e.to_string());

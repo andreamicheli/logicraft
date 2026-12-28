@@ -14,7 +14,7 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
     let shown = track.map(|t| [Some(t.id), output_of(&s, t)]);
     let rows = super::strip::Rows::of(shown.iter().flatten().flatten().filter_map(|id| s.track(*id)));
     // The strips stay at the foot; the sections above them scroll on their own, and take no more than they need.
-    let want = (rows.height() + 8.0).min(area.height() * 0.72);
+    let want = (rows.height() + 8.0).min(area.height() * 0.72).max(super::strip::Rows::min_height() + 8.0).min(area.height());
     let height_id = egui::Id::unique("studio_inspector_sections");
     let needed = ui.ctx().data(|d| d.get_temp::<f32>(height_id)).unwrap_or(f32::INFINITY);
     let (top, bottom) = area.split_top_bottom_at_y(area.min.y + needed.min(area.height() - want).max(0.0));
@@ -84,7 +84,7 @@ pub(super) fn output_of(s: &Session, track: &Track) -> Option<TrackId> {
 
 fn strips(app: &mut SoundApp, ui: &mut Ui, track: Option<&Track>, shown: Option<[Option<TrackId>; 2]>, rows: super::strip::Rows) {
     let t = Tokens::current();
-    let h = ui.available_height().max(rows.height() + 8.0);
+    let h = ui.available_height().max(super::strip::Rows::min_height() + 8.0);
     let area = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), h));
     ui.allocate_rect(area, egui::Sense::hover());
     ui.painter().rect_filled(area, 0.0, t.window_bg);
@@ -98,7 +98,7 @@ fn strips(app: &mut SoundApp, ui: &mut Ui, track: Option<&Track>, shown: Option<
             Some(id) => {
                 let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("studio_strip", i)).max_rect(r));
                 child.set_clip_rect(r.expand(1.0).intersect(ui.clip_rect()));
-                super::strip::show(app, &mut child, id, rows, r);
+                super::strip::show(app, &mut child, id, rows, egui::Id::unique("studio_inspector_slots"), r);
             }
             None => {
                 ui.painter().rect_filled(r, 4.0, t.panel_bg);

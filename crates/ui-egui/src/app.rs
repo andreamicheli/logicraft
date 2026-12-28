@@ -8,6 +8,7 @@ use super::{
 };
 
 mod audio;
+pub(crate) mod auto_record;
 mod cell_take;
 mod commands;
 mod control;

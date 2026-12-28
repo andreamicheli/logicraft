@@ -10,6 +10,7 @@ pub mod b64;
 pub mod bundle;
 mod clip;
 mod extensions;
+mod freeze;
 mod ids;
 mod markers;
 mod mixer;
@@ -27,6 +28,7 @@ pub use automation::{AutoParam, AutomationLane, AutomationMode, AutomationPoint}
 pub use bundle::{BUNDLE_EXTENSION, BundleError, BundleLimits, DEFAULT_BUNDLE_LIMITS, check_session_size, read_bundle, write_bundle};
 pub use clip::{Clip, ClipContent, Fade, FadeShape};
 pub use extensions::{Extensions, MAX_EXTENSION_DEPTH, MAX_EXTENSION_KEY_CHARS, MAX_EXTENSION_NODES};
+pub use freeze::{FREEZE_EXTENSION, Freeze};
 pub use ids::{BusId, ClipId, GroupId, MarkerId, SourceId, TrackId};
 pub use markers::{Group, MarkerKind, MemoryLocation};
 pub use mixer::{
