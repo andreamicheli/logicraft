@@ -161,3 +161,31 @@ fn command_v_pastes_at_the_playhead_and_leaves_it_after_the_paste() {
     assert!(clips.iter().any(|c| c.start == at));
     assert_eq!(h.state().position(), at + clip.length);
 }
+
+#[test]
+fn the_pointer_fades_from_a_regions_upper_corners_and_loops_below_them() {
+    let (mut h, kick) = set_up();
+    run(&mut h, "studio.automation_view", json!({"value": false}));
+    let clip = |h: &H| h.state().engine.session().track(kick).unwrap().clips()[0].clone();
+    let c = clip(&h);
+    let others: Vec<u64> = h.state().engine.session().track(kick).unwrap().clips().iter().skip(1).map(|c| c.id.0).collect();
+    run(&mut h, "arrange.delete", json!({"clips": others}));
+    run(&mut h, "view.scroll", json!({"to": (c.start - 48_000).max(0)}));
+    let top = 4.0 / 120.0;
+    let from = spot(&h, kick, c.start, top) + vec2(3.0, 0.0);
+    drag(&mut h, from, from + vec2(60.0, 0.0));
+    let faded = clip(&h);
+    assert!(faded.fade_in.len > 0, "{:?}", h.state().ui.status);
+    assert_eq!((faded.start, faded.length), (c.start, c.length));
+    run(&mut h, "view.scroll", json!({"to": c.end() - 96_000}));
+    let from = spot(&h, kick, c.end(), top) - vec2(3.0, 0.0);
+    drag(&mut h, from, from - vec2(60.0, 0.0));
+    assert!(clip(&h).fade_out.len > 0);
+    // The right edge between the corner and the middle still loops.
+    let count = |h: &H| h.state().engine.session().track(kick).unwrap().clips().len();
+    let was = count(&h);
+    let from = spot(&h, kick, c.end(), 0.3) - vec2(2.0, 0.0);
+    let beyond = spot(&h, kick, c.end() + 2 * 96_000, 0.3);
+    drag(&mut h, from, beyond);
+    assert!(count(&h) > was, "{:?}", h.state().ui.status);
+}
