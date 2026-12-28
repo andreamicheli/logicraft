@@ -970,6 +970,62 @@ fn mp3_rate(hz: u32) -> u32 {
     soundcraft_time::SampleRate::new(hz).map_or(hz, |r| soundcraft_engine::io::mp3_sample_rate(r).hz())
 }
 
+/// The Bounce form's format, bit depth and sample rate. Returns the rate the file gets.
+fn bounce_format_rows(
+    ui: &mut egui::Ui,
+    mp3: &mut bounce_mp3::Mp3Form,
+    format: &mut EncodeFormat,
+    bit_depth: &mut String,
+    sample_rate: &mut u32,
+) -> u32 {
+    ui.horizontal(|ui| {
+        let shown = if mp3.only { "MP3" } else { format.container().name() };
+        egui::ComboBox::from_label(crate::localization::text("Format")).selected_text(shown).show_ui(ui, |ui| {
+            for &f in EncodeFormat::ALL.iter().filter(|f| f.is_built()) {
+                if ui.selectable_label(!mp3.only && *format == f, f.container().name()).clicked() {
+                    (*format, mp3.only) = (f, false);
+                }
+            }
+            ui.selectable_value(&mut mp3.only, true, "MP3");
+        });
+        // An MP3 has no bit depth.
+        ui.add_enabled_ui(!mp3.only, |ui| bit_depth_combo(ui, bit_depth));
+    });
+    // An MP3 can have only some rates; the one picked for the other formats stays theirs.
+    let mut rate = if mp3.only { mp3_rate(*sample_rate) } else { *sample_rate };
+    let before = rate;
+    ui.horizontal(|ui| {
+        let label = ui.label(crate::localization::text("Sample Rate"));
+        let presets = egui::ComboBox::from_id_salt("bounce_sample_rate").selected_text(format!("{rate} Hz")).show_ui(ui, |ui| {
+            for preset in soundcraft_time::SampleRate::COMMON.into_iter().filter(|r| !mp3.only || mp3_rate(*r) == *r) {
+                ui.selectable_value(&mut rate, preset, format!("{preset} Hz"));
+            }
+        });
+        presets.response.labelled_by(label.id);
+        let custom = ui.label(crate::localization::text("Custom"));
+        ui.add_enabled(!mp3.only, egui::DragValue::new(&mut rate).range(8_000..=768_000).suffix(" Hz")).labelled_by(custom.id);
+    });
+    if rate != before {
+        *sample_rate = rate;
+    }
+    rate
+}
+
+/// The question before a bounce replaces the files `existing`: its own, the MP3 beside it, or both.
+fn replace_warning(existing: &[std::path::PathBuf]) -> String {
+    let name = |p: &std::path::PathBuf| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    match existing {
+        [first, second] => {
+            crate::localized_format!(
+                "“{first}” and “{second}” already exist. Do you want to replace them?",
+                first = name(first),
+                second = name(second)
+            )
+        }
+        _ => crate::localized_format!("“{}” already exists. Do you want to replace it?", existing.first().map(name).unwrap_or_default()),
+    }
+}
+
 /// The Bounce form's file row: a path field and a Browse button that also picks the format.
 fn bounce_file_row(app: &mut SoundApp, ui: &mut egui::Ui, path: &mut String, format: &mut EncodeFormat) {
     ui.horizontal(|ui| {
@@ -1491,36 +1547,7 @@ pub fn show(app: &mut SoundApp, ui: &mut egui::Ui) {
                 Dialog::Bounce { path, format, bit_depth, sample_rate, normalize, dither } => {
                     bounce_file_row(app, ui, path, format);
                     let mp3 = &mut app.dialogs.mp3;
-                    ui.horizontal(|ui| {
-                        let shown = if mp3.only { "MP3" } else { format.container().name() };
-                        egui::ComboBox::from_label(crate::localization::text("Format")).selected_text(shown).show_ui(ui, |ui| {
-                            for &f in EncodeFormat::ALL.iter().filter(|f| f.is_built()) {
-                                if ui.selectable_label(!mp3.only && *format == f, f.container().name()).clicked() {
-                                    (*format, mp3.only) = (f, false);
-                                }
-                            }
-                            ui.selectable_value(&mut mp3.only, true, "MP3");
-                        });
-                        // An MP3 has no bit depth.
-                        ui.add_enabled_ui(!mp3.only, |ui| bit_depth_combo(ui, bit_depth));
-                    });
-                    // An MP3 can have only some rates; the one picked for the other formats stays theirs.
-                    let mut rate = if mp3.only { mp3_rate(*sample_rate) } else { *sample_rate };
-                    let before = rate;
-                    ui.horizontal(|ui| {
-                        let label = ui.label(crate::localization::text("Sample Rate"));
-                        let presets = egui::ComboBox::from_id_salt("bounce_sample_rate").selected_text(format!("{rate} Hz")).show_ui(ui, |ui| {
-                            for preset in soundcraft_time::SampleRate::COMMON.into_iter().filter(|r| !mp3.only || mp3_rate(*r) == *r) {
-                                ui.selectable_value(&mut rate, preset, format!("{preset} Hz"));
-                            }
-                        });
-                        presets.response.labelled_by(label.id);
-                        let custom = ui.label(crate::localization::text("Custom"));
-                        ui.add_enabled(!mp3.only, egui::DragValue::new(&mut rate).range(8_000..=768_000).suffix(" Hz")).labelled_by(custom.id);
-                    });
-                    if rate != before {
-                        *sample_rate = rate;
-                    }
+                    let rate = bounce_format_rows(ui, mp3, format, bit_depth, sample_rate);
                     crate::widgets::checkbox(ui, normalize, crate::localization::text("Normalize to -0.1 dBFS"));
                     // 32-bit float keeps every sample as it is: there is nothing to dither. Disabled in place, not in a
                     // scope of its own, so a drag from Normalize still reaches it.
@@ -1542,11 +1569,7 @@ pub fn show(app: &mut SoundApp, ui: &mut egui::Ui) {
                     // A change away from focus (including editing the path) must be heard, not just painted.
                     let previous = &mut app.dialogs.bounce_replace_announced;
                     if let Some(p) = existing.last() {
-                        let name = |p: &std::path::PathBuf| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                        let warning = match existing.as_slice() {
-                            [first, second] => crate::localized_format!("“{first}” and “{second}” already exist. Do you want to replace them?", first = name(first), second = name(second)),
-                            _ => crate::localized_format!("“{}” already exists. Do you want to replace it?", name(p)),
-                        };
+                        let warning = replace_warning(&existing);
                         if previous.as_ref() != Some(p) {
                             announce(ctx, warning.clone(), Politeness::Polite);
                             *previous = Some(p.clone());
