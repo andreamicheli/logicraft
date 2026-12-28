@@ -38,12 +38,6 @@ fn rate_index(cfg: &Config) -> usize {
     RATES.iter().position(|r| *r == cfg.sample_rate).unwrap_or(0)
 }
 
-/// Bytes of the info frame.
-pub(crate) fn len(cfg: &Config) -> usize {
-    let r = rate_index(cfg);
-    frame_len(bitrate_index(cfg, r), r, false)
-}
-
 /// The info frame.
 pub(crate) fn frame(cfg: &Config, info: &Info) -> Vec<u8> {
     let rate_index = rate_index(cfg);

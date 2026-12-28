@@ -19,12 +19,6 @@ impl BitWriter {
         }
     }
 
-    /// The bits written so far.
-    #[cfg(test)]
-    pub fn len(&self) -> usize {
-        self.bytes.len() * 8 + self.held as usize
-    }
-
     /// The bytes, the last one filled up with zero bits.
     pub fn finish(mut self) -> Vec<u8> {
         if self.held > 0 {

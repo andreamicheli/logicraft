@@ -7,6 +7,8 @@
 //! most that coarse. One number, the offset of the noise from the masking threshold, decides both
 //! the quality and the bits, so the rate control only has to search for it.
 
+use std::sync::OnceLock;
+
 use crate::bits::BitWriter;
 use crate::filterbank::{Block, GRANULE};
 use crate::huffman::{self, Coding, Regions};
@@ -56,7 +58,6 @@ pub(crate) struct Granule {
 }
 
 /// Everything the side information and the main data say about a granule's gains.
-#[derive(Clone)]
 struct Gains {
     global: i32,
     coarse: bool,
@@ -158,7 +159,7 @@ impl Granule {
             self.allowed[b] = a;
             // A step d at magnitude x makes an error of about 4/3 x^(1/4) d^(3/4) at most, spread
             // evenly: solve the sum of their squares / 12 for the gain of d.
-            let roots: f32 = self.size34[usize::from(w[0])..usize::from(w[1])].iter().map(|v| v.powf(2.0 / 3.0)).sum();
+            let roots: f32 = self.size[usize::from(w[0])..usize::from(w[1])].iter().map(|v| v.sqrt()).sum();
             self.first[b] = UNITY as f32 + 8.0 / 3.0 * (a / (0.148 * roots + 1e-20)).max(1e-30).log2();
         }
     }
@@ -222,7 +223,7 @@ impl Granule {
         for b in 0..self.bands {
             wanted[b] = self.coarsest(b, self.allowed[b] * factor, self.first[b] + shift, edges);
         }
-        let gains = if self.block == Block::Short { short_gains(&wanted) } else { long_gains(&wanted) };
+        let gains = Search::new(&wanted, edges, self.block == Block::Short).gains();
         let mut ix = [0u16; GRANULE];
         for (w, gain) in edges.windows(2).zip(&gains.effective) {
             let Some(gain) = gain else { continue };
@@ -252,91 +253,169 @@ fn steps(gain: i32) -> (f32, f32) {
     (e.exp2(), (-0.75 * e).exp2())
 }
 
-/// Rounds a distance of gains up to whole scalefactor units.
-fn units(distance: i32, unit: i32) -> i32 {
-    (distance.max(0) + unit - 1) / unit
+/// Bits and index of the cheapest `scalefac_compress` for the largest scalefactors of the lower and
+/// the upper bands, for long and for short blocks.
+fn compressions() -> &'static [[[(u16, u8); 8]; 16]; 2] {
+    static TABLE: OnceLock<[[[(u16, u8); 8]; 16]; 2]> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        [(11, 10), (18, 18)].map(|(low, high)| {
+            std::array::from_fn(|most_low| {
+                std::array::from_fn(|most_high| {
+                    let fits = SLEN.iter().zip(0u8..).filter(|((l, h), _)| most_low < 1 << l && most_high < 1 << h);
+                    fits.map(|((l, h), i)| (low * *l as u16 + high * *h as u16, i)).min().unwrap_or((low * 4 + high * 3, 15))
+                })
+            })
+        })
+    })
 }
 
-/// The cheapest `scalefac_compress` for scalefactors up to `low` and `high`, whose groups have
-/// these many values.
-fn compress(low: u8, high: u8, counts: (usize, usize)) -> (usize, usize) {
-    let fits = |max: u8, bits: u32| u32::from(max) < 1 << bits;
-    SLEN.iter()
-        .enumerate()
-        .filter(|(_, s)| fits(low, s.0) && fits(high, s.1))
-        .map(|(i, s)| (i, counts.0 * s.0 as usize + counts.1 * s.1 as usize))
-        .min_by_key(|c| c.1)
-        .unwrap_or((15, counts.0 * 4 + counts.1 * 3))
+/// How many bits a gain one finer is taken to cost per line. Less than it does at high rates: the
+/// finer line is not wasted altogether.
+const BITS_PER_GAIN: f32 = 0.05;
+/// How much worse than a gain one finer a gain one coarser is: it adds noise.
+const COARSER: f32 = 3.0;
+/// How far below the coarsest band's gain the global gain is tried.
+const GLOBALS: i32 = 24;
+/// Stands for the gain of a band that is zero: coarser than any.
+const ANY: i32 = 1 << 20;
+
+/// The search for the gains of one granule.
+struct Search {
+    bands: usize,
+    /// Bands before this one have the larger scalefactors.
+    split: usize,
+    short: bool,
+    /// The gain each band should have at most, or [`ANY`].
+    wanted: [i32; 39],
+    /// Lines of each band, 0 for a band that is zero.
+    lines: [f32; 39],
 }
 
-/// What a scalefactor of band `b` can be at most, with `split` bands in the lower group.
-fn limit(b: usize, split: usize, last: usize) -> i32 {
-    match b {
-        b if b < split => 15,
-        b if b < last => 7,
-        _ => 0,
+/// One way to code the gains.
+#[derive(Clone, Copy)]
+struct Choice {
+    global: i32,
+    coarse: bool,
+    preflag: bool,
+    subblock: [i32; 3],
+}
+
+impl Choice {
+    fn unit(&self) -> i32 {
+        if self.coarse { 4 } else { 2 }
     }
 }
 
-fn long_gains(wanted: &[Option<i32>; 39]) -> Gains {
-    let bands = || wanted[..22].iter().enumerate().filter_map(|(b, g)| g.map(|g| (b, g)));
-    let Some(top) = bands().map(|(_, g)| g).max() else { return Gains::new(UNITY, false, false) };
-    let mut best: Option<Gains> = None;
-    for (coarse, preflag) in [(false, false), (false, true), (true, false), (true, true)] {
-        let unit = if coarse { 4 } else { 2 };
-        let pre = |b: usize| if preflag { i32::from(PRETAB[b]) } else { 0 };
-        // Every band has to reach its gain from the global one.
-        let global = bands().map(|(b, g)| g + unit * (limit(b, 11, 21) + pre(b))).fold(top, i32::min).clamp(0, 255);
-        let mut g = Gains::new(global, coarse, preflag);
-        for (b, w) in bands() {
-            let sf = (units(global - w, unit) - pre(b)).max(0);
-            g.scalefac[b] = sf as u8;
-            g.effective[b] = Some(global - unit * (sf + pre(b)));
-        }
-        let max = |r: std::ops::Range<usize>| g.scalefac[r].iter().copied().max().unwrap_or(0);
-        (g.compress, g.bits) = compress(max(0..11), max(11..21), (11, 10));
-        // A coarser global gain wastes less on the other bands; then finer units, then fewer bits.
-        if best.as_ref().is_none_or(|o| (g.global, !g.coarse, o.bits) > (o.global, !o.coarse, g.bits)) {
-            best = Some(g);
-        }
-    }
-    best.unwrap_or(Gains::new(UNITY, false, false))
-}
-
-fn short_gains(wanted: &[Option<i32>; 39]) -> Gains {
-    let bands = |w: usize| wanted.iter().enumerate().skip(w).step_by(3).filter_map(|(b, g)| g.map(|g| (b, g)));
-    if (0..3).all(|w| bands(w).next().is_none()) {
-        return Gains::new(UNITY, false, false);
-    }
-    let mut best: Option<Gains> = None;
-    for coarse in [false, true] {
-        let unit = if coarse { 4 } else { 2 };
-        // The gain each window can start from.
-        let tops: [Option<i32>; 3] = std::array::from_fn(|w| {
-            let top = bands(w).map(|(_, g)| g).max()?;
-            Some(bands(w).map(|(b, g)| g + unit * limit(b, 18, 36)).fold(top, i32::min))
-        });
-        // Subblock gains go down from the global gain in steps of 8, at most 7 of them.
-        let highest = tops.iter().flatten().copied().max().unwrap_or(UNITY);
-        let global = tops.iter().flatten().map(|t| t + 56).fold(highest, i32::min).clamp(0, 255);
-        let mut g = Gains::new(global, coarse, false);
-        for w in 0..3 {
-            let Some(top) = tops[w] else { continue };
-            g.subblock[w] = units(global - top, 8).min(7);
-            let start = global - 8 * g.subblock[w];
-            for (b, want) in bands(w) {
-                let sf = units(start - want, unit).min(limit(b, 18, 36));
-                g.scalefac[b] = sf as u8;
-                g.effective[b] = Some(start - unit * sf);
+impl Search {
+    fn new(wanted: &[Option<i32>; 39], edges: &[u16], short: bool) -> Search {
+        let mut s = Search { bands: edges.len() - 1, split: if short { 18 } else { 11 }, short, wanted: [ANY; 39], lines: [0.0; 39] };
+        for (b, w) in edges.windows(2).enumerate() {
+            if let Some(gain) = wanted[b] {
+                s.wanted[b] = gain;
+                s.lines[b] = f32::from(w[1] - w[0]);
             }
         }
-        let max = |r: std::ops::Range<usize>| g.scalefac[r].iter().copied().max().unwrap_or(0);
-        (g.compress, g.bits) = compress(max(0..18), max(18..36), (18, 18));
-        if best.as_ref().is_none_or(|o| g.global > o.global) {
-            best = Some(g);
+        s
+    }
+
+    /// The largest scalefactor band `b` can have.
+    fn limit(&self, b: usize) -> i32 {
+        match b {
+            b if b < self.split => 15,
+            b if b < if self.short { 36 } else { 21 } => 7,
+            _ => 0,
         }
     }
-    best.unwrap_or(Gains::new(UNITY, false, false))
+
+    /// The scalefactor of band `b`, and the gain it ends up with.
+    #[inline]
+    fn band(&self, c: &Choice, b: usize) -> (i32, i32) {
+        let start = c.global - if self.short { 8 * c.subblock[b % 3] } else { 0 };
+        let pre = if c.preflag { i32::from(PRETAB[b]) } else { 0 };
+        let shift = 1 + i32::from(c.coarse);
+        // To the nearest unit.
+        let sf = (((start - self.wanted[b]).max(0) + shift) >> shift) - pre;
+        let sf = sf.clamp(0, self.limit(b));
+        (sf, start - ((sf + pre) << shift))
+    }
+
+    /// What a choice costs besides the lines at their wanted gains, in bits: the scalefactors, and
+    /// the lines of bands that end up with another gain.
+    fn cost(&self, c: &Choice) -> f32 {
+        let mut most = [0; 2];
+        let mut lines = 0.0;
+        for b in 0..self.bands {
+            if self.lines[b] == 0.0 {
+                continue;
+            }
+            let (sf, gain) = self.band(c, b);
+            let finer = (self.wanted[b] - gain) as f32;
+            lines += self.lines[b] * finer.max(-COARSER * finer);
+            let part = usize::from(b >= self.split);
+            most[part] = sf.max(most[part]);
+        }
+        f32::from(self.compression(most).0) + BITS_PER_GAIN * lines
+    }
+
+    fn compression(&self, most: [i32; 2]) -> (u16, u8) {
+        compressions()[usize::from(self.short)][most[0] as usize & 15][most[1] as usize & 7]
+    }
+
+    /// The coarsest gain that the bands `of` can start from and still all get their own.
+    fn highest(&self, of: impl Iterator<Item = usize>, unit: i32, preflag: bool) -> Option<i32> {
+        let of = of.filter(|b| self.wanted[*b] != ANY).map(|b| {
+            let pre = if preflag { i32::from(PRETAB[b]) } else { 0 };
+            (self.wanted[b], self.wanted[b] + unit * (self.limit(b) + pre))
+        });
+        let (top, reach) = of.fold((i32::MIN, i32::MAX), |(top, reach), (w, r)| (top.max(w), reach.min(r)));
+        (top > i32::MIN).then_some(top.min(reach))
+    }
+
+    fn gains(&self) -> Gains {
+        let mut best: Option<(f32, Choice)> = None;
+        let mut offer = |c: Choice| {
+            let cost = self.cost(&c);
+            if best.is_none_or(|b| cost < b.0) {
+                best = Some((cost, c));
+            }
+        };
+        for (coarse, preflag) in [(false, false), (true, false), (false, true), (true, true)] {
+            let mut c = Choice { global: 0, coarse, preflag, subblock: [0; 3] };
+            if !self.short {
+                let Some(highest) = self.highest(0..22, c.unit(), preflag) else { break };
+                for down in 0..=GLOBALS {
+                    offer(Choice { global: (highest - down).clamp(0, 255), ..c });
+                }
+            } else if !preflag {
+                // Each window starts from the global gain less its subblock gain: 8 at a time, and
+                // at most 7 times.
+                let tops: [Option<i32>; 3] = std::array::from_fn(|w| self.highest((w..39).step_by(3), c.unit(), false));
+                let Some(top) = tops.iter().flatten().max() else { break };
+                let highest = tops.iter().flatten().map(|t| t + 56).fold(*top, i32::min);
+                for down in 0..=GLOBALS {
+                    c.global = (highest - down).clamp(0, 255);
+                    // Rounded up: a window that starts too coarse has no way back in its last band.
+                    c.subblock = tops.map(|t| t.map_or(0, |t| ((c.global - t).max(0) + 7) / 8).min(7));
+                    offer(c);
+                }
+            }
+        }
+        let mut out = Gains::new(UNITY, false, false);
+        if let Some((_, c)) = best {
+            (out.global, out.coarse, out.preflag, out.subblock) = (c.global, c.coarse, c.preflag, c.subblock);
+            let mut most = [0; 2];
+            for b in (0..self.bands).filter(|b| self.wanted[*b] != ANY) {
+                let (sf, gain) = self.band(&c, b);
+                out.scalefac[b] = sf as u8;
+                out.effective[b] = Some(gain);
+                let part = usize::from(b >= self.split);
+                most[part] = sf.max(most[part]);
+            }
+            let (bits, compress) = self.compression(most);
+            (out.bits, out.compress) = (usize::from(bits), usize::from(compress));
+        }
+        out
+    }
 }
 
 impl Coded {

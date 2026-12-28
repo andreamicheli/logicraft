@@ -38,7 +38,7 @@ const COARSEST: f32 = 60.0;
 const HOPELESS: f32 = 200.0;
 
 /// The noise offset of each VBR quality, dB.
-const VBR_OFFSETS: [f32; 10] = [-9.0, -7.0, -5.0, -3.0, -1.0, 1.0, 3.0, 5.0, 7.5, 10.0];
+const VBR_OFFSETS: [f32; 10] = [-12.0, -9.5, -7.0, -5.0, -3.0, -1.0, 1.0, 3.0, 5.0, 7.0];
 
 /// One frame waiting for its main data: header and side information, and the room behind them.
 type Pending = (Vec<u8>, usize);
@@ -201,17 +201,16 @@ impl Core {
         let mut mid_side: Vec<Granule> = Vec::with_capacity(4);
         for start in [from, from + GRANULE] {
             let block = self.next_block(start);
-            let ratios = self.ratios(start, block);
+            let hidden = self.hidden(start, block);
             let mut lines = [[0f32; GRANULE]; 2];
             for ((analysis, input), xr) in self.analysis.iter_mut().zip(&self.input).zip(&mut lines) {
                 analysis.granule(&input[start..start + GRANULE], block, xr);
                 xr.iter_mut().zip(&self.lowpass).for_each(|(x, g)| *x *= g);
             }
             let quiet = &self.quiet[usize::from(block == Block::Short)];
-            for (xr, ratio) in lines.iter().zip(&ratios).take(self.channels) {
+            for (xr, hidden) in lines.iter().zip(&hidden).take(self.channels) {
                 let mut g = Granule::new(block, xr, &self.edges);
-                let allowed: Vec<f32> = g.energy().iter().zip(ratio).zip(quiet).map(|((e, r), q)| (e * r).max(*q)).collect();
-                g.allow(allowed, &self.edges);
+                g.allow(hidden.iter().zip(quiet).map(|(h, q)| h.max(*q)), &self.edges);
                 plain.push(g);
             }
             if self.joint {
@@ -238,8 +237,8 @@ impl Core {
         self.frames += 1;
     }
 
-    /// The share of each band's energy that can be noise, for both channels.
-    fn ratios(&mut self, start: usize, block: Block) -> [[f32; 39]; 2] {
+    /// The noise energy that the sound hides in each band, for both channels.
+    fn hidden(&mut self, start: usize, block: Block) -> [[f32; 39]; 2] {
         let [a, b] = [&self.input[0], &self.input[self.channels - 1]];
         let mut out = [[0f32; 39]; 2];
         // The granule's window is centred on the start of its new samples.
@@ -276,7 +275,11 @@ impl Core {
             Rate::Variable(q) => {
                 let largest = BITRATES.len() - 1;
                 let most = 8 * (frame_len(largest, self.rate_index, false) - head + held);
-                let (_, coded) = fit(granules, &self.edges, VBR_OFFSETS[usize::from(q)], most);
+                let offset = VBR_OFFSETS[usize::from(q)];
+                let mut coded = code(granules, &self.edges, offset);
+                if bits(&coded) > most {
+                    coded = fit(granules, &self.edges, offset, most).1;
+                }
                 let need = bits(&coded).div_ceil(8);
                 let index = (0..largest).find(|i| frame_len(*i, self.rate_index, false) - head + held >= need);
                 (index.unwrap_or(largest), false, coded)

@@ -21,10 +21,13 @@ pub(crate) const SHORT_HALF: usize = SHORT / 2;
 /// Width of a partition in Bark.
 const PARTITION_BARK: f64 = 0.33;
 /// How far below a tone and below a noise the noise they mask lies, dB.
-const TONE_MASKS_NOISE_DB: f32 = 24.0;
-const NOISE_MASKS_NOISE_DB: f32 = 6.0;
+const TONE_MASKS_NOISE_DB: f32 = 20.0;
+const NOISE_MASKS_NOISE_DB: f32 = 7.5;
 /// The same for the windows of short blocks, whose tonality is not known.
-const SHORT_MASK_DB: f32 = 11.0;
+const SHORT_MASK_DB: f32 = 13.0;
+/// The least the rule against pre-echo leaves of a threshold. Block switching does most of that work,
+/// and a threshold near nothing would take the bits from everything else in the frame.
+const LEAST_HELD: f32 = 0.3;
 /// Level of a full-scale sine for the threshold in quiet, dB SPL.
 const FULL_SCALE_SPL: f64 = 96.0;
 
@@ -116,9 +119,9 @@ impl Resolution {
         }
     }
 
-    /// The share of its energy that each band can take as noise. `masking` gives the threshold of
+    /// The noise energy that each band can take. `masking` gives the threshold of
     /// a partition from its number, spread energy and spread unpredictable energy.
-    fn ratios(&self, energy: &[f32], unpredictable: Option<&[f32]>, mut masking: impl FnMut(usize, f32, f32) -> f32, out: &mut [f32]) {
+    fn hidden(&self, energy: &[f32], unpredictable: Option<&[f32]>, mut masking: impl FnMut(usize, f32, f32) -> f32, out: &mut [f32]) {
         let mut per_bin = [0f32; LONG / 2];
         let sums = |v: &[f32]| -> Vec<f32> { self.edges.windows(2).map(|w| v[w[0]..w[1]].iter().sum()).collect() };
         let e = sums(energy);
@@ -130,12 +133,7 @@ impl Resolution {
             per_bin[w[0]..w[1]].fill(threshold / (w[1] - w[0]) as f32);
         }
         for (r, bins) in out.iter_mut().zip(&self.bands) {
-            let (mut signal, mut noise) = (1e-20, 1e-20);
-            for &(bin, part) in bins {
-                signal += energy[bin] * part;
-                noise += per_bin[bin] * part;
-            }
-            *r = noise / signal;
+            *r = bins.iter().map(|(bin, part)| per_bin[*bin] * part).sum();
         }
     }
 }
@@ -165,7 +163,7 @@ impl Model {
         Model { memory: [memory(), memory()], spectra: [vec![Complex::default(); LONG / 2], vec![Complex::default(); LONG / 2]], long, short }
     }
 
-    /// The allowed noise-to-signal ratios of the 22 long bands of both channels, from the 1024
+    /// The noise energies that the 22 long bands of both channels hide, from the 1024
     /// samples around the middle of the granule's window. Call it for every granule, as it
     /// predicts each from the two before.
     pub fn long(&mut self, a: &[f32], b: &[f32], out: &mut [[f32; 39]; 2]) {
@@ -193,11 +191,11 @@ impl Model {
                 let tonality = (-0.299 - 0.43 * (chaos / (energy + 1e-20)).max(1e-6).ln()).clamp(0.0, 1.0);
                 let db = tonality * TONE_MASKS_NOISE_DB + (1.0 - tonality) * NOISE_MASKS_NOISE_DB;
                 let threshold = energy * 10f32.powf(-0.1 * db);
-                let held = threshold.min(2.0 * last[p]).min(16.0 * older[p]);
+                let held = threshold.min(2.0 * last[p]).min(16.0 * older[p]).max(threshold * LEAST_HELD);
                 older[p] = threshold;
                 held
             };
-            self.long.ratios(&energy, Some(&chaos), masking, out);
+            self.long.hidden(&energy, Some(&chaos), masking, out);
             memory.thresholds.swap(0, 1);
         }
     }
@@ -212,9 +210,9 @@ impl Model {
             for (e, x) in energy.iter_mut().zip(spectrum) {
                 *e = x.norm_sqr();
             }
-            let mut ratios = [0f32; 13];
-            self.short.ratios(&energy, None, |_, energy, _| energy * drop, &mut ratios);
-            for (band, r) in ratios.iter().enumerate() {
+            let mut hidden = [0f32; 13];
+            self.short.hidden(&energy, None, |_, energy, _| energy * drop, &mut hidden);
+            for (band, r) in hidden.iter().enumerate() {
                 out[3 * band + window] = *r;
             }
         }
