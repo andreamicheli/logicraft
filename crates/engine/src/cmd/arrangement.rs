@@ -168,7 +168,10 @@ fn move_part(e: &mut Engine, p: &Value) -> Result<Value> {
     if all.iter().any(|other| other.id != part.id && other.start < to && to < other.end) {
         return Err(bad(ID, "drop the section between sections, not inside one"));
     }
+    // The moved range is not left selected: a bounce would then export only that.
+    let selected = e.session().edit.selection;
     let at = super::section::relocate(e, Range::new(part.start, part.end), to, copy)?;
+    e.session_mut().edit.selection = selected;
     Ok(json!({"at": at}))
 }
 
@@ -267,6 +270,7 @@ mod tests {
         e.execute("arrangement.move", &json!({"id": first, "to": b9})).unwrap();
         assert_eq!(names(&e), ["Verse", "Intro"]);
         assert_eq!(e.session().content_end(), end, "reordering adds nothing");
+        assert!(e.session().edit.selection.is_empty(), "so that a bounce is still the whole song");
         assert!(e.session().markers.iter().any(|m| m.start.abs_diff(b7 + 100) <= 1), "the marker travels with its section");
         assert!(e.undo());
         assert_eq!(names(&e), ["Intro", "Verse"], "one undo step");
