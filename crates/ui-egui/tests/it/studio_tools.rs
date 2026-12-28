@@ -287,3 +287,63 @@ fn the_empty_lanes_menu_makes_regions_and_a_tracks_height_follows_its_edge_and_k
     h.run_steps(3);
     assert!(height(&h)[3] - height(&h)[1] > 200.0, "{:?}", h.state().ui.status);
 }
+
+#[test]
+fn trim_loop_split_playhead_and_cycle_all_land_on_the_smart_grid() {
+    let (mut h, kick) = set_up();
+    run(&mut h, "studio.automation_view", json!({"value": false}));
+    let clips = |h: &H| h.state().engine.session().track(kick).unwrap().clips().to_vec();
+    let others: Vec<u64> = clips(&h).iter().skip(1).map(|c| c.id.0).collect();
+    run(&mut h, "arrange.delete", json!({"clips": others}));
+    run(&mut h, "edit.mode", json!({"mode": "grid"}));
+    run(&mut h, "view.grid", json!({"value": "smart"}));
+    let rate = h.state().engine.session().sample_rate.as_f64();
+    run(&mut h, "view.zoom_set", json!({"samples_per_px": rate / 50.0}));
+    let on_grid = |h: &H, at: i64| (h.state().engine.session().snap_to_grid(at) - at).abs() <= 1;
+    let c = clips(&h)[0].clone();
+    run(&mut h, "view.scroll", json!({"to": (c.start - 48_000).max(0)}));
+
+    // Trim the start, from its lower edge.
+    let from = spot(&h, kick, c.start, 0.8) + vec2(2.0, 0.0);
+    drag(&mut h, from, from + vec2(47.0, 0.0));
+    let trimmed = clips(&h)[0].clone();
+    assert!(trimmed.start > c.start && on_grid(&h, trimmed.start), "trim {}", trimmed.start);
+
+    // Loop from the upper right edge.
+    run(&mut h, "view.scroll", json!({"to": c.end() - 2 * 96_000}));
+    let from = spot(&h, kick, c.end(), 0.3) - vec2(2.0, 0.0);
+    let to = spot(&h, kick, c.end() + 137_000, 0.3);
+    drag(&mut h, from, to);
+    let end = clips(&h).iter().map(|c| c.end()).max().unwrap();
+    assert!(end > c.end() && on_grid(&h, end), "loop {end}");
+    run(&mut h, "edit.undo", json!({}));
+
+    // Split with the Scissors.
+    run(&mut h, "studio.tool", json!({"tool": "scissors"}));
+    let p = spot(&h, kick, c.end() - 100_000, 0.6);
+    h.hover_at(p);
+    h.run_steps(2);
+    button(&mut h, p, true);
+    button(&mut h, p, false);
+    h.run_steps(3);
+    let after = clips(&h);
+    assert_eq!(after.len(), 2, "{:?}", h.state().ui.status);
+    assert!(on_grid(&h, after[1].start), "split {}", after[1].start);
+    run(&mut h, "studio.tool", json!({"tool": "pointer"}));
+
+    // The playhead from the bar ruler, then a cycle drawn in its strip.
+    let tl = rect(h.state().edit_layout.timeline);
+    let x = |h: &H, at| x_of(h.state().engine.session(), tl, at);
+    let p = pos2(x(&h, c.end() - 61_000), tl.min.y - 6.0);
+    h.hover_at(p);
+    button(&mut h, p, true);
+    button(&mut h, p, false);
+    h.run_steps(3);
+    let head = h.state().position();
+    assert!(head > 0 && on_grid(&h, head), "playhead {head}");
+    let strip = tl.min.y - 24.0;
+    let (a, b) = (pos2(x(&h, c.end() - 131_000), strip), pos2(x(&h, c.end() + 61_000), strip));
+    drag(&mut h, a, b);
+    let cycle = h.state().engine.session().edit.timeline_selection;
+    assert!(!cycle.is_empty() && on_grid(&h, cycle.start) && on_grid(&h, cycle.end), "cycle {cycle:?}");
+}
