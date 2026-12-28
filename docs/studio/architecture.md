@@ -56,7 +56,8 @@ are their own, built from the Classic mixer's slots, faders and menus; the Class
   Volume, pan, mute and sends stay live. The render rings on for at most 10 seconds.
 - `patch.list|get|load|save|rename|delete` — patches (`crates/engine/src/cmd/patch.rs`): a track's kind, instrument, MIDI
   effects, inserts, sends, Quick Controls and icon. Factory patches are in `patch_factory.rs`; the user's are JSON files
-  in `patches/` of the settings folder. Loading keeps the regions and is one undo step; save, rename and delete change
+  in `patches/` of the settings folder, with the audio they play (Sampler sample, zones and slices, IR Reverb impulse) copied
+  into `patches/audio/`. `patch.favorite` marks favorites; in the pane Up and Down step through patches. Loading keeps the regions and is one undo step; save, rename and delete change
   files and are not undone. A send to a bus the session lacks makes the bus and an aux that returns it.
 
 ## Automation

@@ -47,6 +47,7 @@ pub(crate) mod more_util;
 mod options;
 mod param_key;
 pub mod patch;
+mod patch_audio;
 mod patch_factory;
 mod pattern;
 mod plugin_params;

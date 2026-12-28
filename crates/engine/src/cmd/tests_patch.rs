@@ -78,7 +78,7 @@ fn a_user_patch_is_saved_renamed_loaded_keeping_the_regions_undone_and_deleted()
     assert!(e.execute("patch.delete", &json!({"name": "Arp Runner"})).is_err(), "factory patches stay");
     e.execute("patch.rename", &json!({"name": "Mine", "to": "Kept", "category": "Keys"})).unwrap();
     let found = e.execute("patch.list", &json!({"query": "kep"})).unwrap();
-    assert_eq!(found["patches"], json!([{"name": "Kept", "category": "Keys", "kind": "instrument", "source": "user"}]));
+    assert_eq!(found["patches"], json!([{"name": "Kept", "category": "Keys", "kind": "instrument", "source": "user", "favorite": false}]));
 
     let b = TrackId(e.execute("track.new", &json!({"name": "B", "kind": "instrument"})).unwrap()["tracks"][0].as_u64().unwrap());
     e.execute("midi.new_clip", &json!({"track": b.0, "start": 0, "length": 1000})).unwrap();
@@ -97,4 +97,38 @@ fn a_user_patch_is_saved_renamed_loaded_keeping_the_regions_undone_and_deleted()
     e.execute("patch.delete", &json!({"name": "Kept"})).unwrap();
     assert!(e.execute("patch.load", &json!({"name": "Kept", "track": b.0})).is_err());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_sampler_patch_brings_its_zones_and_slices_to_an_empty_session() {
+    let dir = std::env::temp_dir().join(format!("soundcraft-sampler-patches-{}", std::process::id()));
+    let mut e = crate::demo::demo_engine();
+    e.set_settings_dir(&dir);
+    let kick = e.session().sources.iter().find(|x| x.name == "Kick").unwrap().id;
+    let t = TrackId(e.execute("track.new", &json!({"name": "S", "kind": "instrument"})).unwrap()["tracks"][0].as_u64().unwrap());
+    {
+        let s = e.session_mut();
+        let tr = s.track_mut(t).unwrap();
+        let mut sampler = soundcraft_model::Insert::new("sampler");
+        sampler.sample = Some(kick);
+        tr.instrument = Some(sampler);
+        let program = json!({"zones": [{"id": 1, "source": kick.0, "root": 36}], "slices": [0.0, 0.5]});
+        tr.extensions.insert(soundcraft_model::SAMPLER_KEY.into(), program);
+    }
+    let saved = e.execute("patch.save", &json!({"name": "Kit", "category": "Drums", "track": t.0})).unwrap();
+    assert_eq!(saved["notes"], json!([]));
+    let held = e.session().pool.get(kick).unwrap().buffer.clone();
+
+    let mut other = Engine::default();
+    other.set_settings_dir(&dir);
+    let reply = other.execute("patch.load", &json!({"name": "Kit"})).unwrap();
+    assert_eq!(reply["notes"], json!([]));
+    let tr = other.session().track(TrackId(reply["track"].as_u64().unwrap())).unwrap();
+    let sample = tr.instrument.as_ref().unwrap().sample.unwrap();
+    assert_eq!(other.session().pool.get(sample).unwrap().buffer.channels, held.channels);
+    let program = soundcraft_model::SamplerProgram::of(&tr.extensions);
+    assert_eq!((program.zones[0].source, program.slices.len()), (sample, 2));
+
+    e.execute("patch.delete", &json!({"name": "Kit"})).unwrap();
+    assert!(crate::io::folder_files(&dir.join("patches").join("audio")).unwrap().is_empty());
 }

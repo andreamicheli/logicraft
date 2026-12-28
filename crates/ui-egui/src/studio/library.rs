@@ -1,5 +1,6 @@
-//! The library pane: the factory and user patches, searched and filtered, loaded onto the selected
-//! track with a click. Everything goes through the `patch.*` commands.
+//! The library pane: the factory and user patches, searched, filtered and marked as favorites,
+//! loaded onto the selected track with a click, so they can be tried while the song plays. Up and
+//! Down step to the next patch the track can take. Everything goes through the `patch.*` commands.
 
 use super::state::Pane;
 use super::value;
@@ -12,6 +13,8 @@ use std::sync::Arc;
 
 /// How old the list may get before user files are read again, seconds.
 const FRESH: f64 = 5.0;
+/// The filter value that shows the favorites alone.
+const FAVORITES: &str = "*favorites";
 
 #[derive(Clone, Default)]
 struct View {
@@ -74,7 +77,7 @@ fn body(app: &mut SoundApp, ui: &mut Ui, view: &mut View) {
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, ui.is_enabled(), text("Search patches")));
 
     let categories: Vec<&str> = list["categories"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-    let mut items = vec![("", text("All categories").to_owned())];
+    let mut items = vec![("", text("All categories").to_owned()), (FAVORITES, text("Favorites").to_owned())];
     items.extend(categories.iter().map(|c| (*c, text(c).to_owned())));
     let width = ui.available_width();
     if let Some(picked) = value::choose(ui, egui::Id::unique("library_category"), text("Category"), Some(&view.category), &items, width) {
@@ -87,31 +90,57 @@ fn body(app: &mut SoundApp, ui: &mut Ui, view: &mut View) {
 
     let query = view.query.trim().to_lowercase();
     let patches = list["patches"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let favorites = view.category == FAVORITES;
+    let wanted = |p: &Value, heading: &str| {
+        p["category"].as_str().is_some_and(|c| c.eq_ignore_ascii_case(heading))
+            && (!favorites || p["favorite"] == true)
+            && (heading.to_lowercase().contains(&query) || p["name"].as_str().is_some_and(|n| n.to_lowercase().contains(&query)))
+    };
+    let shown: Vec<(&str, Vec<&Value>)> = categories
+        .iter()
+        .filter(|c| view.category.is_empty() || favorites || view.category == **c)
+        .map(|c| (*c, patches.iter().filter(|p| wanted(p, c)).collect::<Vec<_>>()))
+        .filter(|(_, rows)| !rows.is_empty())
+        .collect();
+    let track = track.map(|t| t.0);
+    let stepped = step(app, ui, &shown, track);
     egui::ScrollArea::vertical().id_salt("studio_library_list").auto_shrink([false, false]).show(ui, |ui| {
-        let mut shown = 0;
-        for heading in &categories {
-            if !view.category.is_empty() && view.category != *heading {
-                continue;
-            }
-            let rows: Vec<&Value> = patches
-                .iter()
-                .filter(|p| p["category"].as_str().is_some_and(|c| c.eq_ignore_ascii_case(heading)))
-                .filter(|p| heading.to_lowercase().contains(&query) || p["name"].as_str().is_some_and(|n| n.to_lowercase().contains(&query)))
-                .collect();
-            if rows.is_empty() {
-                continue;
-            }
+        for (heading, rows) in &shown {
             ui.label(egui::RichText::new(text(heading)).font(crate::theme::bold(11.0)).color(t.text_dim));
             for patch in rows {
-                shown += 1;
-                row(app, ui, view, patch, track.as_ref().map(|t| t.0));
+                row(app, ui, view, patch, track, stepped);
             }
             ui.add_space(4.0);
         }
-        if shown == 0 {
+        if shown.is_empty() {
             ui.label(egui::RichText::new(text("No patch matches.")).color(t.text_dim));
         }
     });
+}
+
+fn row_id(name: &str) -> egui::Id {
+    egui::Id::unique(("studio_library_row", name))
+}
+
+/// Up or Down on a focused row loads the next patch the track can take, and returns its row.
+fn step(app: &mut SoundApp, ui: &mut Ui, shown: &[(&str, Vec<&Value>)], track: Option<u64>) -> Option<egui::Id> {
+    let rows: Vec<&Value> = shown.iter().flat_map(|(_, rows)| rows.iter().copied()).collect();
+    let focused = ui.memory(|m| m.focused())?;
+    let at = rows.iter().position(|p| row_id(p["name"].as_str().unwrap_or_default()) == focused)?;
+    let filter = egui::EventFilter { vertical_arrows: true, ..Default::default() };
+    ui.memory_mut(|m| m.set_focus_lock_filter(focused, filter));
+    let down = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::ArrowDown));
+    let up = !down && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::ArrowUp));
+    if !down && !up {
+        return None;
+    }
+    let takes = |p: &&&Value| track.is_none_or(|id| fits(app, id, p));
+    let next = if down { rows.iter().skip(at + 1).find(takes) } else { rows.iter().take(at).rev().find(takes) }?;
+    let name = next["name"].as_str()?;
+    run(app, "patch.load", json!({"name": name, "track": track}));
+    let id = row_id(name);
+    ui.memory_mut(|m| m.request_focus(id));
+    Some(id)
 }
 
 fn save_form(app: &mut SoundApp, ui: &mut Ui, view: &mut View, track: Option<u64>, can_save: bool, categories: &[&str]) {
@@ -146,7 +175,7 @@ fn save_form(app: &mut SoundApp, ui: &mut Ui, view: &mut View, track: Option<u64
     }
 }
 
-fn row(app: &mut SoundApp, ui: &mut Ui, view: &mut View, patch: &Value, track: Option<u64>) {
+fn row(app: &mut SoundApp, ui: &mut Ui, view: &mut View, patch: &Value, track: Option<u64>, stepped: Option<egui::Id>) {
     let text = crate::localization::text;
     let t = Tokens::current();
     let name = patch["name"].as_str().unwrap_or_default();
@@ -168,7 +197,13 @@ fn row(app: &mut SoundApp, ui: &mut Ui, view: &mut View, patch: &Value, track: O
         }
         return;
     }
-    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::click());
+    let (whole, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
+    let (r, star) = whole.split_left_right_at_x(whole.max.x - 20.0);
+    let resp = ui.interact(r, row_id(name), Sense::click());
+    if stepped == Some(resp.id) {
+        resp.scroll_to_me(None);
+    }
+    favorite(app, ui, view, name, patch["favorite"] == true, star);
     let said = crate::localized_format!("{patch}, {kind}", patch = name, kind = kind_label(patch["kind"].as_str().unwrap_or_default()));
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &said));
     if resp.hovered() || resp.has_focus() {
@@ -180,6 +215,7 @@ fn row(app: &mut SoundApp, ui: &mut Ui, view: &mut View, patch: &Value, track: O
     p.text(pos2(r.max.x - 6.0, r.center().y), Align2::RIGHT_CENTER, note, crate::theme::regular(10.0), t.text_dim);
     show_focus(ui.painter(), r, &resp);
     if resp.clicked() {
+        resp.request_focus();
         run(app, "patch.load", json!({"name": name, "track": track.filter(|id| fits(app, *id, patch))}));
     }
     resp.context_menu(|ui| {
@@ -202,6 +238,28 @@ fn row(app: &mut SoundApp, ui: &mut Ui, view: &mut View, patch: &Value, track: O
             });
         }
     });
+}
+
+/// The star at the end of a row.
+fn favorite(app: &mut SoundApp, ui: &mut Ui, view: &mut View, name: &str, on: bool, r: egui::Rect) {
+    let t = Tokens::current();
+    let resp = ui.interact(r, row_id(name).with("favorite"), Sense::click());
+    let said = crate::localized_format!("Favorite {patch}", patch = name);
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), on, &said));
+    let color = if on {
+        t.accent
+    } else if resp.hovered() {
+        t.text
+    } else {
+        t.text_dim.gamma_multiply(0.5)
+    };
+    super::track_icons::draw(ui.painter(), r.shrink(4.0), "star", color);
+    show_focus(ui.painter(), r, &resp);
+    if resp.on_hover_text(crate::localization::text("Favorite")).clicked()
+        && run(app, "patch.favorite", json!({"name": name, "value": !on})).is_some()
+    {
+        view.list = None;
+    }
 }
 
 /// Whether the track can take `patch`; a selection that can't is left alone and a new track is made.

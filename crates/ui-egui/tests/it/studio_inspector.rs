@@ -161,3 +161,18 @@ fn a_patch_picked_in_the_library_loads_onto_the_selected_track_and_keeps_its_reg
     assert!(keys.mixer.inserts.iter().flatten().any(|i| i.plugin == "compressor"), "the patch's chain is on the track");
     assert_eq!((regions(&h), s.tracks.len()), (before, tracks));
 }
+
+#[test]
+fn down_on_a_library_row_loads_the_next_patch_onto_the_same_track() {
+    let mut h = harness(vec2(1440.0, 900.0));
+    run(&mut h, "studio.toggle_pane", json!({"pane": "library", "value": true}));
+    let tracks = h.state().engine.session().tracks.len();
+    click(&mut h, "Round Sub, Instrument");
+    let first = cutoff(&h);
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(4);
+    let s = h.state().engine.session();
+    assert_ne!(cutoff(&h), first, "Saw Bass is loaded");
+    assert_eq!(s.tracks.len(), tracks);
+    assert_eq!(s.edit.selected_tracks.first().copied(), s.track_by_name("Keys").map(|t| t.id));
+}
