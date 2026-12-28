@@ -312,6 +312,9 @@ const EDIT: Items = &[
     ("Join", "arrange.join", "{}"),
     ("Repeat Once", "studio.repeat", "{}"),
     ("Repeat...", "edit.repeat", "{}"),
+    ("Repeat Multiple...", "studio.repeat_dialog", "{}"),
+    ("Set Start to Playhead", "region.set_edge", r#"{"edge": "start"}"#),
+    ("Set End to Playhead", "region.set_edge", r#"{"edge": "end"}"#),
 ];
 
 /// Edit › Select.
@@ -368,6 +371,9 @@ const FUNCTIONS: Items = &[
 
 /// The context menu of a region, for the selected regions.
 const REGION: Items = &[
+    ("Set Start to Playhead", "region.set_edge", r#"{"edge": "start"}"#),
+    ("Set End to Playhead", "region.set_edge", r#"{"edge": "end"}"#),
+    ("Repeat Multiple...", "studio.repeat_dialog", "{}"),
     ("Cut", "edit.cut", "{}"),
     ("Copy", "edit.copy", "{}"),
     ("Paste", "edit.paste", "{}"),

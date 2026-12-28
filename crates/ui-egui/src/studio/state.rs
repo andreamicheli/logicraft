@@ -249,6 +249,9 @@ pub struct StudioState {
     /// The Solo tool is held on a region.
     #[serde(skip)]
     pub(super) holding_solo: bool,
+    /// Repeat Multiple was asked for.
+    #[serde(skip)]
+    pub(super) repeat_asked: bool,
     /// The Automation Select tool's points.
     #[serde(skip)]
     pub(super) picked: Option<super::auto_select::Picked>,
@@ -292,6 +295,7 @@ impl Default for StudioState {
             press_added: false,
             entry: None,
             holding_solo: false,
+            repeat_asked: false,
             picked: None,
             zooms: Vec::new(),
         }

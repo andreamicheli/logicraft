@@ -31,6 +31,7 @@ mod piano_roll;
 mod quick_controls;
 mod region_inspector;
 pub(crate) mod regions;
+pub(crate) mod repeat;
 mod right;
 pub(crate) mod solo;
 mod state;

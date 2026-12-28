@@ -32,6 +32,7 @@ pub const UI_COMMANDS: &[(&str, &str, &str, Option<&str>)] = &[
     ("studio.cycle", "Cycle Range", "", None),
     ("studio.cycle_selection", "Set the Cycle to the Selection", "", None),
     ("studio.tool", "Studio Tool", "", None),
+    ("studio.repeat_dialog", "Repeat Multiple...", "", None),
     ("studio.tool_menu", "Studio Tool Menu", "", None),
     ("studio.split", "Split Regions at the Playhead", "", None),
     ("studio.loop_regions", "Loop the Selected Regions", "", None),

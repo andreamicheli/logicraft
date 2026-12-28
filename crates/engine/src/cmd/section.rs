@@ -92,7 +92,7 @@ fn has_section(e: &Engine) -> std::result::Result<(), String> {
     if e.section.is_some() { Ok(()) } else { Err("copy or cut a section first".into()) }
 }
 
-fn head(e: &Engine) -> Samples {
+pub(super) fn head(e: &Engine) -> Samples {
     if e.transport.playing || e.pastes_at_playhead { e.transport.position } else { e.session().edit.playhead }
 }
 

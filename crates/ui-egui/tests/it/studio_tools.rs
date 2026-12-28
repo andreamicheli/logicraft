@@ -233,3 +233,23 @@ fn option_zooms_to_a_box_and_back_and_shift_places_the_playhead_and_cycle_edges(
     assert_eq!(cycle.start, 48_000);
     assert!(cycle.end > 192_000, "the nearer edge moved");
 }
+
+#[test]
+fn a_bracket_trims_to_the_playhead_and_repeat_multiple_is_answered_by_key() {
+    let (mut h, kick) = set_up();
+    run(&mut h, "studio.automation_view", json!({"value": false}));
+    let clips = |h: &H| h.state().engine.session().track(kick).unwrap().clips().to_vec();
+    let others: Vec<u64> = clips(&h).iter().skip(1).map(|c| c.id.0).collect();
+    run(&mut h, "arrange.delete", json!({"clips": others}));
+    let c = clips(&h)[0].clone();
+    run(&mut h, "edit.select", json!({"tracks": [kick.0], "clips": [c.id.0]}));
+    run(&mut h, "transport.locate", json!({"at": c.start + 96_000}));
+    h.key_press(Key::CloseBracket);
+    h.run_steps(3);
+    assert_eq!(clips(&h)[0].range().end, c.start + 96_000, "{:?}", h.state().ui.status);
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::R);
+    h.run_steps(3);
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    assert_eq!(clips(&h).len(), 3, "{:?}", h.state().ui.status);
+}

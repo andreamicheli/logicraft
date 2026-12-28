@@ -52,6 +52,7 @@ mod plugin_state;
 mod plugins;
 mod query;
 mod region;
+mod region_edit;
 pub mod reverse;
 mod room_tone;
 pub(crate) mod sampler;
@@ -259,6 +260,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(room_tone::specs());
         v.extend(extension::specs());
         v.extend(section::specs());
+        v.extend(region_edit::specs());
         v.extend(reverse::specs());
         v.extend(region::specs());
         v.extend(midifx::specs());
