@@ -15,7 +15,7 @@ fn id_of(name: &str) -> String {
 fn scan_lists_both_audio_modules_but_not_the_controller_class() {
     let dir = fixture_dir();
     let found = soundcraft_vst3_host::scan_paths(&[dir.to_path_buf()]);
-    assert_eq!(found.len(), 10, "{found:?}");
+    assert_eq!(found.len(), 11, "{found:?}");
     let g = found.iter().find(|d| d.name == "Fixture Gain").unwrap();
     // `uid()` lays out the first 8 bytes differently on Windows (COM GUID order).
     let want = if cfg!(windows) { "vst3:001D0A5C111122223333444455556666" } else { "vst3:5C0A1D00111122223333444455556666" };
@@ -125,6 +125,20 @@ fn a_plugin_that_takes_mono_in_with_stereo_out_makes_stereo_from_mono() {
     p.process(&mut io, 64);
     assert!(io[0][32] > 0.0, "the right input is heard");
     assert!(io[0][32] > io[1][32], "its two sides differ: {} {}", io[0][32], io[1][32]);
+}
+
+#[test]
+fn a_side_chain_bus_hears_the_key_and_the_track_itself_without_one() {
+    let mut p = soundcraft_vst3_host::create(&id_of("Fixture Keyed")).unwrap();
+    p.prepare(48_000.0, 64, 2);
+    assert!(p.accepts_key());
+    let key = vec![vec![0.25f32; 64]; 2];
+    let mut io = vec![vec![0.5f32; 64]; 2];
+    p.process_keyed(&mut io, &key, 64);
+    assert!(io.iter().flatten().all(|&x| x == 0.75), "{:?}", &io[0][..4]);
+    let mut io = vec![vec![0.5f32; 64]; 2];
+    p.process(&mut io, 64);
+    assert!(io.iter().flatten().all(|&x| x == 1.0), "unkeyed, it hears its own input: {:?}", &io[0][..4]);
 }
 
 #[test]
