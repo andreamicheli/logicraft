@@ -343,7 +343,7 @@ fn named_clips(e: &Engine, p: &Value, id: &str) -> Result<Option<(Vec<ClipId>, O
     Ok(Some((clip_ids_param(e, p), part.filter(|r| !r.is_empty()))))
 }
 
-fn cut_copy(e: &mut Engine, p: &Value, cut: bool, id: &str) -> Result<Value> {
+pub(super) fn cut_copy(e: &mut Engine, p: &Value, cut: bool, id: &str) -> Result<Value> {
     let named = if cut { named_clips(e, p, id)? } else { None };
     // The parts of the named clips that go, by track; without named clips it is the whole range.
     let mut parts: Vec<(TrackId, Range)> = Vec::new();
@@ -521,7 +521,7 @@ pub(super) fn clipboard_for_paste(e: &mut Engine, id: &str, dest: usize, until: 
 }
 
 /// Pastes the clipboard at an explicit position or at the current edit insertion point.
-fn paste(e: &mut Engine, p: &Value) -> Result<Value> {
+pub(super) fn paste(e: &mut Engine, p: &Value) -> Result<Value> {
     let mut tracks = tracks_required(e, "edit.paste", p)?;
     let given = position_param(e, "edit.paste", p, "at")?;
     let at_playhead = given.is_none() && p.get("at_playhead").and_then(Value::as_bool).unwrap_or(e.pastes_at_playhead);

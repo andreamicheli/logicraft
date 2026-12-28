@@ -778,6 +778,8 @@ pub struct Engine {
     /// Paste with no `at` goes to the playhead and moves it past what was pasted, not to the
     /// edit selection. The window sets it in the layout that works that way.
     pub pastes_at_playhead: bool,
+    /// What Copy Section or Cut Section took ([`cmd::section`]).
+    pub section: Option<std::sync::Arc<cmd::section::Section>>,
     /// The region the Solo tool is playing alone ([`solo_region`]).
     pub region_solo: Option<solo_region::RegionSolo>,
     /// That output has stopped asking for audio, and has not asked since: `file.preview_audio` then
@@ -1082,6 +1084,7 @@ impl Engine {
             transport_requests: Vec::new(),
             prefers_take_folders: false,
             pastes_at_playhead: false,
+            section: None,
             region_solo: None,
             transport: TransportStatus::default(),
             live_audio: false,
@@ -1421,6 +1424,7 @@ impl Engine {
         no_input::upgrade_legacy_inputs(&mut s);
         folders::normalize_folder_order(&mut s);
         open_with_zoom_toggle_off(&mut s);
+        self.section = None;
         open_with_view_in_range(&mut s);
         open_with_armed_input_monitoring_off(&mut s);
         if s.edit.link_timeline_edit {
