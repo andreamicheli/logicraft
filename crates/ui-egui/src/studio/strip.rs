@@ -20,7 +20,7 @@ const EQ_H: f32 = 28.0;
 const PAN_H: f32 = 32.0;
 const READ_H: f32 = 14.0;
 /// The least the fader and meter are drawn at: the slots above scroll before the fader gets any shorter.
-const FADER_MIN: f32 = 112.0;
+const FADER_MIN: f32 = 92.0;
 const MOST_INSERTS: usize = 10;
 const MOST_SENDS: usize = 10;
 
