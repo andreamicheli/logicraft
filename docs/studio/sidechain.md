@@ -21,7 +21,7 @@ bass that pumps with the kick, a gate on a pad that opens with the drums.
 | Built-in maximizer, de-esser | no: the maximizer's ceiling depends on detecting its own input |
 | CLAP with a second audio input port | yes |
 | VST3 with a second audio input bus | yes; without a key that bus hears the track itself |
-| Audio Unit | no: the host does not feed side chains yet |
+| Audio Unit with a second input element (effects) | yes; without a key that element hears the track itself. Built and type-checked for macOS, not yet run there |
 
 ## Signal and timing
 
