@@ -239,6 +239,9 @@ pub struct StudioState {
     /// An automation value being typed.
     #[serde(skip)]
     pub(super) entry: Option<super::automation::Entry>,
+    /// Playing with the computer keyboard.
+    #[serde(skip)]
+    pub(super) typing: super::typing::Typing,
     /// The views the Zoom tool left, to go back to.
     #[serde(skip)]
     pub(super) zooms: Vec<(f64, i64)>,
@@ -277,6 +280,7 @@ impl Default for StudioState {
             clips_seen: None,
             press_added: false,
             entry: None,
+            typing: Default::default(),
             zooms: Vec::new(),
         }
     }

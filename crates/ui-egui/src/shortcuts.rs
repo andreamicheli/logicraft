@@ -280,6 +280,9 @@ pub fn handle(app: &mut SoundApp, ctx: &egui::Context) {
     crate::keymap::sync(&app.ui.shortcuts);
     crate::keymap::sync_layout(crate::studio::on(app));
     let root = ctx.viewport_id() == egui::ViewportId::ROOT;
+    if root {
+        crate::studio::typing::take_keys(app, ctx);
+    }
     // Left by a pass that ended before its panels: too old to run. Another viewport's pass runs in between and
     // must not wipe the main window's.
     if root {

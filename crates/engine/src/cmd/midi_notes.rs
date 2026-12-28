@@ -14,7 +14,7 @@ const MAX_NOTES: usize = 100_000;
 const MAX_CLIPS: usize = 1_000;
 
 /// The note commands `midi.notes_each` runs on several regions.
-const EACH: [&str; 11] = [
+const EACH: [&str; 13] = [
     "midi.notes_move",
     "midi.notes_set",
     "midi.notes_velocity",
@@ -26,6 +26,8 @@ const EACH: [&str; 11] = [
     "midi.notes_split",
     "midi.notes_duplicate",
     "midi.notes_fix_overlaps",
+    "midi.notes_glue",
+    "midi.range_delete",
 ];
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -62,7 +64,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Edit Notes of Several Regions",
             [],
             None,
-            "{command: a note command such as midi.notes_move, clips: [{clip, indices: [n]}], params?: {…its other parameters}} — one undo step for all regions → {results: [{clip, …}]}",
+            "{command: a note command such as midi.notes_move, clips: [{clip, indices: [n], …parameters for this region alone, such as at_ticks}], params?: {…its other parameters}} — one undo step for all regions → {results: [{clip, …}]}",
             always,
             each
         ),
@@ -211,8 +213,8 @@ fn each(e: &mut Engine, p: &Value) -> Result<Value> {
             return Err(bad(CMD, "a region is named twice"));
         }
         let mut params = shared.clone();
+        params.extend(c.as_object().into_iter().flatten().map(|(k, v)| (k.clone(), v.clone())));
         params.insert("clip".into(), json!(id));
-        params.insert("indices".into(), c.get("indices").cloned().unwrap_or(Value::Null));
         let mut reply = run(e, &Value::Object(params))?;
         if let Some(Value::Array(map)) = reply.as_object_mut().and_then(|r| r.remove("note_map")) {
             maps.extend(map);

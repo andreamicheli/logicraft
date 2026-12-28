@@ -148,6 +148,7 @@ mod studio;
 mod studio_audio_editor;
 mod studio_gestures;
 mod studio_piano_roll;
+mod studio_typing;
 mod studio_warp;
 mod sub_counter;
 mod surround_panner;

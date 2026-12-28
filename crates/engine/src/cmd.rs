@@ -43,6 +43,7 @@ mod midi_set;
 mod midifx;
 mod mix;
 pub(crate) mod more_util;
+mod note_names;
 mod options;
 mod param_key;
 mod pattern;
@@ -127,6 +128,7 @@ pub use midi::{
 };
 pub use midi_roll::ctrl_kind;
 pub use mix::{DEFAULT_GROUP_ATTRIBUTES, GROUP_ATTRIBUTES, GroupAttribute, group_members};
+pub use note_names::key_names;
 
 pub(crate) use edit::remember_selection;
 pub(crate) use mix::{LinkedMoves, current_value};
@@ -226,6 +228,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(midi_range::specs());
         v.extend(midi_clipboard::specs());
         v.extend(midi_notes::specs());
+        v.extend(note_names::specs());
         v.extend(midi_overlaps::specs());
         v.extend(midi_set::specs());
         v.extend(midi_roll::specs());
