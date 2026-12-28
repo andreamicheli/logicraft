@@ -1494,7 +1494,7 @@ pub fn show(app: &mut SoundApp, ui: &mut egui::Ui) {
                     ui.horizontal(|ui| {
                         let shown = if mp3.only { "MP3" } else { format.container().name() };
                         egui::ComboBox::from_label(crate::localization::text("Format")).selected_text(shown).show_ui(ui, |ui| {
-                            for &f in EncodeFormat::ALL {
+                            for &f in EncodeFormat::ALL.iter().filter(|f| f.is_built()) {
                                 if ui.selectable_label(!mp3.only && *format == f, f.container().name()).clicked() {
                                     (*format, mp3.only) = (f, false);
                                 }

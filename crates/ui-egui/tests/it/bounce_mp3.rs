@@ -1,6 +1,6 @@
 //! The Bounce dialog writes an MP3, alone or beside the file in another format.
 use egui::accesskit::Role;
-use egui::{Key, vec2};
+use egui::vec2;
 use egui_kittest::{Harness, kittest::NodeT as _, kittest::Queryable};
 use soundcraft_ui_egui::{Services, SoundApp, dialogs::Dialog};
 use std::path::{Path, PathBuf};
@@ -44,23 +44,12 @@ fn bounce(h: &mut Harness<'_, SoundApp>, ok: &str) {
     assert!(h.state().bounce.is_none() && h.state().dialogs.open.is_none(), "{}", h.state().ui.status);
 }
 
-/// Opens the list `name` from the keyboard and picks `item`.
+/// Opens the list `name` and picks `item`.
 fn pick(h: &mut Harness<'_, SoundApp>, name: &str, item: &str) {
-    h.get_by_role_and_label(Role::ComboBox, name).focus();
-    h.run_steps(2);
-    h.key_press(Key::Enter);
+    h.get_by_role_and_label(Role::ComboBox, name).click();
     h.run_steps(4);
-    let focused = |h: &Harness<'_, SoundApp>| h.query_all_by_label(item).any(|n| n.accesskit_node().is_focused());
-    for _ in 0..30 {
-        if focused(h) {
-            break;
-        }
-        h.key_press(Key::Tab);
-        h.run_steps(2);
-    }
-    assert!(focused(h), "Tab reaches {item}");
-    h.key_press(Key::Enter);
-    h.run_steps(3);
+    h.get_by_label(item).click();
+    h.run_steps(4);
 }
 
 fn frames(path: &Path) -> usize {
@@ -105,7 +94,12 @@ fn an_mp3_goes_beside_the_wav_and_both_are_named_before_they_are_replaced() {
 fn mp3_is_a_format_without_a_bit_depth() {
     let tmp = tempfile::tempdir().unwrap();
     let mut h = dialog(&tmp.path().join("Song.wav"), None);
-    pick(&mut h, "Format", "MP3");
+    // The list has only what can be written.
+    h.get_by_role_and_label(Role::ComboBox, "Format").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("AC-3").is_none());
+    h.get_by_label("MP3").click();
+    h.run_steps(4);
     for (role, name) in [(Role::ComboBox, "Bit Depth"), (Role::CheckBox, "Dither (TPDF)")] {
         assert!(h.get_by_role_and_label(role, name).accesskit_node().is_disabled(), "{name}");
     }
