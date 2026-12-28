@@ -24,7 +24,7 @@ pub(crate) fn insert(app: &mut SoundApp, ui: &Ui, resp: &Response, track: TrackI
         run(app, "mix.insert_remove", json!({"track": track.0, "slot": slot}));
     } else {
         let bypassed = app.engine.session().track(track).and_then(|t| t.mixer.inserts.get(slot)?.as_ref()).is_some_and(|i| i.bypass);
-        run(app, "mix.insert_bypass", json!({"track": track.0, "slot": slot, "bypass": !bypassed}));
+        run(app, "mix.insert_bypass", json!({"track": track.0, "slot": slot, "value": !bypassed}));
     }
     true
 }

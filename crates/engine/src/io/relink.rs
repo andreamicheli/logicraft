@@ -5,6 +5,7 @@
 //! when it is that recording. Bringing audio back is no edit: every version of the session Undo and Redo hold gets it too.
 
 use super::session::{linked, open_for_relink};
+use super::{file_found, folder_entries, folder_found};
 use crate::{Engine, EngineError, Result, file_access};
 use serde_json::{Value, json};
 use soundcraft_model::{Session, Source, SourceAudio, SourceId};
@@ -66,9 +67,12 @@ impl Relink {
 
     fn look(self, cancelled: &mut dyn FnMut() -> bool) -> Result<Relinked> {
         file_access::check_read(&self.path).map_err(EngineError::Io)?;
-        let kind = std::fs::metadata(&self.path).map_err(|err| EngineError::Io(format!("{}: {err}", self.path.display())))?;
+        let folder = folder_found(&self.path);
+        if !folder && !file_found(&self.path) {
+            return Err(EngineError::Io(format!("{}: no such file or folder", self.path.display())));
+        }
         let (mut files, mut cut_short) = (HashMap::new(), false);
-        if kind.is_dir() {
+        if folder {
             let names = self.missing.iter().filter_map(|src| file_name(&src.path)).map(|name| (name, Vec::new())).collect();
             (files, cut_short) = search(&self.path, names, cancelled)?;
         } else if self.missing.len() > 1 {
@@ -79,7 +83,7 @@ impl Relink {
             if cancelled() {
                 return Err(EngineError::Io("cancelled".into()));
             }
-            let result = if kind.is_dir() {
+            let result = if folder {
                 self.choose(src, file_name(&src.path).and_then(|name| files.get(&name)).map_or(&[][..], Vec::as_slice))
             } else {
                 self.open(src, &self.path)
@@ -142,8 +146,8 @@ fn search(
     let (mut seen, mut cut_short) = (0, false);
     while let Some((dir, depth)) = folders.pop() {
         // One that can't be read holds nothing this can find.
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-        for entry in entries.flatten() {
+        let Ok(entries) = folder_entries(&dir) else { continue };
+        for entry in entries {
             if cancelled() {
                 return Err(EngineError::Io("cancelled".into()));
             }
@@ -151,15 +155,14 @@ fn search(
             if seen > MOST_ENTRIES {
                 return Ok((names, true));
             }
-            let Ok(kind) = entry.file_type() else { continue };
-            if kind.is_dir() {
+            if entry.is_dir {
                 if depth < DEEPEST {
-                    folders.push((entry.path(), depth + 1));
+                    folders.push((entry.path, depth + 1));
                 } else {
                     cut_short = true;
                 }
-            } else if let Some(at) = names.get_mut(&entry.file_name().to_string_lossy().to_lowercase()) {
-                at.push(entry.path());
+            } else if let Some(at) = names.get_mut(&entry.name.to_lowercase()) {
+                at.push(entry.path);
             }
         }
     }

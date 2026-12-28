@@ -13,7 +13,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Copy Channel Setting",
             [],
             None,
-            "{track?} → {setting} — the strip's plug-ins, instrument and sends, for `strip.paste` in this session",
+            "{track? | tracks?: the first is copied} → {setting} — the strip's plug-ins, instrument and sends, for `strip.paste` in this session",
             has_selection,
             copy
         ),
