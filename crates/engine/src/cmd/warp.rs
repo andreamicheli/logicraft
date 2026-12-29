@@ -146,7 +146,7 @@ fn warped(s: &Session, cmd: &str, id: ClipId) -> Result<(Clip, WarpClip)> {
     if warp::in_folder(c) {
         return Err(bad(cmd, warp::why_not_in_folder(c)));
     }
-    if s.track(t).and_then(warp::algorithm).is_none() {
+    if s.track(t).and_then(|t| warp::algorithm_of(t, c)).is_none() {
         return Err(bad(cmd, format!("Warp is off for the track of “{}”; `warp.track` turns it on", c.name)));
     }
     let w = WarpClip::of(s, c).ok_or_else(|| bad(cmd, format!("“{}” can't be warped: its speed was changed or its audio is missing", c.name)))?;
@@ -175,7 +175,7 @@ fn region(e: &mut Engine, p: &Value) -> Result<Value> {
         if warp::in_folder(c) {
             return Err(bad(REGION, warp::why_not_in_folder(c)));
         }
-        let w = WarpClip::of(s, c).filter(|_| s.track(t).and_then(warp::algorithm).is_some());
+        let w = WarpClip::of(s, c).filter(|_| s.track(t).and_then(|t| warp::algorithm_of(t, c)).is_some());
         all.push((id, w.ok_or_else(|| bad(REGION, format!("“{}” is not an audio region on a track with Warp on", c.name)))?));
     }
     if all.is_empty() {
@@ -201,7 +201,7 @@ fn get(e: &mut Engine, p: &Value) -> Result<Value> {
     let mut regions = Vec::new();
     for id in clip_ids_param(e, p) {
         let (t, c) = s.find_clip(id).ok_or_else(|| bad(GET, format!("no clip {} on a playlist shown", id.0)))?;
-        let algorithm = s.track(t).and_then(warp::algorithm);
+        let algorithm = s.track(t).and_then(|t| warp::algorithm_of(t, c));
         let Some(w) = WarpClip::of(s, c).filter(|w| algorithm.is_some() && !w.off) else {
             regions.push(json!({"clip": id.0, "on": false}));
             continue;
@@ -229,13 +229,21 @@ fn detect(e: &mut Engine, p: &Value) -> Result<Value> {
     sources.sort_unstable();
     sources.dedup();
     let mut found = Vec::new();
+    let mut waits = false;
     for source in sources {
-        let list = {
+        let made = {
             let s = e.session();
             let audio = s.pool.get(SourceId(source)).ok_or_else(|| bad(DETECT, "the audio file is missing"))?;
-            warp::detect(audio, s.sample_rate, sensitivity).map_err(|why| bad(DETECT, &why))?
+            let task = warp::Task::Transients { audio: std::sync::Arc::clone(audio), rate: s.sample_rate, sensitivity };
+            e.slow(task).map_err(|why| bad(DETECT, &why))?
         };
-        found.push((source, list));
+        match made {
+            Some(warp::Made::Transients(list)) => found.push((source, list)),
+            _ => waits = true,
+        }
+    }
+    if waits {
+        return Ok(Value::Null);
     }
     let files: Vec<Value> = found.iter().map(|(source, list)| json!({"source": source, "transients": list.len()})).collect();
     for (source, list) in found {

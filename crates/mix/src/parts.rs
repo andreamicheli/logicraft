@@ -9,15 +9,16 @@
 //!
 //! Parts are only an offer: what doesn't fit, or isn't there, `sync` makes as before.
 
-use super::clips::{ClipFx, clip_fx_modules};
+use super::clips::{ClipFx, OTHER_HAND, clip_fx_modules};
 use super::instances::{INSTRUMENT_SLOT, PreparedInstance, create_instance_for, is_third_party, made_outside};
 use super::lfe::LfeFeeds;
 use super::routing::{processing_order, structure_fingerprint};
 use super::send_automation::SignalAge;
+use super::sidechain::{self, KeyState, Tap};
 use super::strip::{BusBuf, DelayLine, PluginSlot, SlotRoom, Strip, strip_channels};
 use super::{MAX_CHANNELS, MixEngine, Overlaps, SampleSource, StripMeter, is_live, main_channels, waits_as_output};
-use soundcraft_model::{Bus, BusId, Insert, Session, SourceAudio, Track, TrackId};
-use std::collections::{BTreeMap, HashMap};
+use soundcraft_model::{Bus, BusId, Clip, Insert, KeySource, Session, SourceAudio, Track, TrackId};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Bound;
 use std::sync::Arc;
 
@@ -61,6 +62,9 @@ pub struct Parts {
     main: Option<Vec<Vec<f32>>>,
     /// Rooms for the LFE low-pass where a track's sends have none yet.
     lfe: Vec<(TrackId, LfeFeeds)>,
+    /// Side chain room for the newly keyed inserts, and taps for the new key sources.
+    keys: Vec<(TrackId, usize, Box<KeyState>)>,
+    taps: Vec<(TrackId, Tap)>,
     /// What the instruments play their new samples from.
     samples: Vec<(TrackId, Arc<SourceAudio>, u64, Arc<dyn SampleSource>)>,
     old_samples: Vec<Arc<dyn SampleSource>>,
@@ -77,6 +81,7 @@ struct Larger {
     meters: HashMap<TrackId, StripMeter>,
     busses: HashMap<BusId, BusBuf>,
     adopt: HashMap<(TrackId, usize), PreparedInstance>,
+    taps: HashMap<TrackId, Tap>,
     work: Vec<(usize, Strip)>,
     solo_muted: Vec<bool>,
     aux_fed: Vec<BusId>,
@@ -131,6 +136,14 @@ impl Offered {
 
     pub(crate) fn slot(&mut self, t: TrackId, idx: usize, id: &str, ch: usize) -> Option<PluginSlot> {
         self.take(|p| &mut p.slots, |(track, i, slot)| (*track, *i, slot.ch) == (t, idx, ch) && slot.id == id).map(|(_, _, slot)| slot)
+    }
+
+    pub(crate) fn key(&mut self, t: TrackId, idx: usize) -> Option<Box<KeyState>> {
+        self.take(|p| &mut p.keys, |(track, i, _)| (*track, *i) == (t, idx)).map(|(.., key)| key)
+    }
+
+    pub(crate) fn tap(&mut self, t: TrackId) -> Option<Tap> {
+        self.take(|p| &mut p.taps, |(track, _)| *track == t).map(|(_, tap)| tap)
     }
 
     pub(crate) fn room(&mut self, t: TrackId, idx: usize, id: &str) -> Option<SlotRoom> {
@@ -217,7 +230,7 @@ impl Offered {
                     continue;
                 }
                 for (clip, fx) in offered.iter_mut() {
-                    let wanted = clip_fx_modules(s, *clip);
+                    let wanted = clip_fx_modules(s, *clip & !OTHER_HAND);
                     if let Some(own) = strip.clip_fx.get_mut(clip) {
                         fx.take_over(own, wanted);
                     }
@@ -311,6 +324,7 @@ impl MixEngine {
             swap_larger_map(&mut self.meters, &mut l.meters);
             swap_larger_map(&mut self.busses, &mut l.busses);
             swap_larger_map(&mut self.adopt, &mut l.adopt);
+            swap_larger_map(&mut self.keys.taps, &mut l.taps);
             swap_larger_vec(&mut self.work, &mut l.work);
             swap_larger_vec(&mut self.solo_muted, &mut l.solo_muted);
             swap_larger_vec(&mut self.aux_fed, &mut l.aux_fed);
@@ -346,6 +360,9 @@ pub struct PartsMaker {
     key: StructureKey,
     tracks: HashMap<TrackId, usize>,
     slots: HashMap<(TrackId, usize), (String, usize)>,
+    /// The keyed inserts, with the width of their strip, and the key sources.
+    keyed: HashMap<(TrackId, usize), usize>,
+    tapped: HashSet<TrackId>,
     busses: HashMap<BusId, usize>,
     clip_fx: ClipEffects,
     /// Which sends of each track have room to wait.
@@ -375,7 +392,10 @@ fn clip_effects(s: &Session) -> ClipEffects {
     let mut out = ClipEffects::new();
     if !modules.is_empty() {
         for t in &s.tracks {
-            let of_track: BTreeMap<_, _> = t.clips().iter().filter(|c| c.is_audio()).filter_map(|c| Some((c.id.0, *modules.get(&c.id.0)?))).collect();
+            let of = |c: &Clip, key: u64| c.is_audio().then(|| Some((key, *modules.get(&c.id.0)?))).flatten();
+            let regions = t.clips().iter().filter_map(|c| of(c, c.id.0));
+            let cells = crate::grid::cells(t).flat_map(|(c, _)| [of(c, c.id.0), of(c, c.id.0 | OTHER_HAND)]).flatten();
+            let of_track: BTreeMap<_, _> = regions.chain(cells).collect();
             if !of_track.is_empty() {
                 out.insert(t.id, of_track);
             }
@@ -550,6 +570,25 @@ impl PartsMaker {
             outputs: Room::larger(had.room.outputs, s.outputs.len()),
         };
         now.clip_fx = clip_fx;
+        let (mut new_keys, mut new_taps) = (Vec::new(), Vec::new());
+        for t in &s.tracks {
+            let ch = strip_channels(t, main_ch);
+            for (i, ins) in t.mixer.inserts.iter().enumerate() {
+                let Some(ins) = ins.as_ref().filter(|x| sidechain::key_of(x).is_some()) else { continue };
+                now.keyed.insert((t.id, i), ch);
+                if had.keyed.get(&(t.id, i)) != Some(&ch) {
+                    new_keys.push((t.id, i, KeyState::new(ch, max_block)));
+                }
+                if let Some(KeySource::Track(src)) = sidechain::source_of(s, ins)
+                    && now.tapped.insert(*src)
+                    && !had.tapped.contains(src)
+                {
+                    new_taps.push((*src, Tap::new(max_block)));
+                }
+            }
+        }
+        // The engine keeps a tap once it has one.
+        now.tapped.extend(had.tapped.iter().copied());
         let larger = Larger::new(had.room, now.room);
         let parts = Parts {
             key,
@@ -565,6 +604,8 @@ impl PartsMaker {
             larger,
             main,
             lfe: new_lfe,
+            keys: new_keys,
+            taps: new_taps,
             // An instrument can go, and another sample come for the same one.
             old_samples: Vec::with_capacity(had.samples.len().saturating_add(samples.len())),
             samples,
@@ -610,6 +651,7 @@ impl Larger {
             meters: HashMap::with_capacity(tracks),
             busses: HashMap::with_capacity(busses),
             adopt: HashMap::with_capacity(slots),
+            taps: HashMap::with_capacity(tracks),
             work: Vec::with_capacity(tracks),
             solo_muted: Vec::with_capacity(tracks),
             // One per aux at most, also for an aux whose bus is gone.

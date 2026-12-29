@@ -156,7 +156,7 @@ pub fn new_scheme_id(s: &Session) -> u64 {
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum EngineError {
-    #[error("unknown command `{0}`")]
+    #[error("unknown command `{0}`{hint}", hint = cmd::names::hint(.0))]
     UnknownCommand(String),
     #[error("`{0}` is not available: {1}")]
     Disabled(String, String),
@@ -775,6 +775,11 @@ pub struct Engine {
     /// Recording over a region makes a take folder unless the session says otherwise. The window
     /// sets it in the layout that shows folders.
     pub prefers_take_folders: bool,
+    /// Paste with no `at` goes to the playhead and moves it past what was pasted, not to the
+    /// edit selection. The window sets it in the layout that works that way.
+    pub pastes_at_playhead: bool,
+    /// What Copy Section or Cut Section took ([`cmd::section`]).
+    pub section: Option<std::sync::Arc<cmd::section::Section>>,
     /// The region the Solo tool is playing alone ([`solo_region`]).
     pub region_solo: Option<solo_region::RegionSolo>,
     /// That output has stopped asking for audio, and has not asked since: `file.preview_audio` then
@@ -857,6 +862,9 @@ pub struct Engine {
     made: Vec<(u64, Result<Value>)>,
     stock: Vec<(warp::Task, std::result::Result<warp::Made, String>)>,
     again: Option<deferred::Pending>,
+    /// The audio the running command waits for before it changes anything ([`Self::slow`]).
+    asked: Vec<warp::Task>,
+    goes: u32,
     /// The edit made again was set aside again.
     set_aside: bool,
     serials: u64,
@@ -1078,6 +1086,8 @@ impl Engine {
             note_clipboard: NoteClipboard::default(),
             transport_requests: Vec::new(),
             prefers_take_folders: false,
+            pastes_at_playhead: false,
+            section: None,
             region_solo: None,
             transport: TransportStatus::default(),
             live_audio: false,
@@ -1117,6 +1127,8 @@ impl Engine {
             pending: Default::default(),
             made: Vec::new(),
             stock: Vec::new(),
+            asked: Vec::new(),
+            goes: 0,
             again: None,
             set_aside: false,
             serials: 0,
@@ -1417,6 +1429,7 @@ impl Engine {
         no_input::upgrade_legacy_inputs(&mut s);
         folders::normalize_folder_order(&mut s);
         open_with_zoom_toggle_off(&mut s);
+        self.section = None;
         open_with_view_in_range(&mut s);
         open_with_armed_input_monitoring_off(&mut s);
         if s.edit.link_timeline_edit {
@@ -2046,6 +2059,7 @@ impl Engine {
         }
         takes::follow(&before, &mut self.doc);
         live_loop::follow(&before, &mut self.doc);
+        grid::follow(&before, &mut self.doc);
         // The clips that the edit took out leave no Clip Effects behind. Undo has them in `before`.
         clip_effects::forget_gone(&before, &mut self.doc);
         let (from, to) = (undo_options::Options::of(&before.edit), undo_options::Options::of(&self.doc.edit));
@@ -2152,6 +2166,7 @@ impl Engine {
         if self.blocked_while_recording(id) {
             return Err(EngineError::Disabled(id.to_string(), "stop recording first".into()));
         }
+        let params = &*cmd::names::resolved(self, id, params)?;
         if let Err(reason) = (spec.enabled)(self) {
             // A call that names its targets (tracks, clips, a range) does not need a selection;
             // the command itself validates them.
@@ -2173,6 +2188,10 @@ impl Engine {
         let messages_total = self.messages_total;
         let rendered = io::begin_rendered();
         let again = self.again.take();
+        if self.depth == 0 {
+            self.asked.clear();
+            self.goes = Self::goes(again.as_ref());
+        }
         self.depth += 1;
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match again.as_ref().and_then(|p| self.redo_aside(p)) {
             Some(v) => Ok(v),
@@ -2224,9 +2243,18 @@ impl Engine {
         match result {
             Ok(v) => {
                 io::end_rendered(rendered, false);
+                if outermost && !self.asked.is_empty() {
+                    let tasks = std::mem::take(&mut self.asked);
+                    let aside = deferred::Aside { id: id.into(), params: params.clone(), label: spec.label, before, gens, value: v.clone(), tasks };
+                    self.put_aside(aside, again, dirty, true);
+                    return Ok(v);
+                }
                 // A command that adds or reorders tracks may leave a folder apart from its members
                 // (a new track inserted after a member, say): put the folder order back, in the same
                 // step.
+                if !Arc::ptr_eq(&before, &self.doc) && folders::tracks_changed(&before, &self.doc) {
+                    folders::sync_stack_faders(Arc::make_mut(&mut self.doc));
+                }
                 if !Arc::ptr_eq(&before, &self.doc) && folders::tracks_changed(&before, &self.doc) && !folders::in_folder_order(&self.doc) {
                     folders::normalize_folder_order(Arc::make_mut(&mut self.doc));
                 }
@@ -2276,12 +2304,13 @@ impl Engine {
                     if pattern::follow(&before, &mut self.doc) {
                         self.message(pattern::DETACHED_MESSAGE);
                     }
+                    pattern::lanes::follow(&before, &mut self.doc);
                     // Warped regions are rendered anew where the edit calls for it, in the same step too.
                     let tasks = self.follow_warp(&before, outermost, Self::goes(again.as_ref()));
                     if !tasks.is_empty() {
                         let aside =
                             deferred::Aside { id: id.into(), params: params.clone(), label: spec.label, before, gens, value: v.clone(), tasks };
-                        self.put_aside(aside, again, dirty);
+                        self.put_aside(aside, again, dirty, false);
                         return Ok(v);
                     }
                     let label = self.undo_name.take().unwrap_or(spec.label);

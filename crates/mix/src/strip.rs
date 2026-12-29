@@ -10,6 +10,7 @@ use super::param_steps::{run_plugin, step_at};
 use super::parts::Offered;
 use super::routing::active_vca;
 use super::send_automation::{Clock, SignalAge};
+use super::sidechain::{InsertRun, KeyState};
 use super::{
     AutoParam, BusId, ChannelFormat, MAX_CHANNELS, PanLaw, Plugin, Range, Route, SampleSource, Samples, Session, SourceAudio, Track, TrackId,
     TrackKind, Transport, db_to_gain,
@@ -318,7 +319,7 @@ pub(crate) struct Strip {
     pub(crate) clip_fx: HashMap<u64, ClipFx>,
     /// How many clip effects this strip had to make or drop itself.
     pub(crate) clip_fx_made: usize,
-    clipbuf: Vec<Vec<f32>>,
+    pub(crate) clipbuf: Vec<Vec<f32>>,
     /// Total latency of the active inserts (samples).
     pub(crate) latency: usize,
     /// Sample ages of the selected send taps after their actual applied alignment.
@@ -349,6 +350,10 @@ pub(crate) struct Strip {
     /// The low-passes of this strip's LFE sends, when the session filters them.
     pub(crate) lfe: super::lfe::LfeFeeds,
     pub(crate) failures: PluginFailures,
+    /// The side chain of each insert that has one, by slot.
+    pub(crate) keys: Vec<Option<Box<KeyState>>>,
+    /// Another track listens to this one, so its pre-fader sound is kept.
+    pub(crate) tapped: bool,
     /// The cells of the track that play or wait.
     pub(crate) grid: crate::grid::play::StripGrid,
 }
@@ -541,6 +546,7 @@ impl Strip {
         self.align.clear();
         self.align_pre.clear();
         self.out_extra.clear();
+        self.keys.iter_mut().flatten().for_each(|k| k.reset());
         self.send_extra.iter_mut().for_each(DelayLine::clear);
     }
 
@@ -649,6 +655,9 @@ impl Strip {
             outbuf: Vec::new(),
             lfe: super::lfe::LfeFeeds::new(),
             failures: PluginFailures::default(),
+            // Room for every insert slot, so sizing it takes nothing while playing.
+            keys: Vec::with_capacity(16),
+            tapped: false,
             grid: crate::grid::play::StripGrid::new(),
         }
     }
@@ -662,6 +671,14 @@ pub(crate) fn place<T>(v: &Vec<T>) -> (usize, usize) {
 }
 
 impl Strip {
+    /// Has room in `clipbuf` for a block. It is there already where the host made the strip's parts.
+    pub(crate) fn make_clipbuf(&mut self, frames: usize) {
+        let nch = self.buf.len();
+        if self.clipbuf.len() != nch || self.clipbuf.first().map_or(0, Vec::len) < frames {
+            self.clipbuf = vec![vec![0.0; frames.max(self.scratch.len())]; nch];
+        }
+    }
+
     /// Puts the track's MIDI effects in place, or takes them away with `None`, and leaves the ones before in `fx`.
     /// Notes go on or end as they should.
     pub(crate) fn place_fx(&mut self, fx: &mut Option<Box<StripFx>>) {
@@ -920,9 +937,8 @@ fn render_timeline_clips(s: &Session, t: &Track, strip: &mut Strip, blk: Block) 
                 if clip.start >= block.end.saturating_add(fx.lookahead()) {
                     continue;
                 }
-                if strip.clipbuf.len() != nch || strip.clipbuf.first().map_or(0, Vec::len) < frames {
-                    strip.clipbuf = vec![vec![0.0; frames.max(strip.scratch.len())]; nch];
-                }
+                strip.make_clipbuf(frames);
+                let Some(fx) = strip.clip_fx.get_mut(&clip.id.0) else { continue };
                 fx.render(s, clip, pos, frames, &mut strip.clipbuf);
                 for (d, c) in strip.buf.iter_mut().zip(strip.clipbuf.iter()) {
                     for (x, y) in d.iter_mut().zip(c.iter()).take(frames) {
@@ -1076,7 +1092,7 @@ fn render_instrument(s: &Session, t: &Track, strip: &mut Strip, live: &LiveInput
         let steps = &mut strip.steps;
         let mut run = |inst: &mut PluginSlot, buf: &mut [Vec<f32>]| match &t.instrument {
             Some(ins) => {
-                run_plugin(inst, ins, t, INSTRUMENT_SLOT, (pos.into(), frames, transport.playing), buf, steps);
+                run_plugin(inst, ins, t, INSTRUMENT_SLOT, (pos.into(), frames, transport.playing), (buf, steps), None);
             }
             None => inst.plugin.process(buf, frames),
         };
@@ -1209,7 +1225,7 @@ pub(crate) fn loudest(buf: &[Vec<f32>], frames: usize) -> f32 {
 }
 
 /// Run the active inserts in order; records their latency and the first gain reduction.
-fn run_inserts(t: &Track, strip: &mut Strip, blk: Block, transport: &Transport, input_age: SignalAge) {
+fn run_inserts(t: &Track, strip: &mut Strip, blk: Block, transport: &Transport, input_age: SignalAge, keyed: Option<&Keyed<'_>>) {
     let frames = blk.frames;
     let mut gr = 0.0f32;
     let inst_latency = strip.instrument.as_ref().filter(|i| !i.failed).map_or(0, |i| i.plugin.latency());
@@ -1218,12 +1234,35 @@ fn run_inserts(t: &Track, strip: &mut Strip, blk: Block, transport: &Transport, 
     for (i, ins) in t.mixer.inserts.iter().enumerate() {
         let (Some(ins), Some(Some(slot))) = (ins, strip.plugins.get_mut(i)) else { continue };
         if !slot.plays(ins) {
+            if let Some(Some(key)) = strip.keys.get_mut(i) {
+                key.reset();
+            }
             continue;
         }
+        // A side chain that is later than the sound here makes the sound wait for it.
+        let run = keyed.map(|k| k.run(!strip.heard.is_empty()));
+        let sound_age = keyed.map_or(0, |k| k.base).saturating_add(latency);
+        let wait = run.as_ref().map_or(0, |r| r.wait(ins, slot, sound_age));
+        latency = latency.saturating_add(wait);
+        send_age = send_age.delayed(wait);
         let clock = blk.clock(send_age);
         apply_params(slot, ins, t, i, clock.at(0));
         slot.plugin.set_transport(transport);
-        let ran = run_plugin(slot, ins, t, i, (clock, frames, transport.playing), &mut strip.buf, &mut strip.steps);
+        let mut no_key = None;
+        let state = strip.keys.get_mut(i).unwrap_or(&mut no_key);
+        let mut key = run.as_ref().and_then(|r| r.key(ins, slot, state, &mut strip.buf, (wait, sound_age, frames)));
+        let ran = run_plugin(
+            slot,
+            ins,
+            t,
+            i,
+            (clock, frames, transport.playing),
+            (&mut strip.buf, &mut strip.steps),
+            key.as_deref_mut().map(|k| (k.buf.as_slice(), k.steps.as_mut_slice())),
+        );
+        if let Some(key) = key.filter(|_| ins.sidechain.as_ref().is_some_and(|c| c.listen)) {
+            key.listen(&mut strip.buf, ran.latency, frames);
+        }
         if contain_failure(slot, &mut strip.buf, frames) {
             strip.failures.record(i);
             continue;
@@ -1310,7 +1349,15 @@ pub(crate) fn listens(s: &Session, t: &Track, live: &LiveInput<'_>) -> bool {
             && (t.mixer.input_monitor || (t.mixer.record_arm && (live.monitor_only || live.recording) && crate::monitors_armed_input(s)))
 }
 
-pub(crate) fn process_strip(s: &Session, t: &Track, strip: &mut Strip, busses: &HashMap<BusId, BusBuf>, live: &LiveInput<'_>, blk: Block) {
+pub(crate) fn process_strip(
+    s: &Session,
+    t: &Track,
+    strip: &mut Strip,
+    busses: &HashMap<BusId, BusBuf>,
+    live: &LiveInput<'_>,
+    blk: Block,
+    keyed: Option<&Keyed<'_>>,
+) {
     let Block { pos, frames, soloed_out, .. } = blk;
     zero_buf(&mut strip.buf, frames);
     strip.input_level = [0.0; MAX_CHANNELS];
@@ -1358,6 +1405,7 @@ pub(crate) fn process_strip(s: &Session, t: &Track, strip: &mut Strip, busses: &
         strip.listening = false;
         strip.heard = 0..0;
         note_insert_latency(t, strip, blk, SignalAge::Known(0));
+        keep_pre(strip, frames);
         return;
     }
     // Whether this block ends on live input, set by the arm that feeds it.
@@ -1449,24 +1497,50 @@ pub(crate) fn process_strip(s: &Session, t: &Track, strip: &mut Strip, busses: &
             c.iter_mut().take(frames).for_each(|x| *x *= trim);
         }
     }
-    run_inserts(t, strip, blk, &transport, input_age);
+    run_inserts(t, strip, blk, &transport, input_age, keyed);
     if strip.live.auditioning() {
         strip.live.hear(loudest(&strip.buf, frames));
     }
     strip.muted = t.mixer.mute || soloed_out;
-    if t.mixer.sends.iter().flatten().any(|x| x.pre_fader) {
-        // Room for the longest block from the start: this one may be short.
-        let room = strip.buf.first().map_or(0, Vec::len);
-        strip.pre.resize_with(strip.buf.len(), || Vec::with_capacity(room));
-        for (d, src) in strip.pre.iter_mut().zip(strip.buf.iter()) {
-            d.clear();
-            d.extend_from_slice(src.get(..frames).unwrap_or(&[]));
-        }
+    if strip.tapped || t.mixer.sends.iter().flatten().any(|x| x.pre_fader) {
+        copy_pre(strip, frames);
     }
     strip.clock = blk.clock(strip.send_post_age);
     let vca = active_vca(s, t);
     apply_fader(t, vca, strip, frames);
     gate_mute_automation(t, vca, strip, frames);
+}
+
+/// Copies the sound after the inserts, for pre-fader sends and side chains.
+fn copy_pre(strip: &mut Strip, frames: usize) {
+    // Room for the longest block from the start: this one may be short.
+    let room = strip.buf.first().map_or(0, Vec::len);
+    strip.pre.resize_with(strip.buf.len(), || Vec::with_capacity(room));
+    for (d, src) in strip.pre.iter_mut().zip(strip.buf.iter()) {
+        d.clear();
+        d.extend_from_slice(src.get(..frames).unwrap_or(&[]));
+    }
+}
+
+fn keep_pre(strip: &mut Strip, frames: usize) {
+    if strip.tapped {
+        copy_pre(strip, frames);
+    }
+}
+
+/// What a strip is told when the session has side chains.
+pub(crate) struct Keyed<'a> {
+    pub(crate) session: &'a Session,
+    pub(crate) feeds: super::sidechain::Feeds<'a>,
+    pub(crate) sample_rate: f32,
+    /// The age of the sound that reaches the inserts before their own latency: an aux's input bus, the main mix.
+    pub(crate) base: usize,
+}
+
+impl<'a> Keyed<'a> {
+    pub(crate) fn run(&self, monitored: bool) -> InsertRun<'a> {
+        InsertRun { session: self.session, feeds: Some(self.feeds), sample_rate: self.sample_rate, monitored }
+    }
 }
 
 /// Silences a block the plugin filled with NaN or infinity and takes the plugin out until the

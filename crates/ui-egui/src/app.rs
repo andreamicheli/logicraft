@@ -450,6 +450,7 @@ impl SoundApp {
         self.watch_signal();
         // Stop the old playback before sending a replacement session to the audio thread.
         self.handle_transport(dt);
+        crate::studio::clip_grid::pads::poll(self, ctx);
         self.engine.grid_poll();
         self.poll_cell_take();
         // A Stop just handled can have started a punch's tail: its frame is asked for now, or an
@@ -634,6 +635,8 @@ impl SoundApp {
         let received_synthetic = self.pass_received_synthetic(&ctx);
         shortcuts::clipboard_keys(&ctx, &self.scripted_key_press_indices());
         crate::studio::solo::frame(self, &ctx);
+        crate::studio::repeat::show(self, ui);
+        crate::studio::stack_dialog::show(self, &ctx);
         crate::studio::auto_select::keys(self, &ctx);
         shortcuts::handle(self, &ctx);
         self.sample_drop_targets.clear();

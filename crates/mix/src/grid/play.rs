@@ -4,13 +4,13 @@
 //! The grid counts ticks on its own clock, which goes on when the timeline jumps back at the end of a cycle:
 //! `clock = tick of the timeline + shift`.
 
-use super::{Cell, GridAsk, GridEvent, GridEventKind, GridFeed, PlayFrom, Quantize, TrackState, find_cell, global_quantize, ticks_long};
-use crate::clips::{Ramp, render_clip_ramped};
+use super::{Cell, GridAsk, GridEvent, GridEventKind, GridFeed, PlayFrom, Quantize, Then, TrackState, find_cell, global_quantize, ticks_long};
+use crate::clips::{ClipFx, OTHER_HAND, Ramp, clip_fx_params, render_clip_ramped};
 use crate::live_midi::LiveNotes;
-use crate::midi::ctrl_message;
+use crate::midi::{ctrl_message, midi_offset};
 use crate::region::{Rtp, Shape};
 use crate::strip::{Block, HELD_NOTES, Strip};
-use crate::{ClipContent, CtrlKind, MixEngine, Plugin, Samples, Session, Track, TrackId};
+use crate::{ClipContent, CtrlKind, MixEngine, Plugin, Samples, Session, Track, TrackId, TrackKind};
 use soundcraft_model::ClipId;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -33,6 +33,8 @@ struct Voice {
     /// Where in the clip the block starts, in samples.
     at: Samples,
     level: f32,
+    /// Which of the two sets of Clip Effects it plays through: the round before may still fade out through the other.
+    hand: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -60,6 +62,9 @@ pub(crate) struct StripGrid {
     /// How loud the regions are: they fade when the cells take over.
     regions: f32,
     queued: Option<Queued>,
+    /// The cell started last and the clock when it was, until something else is asked of the track: what follows it counts
+    /// from there.
+    since: Option<(ClipId, i64)>,
     /// The tick the cell that waits is taken to have begun at.
     join: Option<i64>,
     /// Something else plays from this block on.
@@ -67,9 +72,13 @@ pub(crate) struct StripGrid {
     /// The cell starts over in this block.
     round: bool,
     shift: i64,
+    /// How much later than the timeline its notes play, in samples: the track's MIDI offset.
+    offset: Samples,
     /// The ticks of the block, on the clock.
     from: i64,
     to: i64,
+    /// The ticks before the block that a cell missed which begins in it: their notes play at once.
+    late: i64,
     /// When the notes of the cell that sound end, by pitch.
     offs: [i64; 128],
     pedal: bool,
@@ -85,12 +94,15 @@ impl StripGrid {
             tail: None,
             regions: 1.0,
             queued: None,
+            since: None,
             join: None,
             turn: false,
             round: false,
             shift: 0,
+            offset: 0,
             from: 0,
             to: 0,
+            late: 0,
             offs: [NOT_HELD; 128],
             pedal: false,
             stops: [(ClipId(0), 0); STOPS],
@@ -135,7 +147,7 @@ impl StripGrid {
         }
         self.tail = self.tail.filter(|v| v.level > 0.0);
         self.regions = (self.regions + if self.cells { -by } else { by }).clamp(0.0, 1.0);
-        (self.turn, self.round) = (false, false);
+        (self.turn, self.round, self.late) = (false, false, 0);
     }
 
     fn remember_stop(&mut self, v: &Voice) {
@@ -161,6 +173,7 @@ impl StripGrid {
             q.at = None;
         }
         self.tail = None;
+        self.since = None;
         self.regions = if self.cells { 0.0 } else { 1.0 };
         self.offs = [NOT_HELD; 128];
         self.pedal = false;
@@ -185,7 +198,7 @@ pub(crate) struct GridPlayer {
 }
 
 /// The first tick of the timeline that falls on `at` or later.
-fn tick_at(s: &Session, at: Samples) -> i64 {
+pub(super) fn tick_at(s: &Session, at: Samples) -> i64 {
     let sample = |tick| s.tempo.tick_to_samples(tick, s.sample_rate);
     let near = s.tempo.samples_to_ticks(at, s.sample_rate);
     // More than one tick a sample only happens at tempos nobody plays.
@@ -205,6 +218,7 @@ impl GridPlayer {
             if strip.grid.halt()
                 && let (Some(feed), Some(at)) = (&self.feed, self.end)
             {
+                let at = at.saturating_sub(strip.grid.offset).max(0);
                 feed.say(GridEvent { track: *id, at, kind: GridEventKind::Stop });
             }
         }
@@ -276,6 +290,10 @@ impl GridPlayer {
             return n;
         }
         let here = tick_at(s, pos);
+        for (id, strip) in strips.iter_mut() {
+            strip.grid.offset = s.track(*id).filter(|t| t.kind != TrackKind::Audio).map_or(0, |t| midi_offset(s, t));
+        }
+        let goes_on = self.end == Some(pos);
         match self.end {
             Some(end) if end == pos => {}
             Some(end) if strips.values().any(|strip| strip.grid.goes_on()) => {
@@ -285,40 +303,55 @@ impl GridPlayer {
             }
             _ => {
                 self.shift = 0;
-                strips.values_mut().filter_map(|strip| strip.grid.queued.as_mut()).for_each(|q| q.at = None);
+                for g in strips.values_mut().map(|strip| &mut strip.grid) {
+                    g.since = None;
+                    if let Some(q) = &mut g.queued {
+                        q.at = None;
+                    }
+                }
             }
         }
-        let from = here.saturating_add(self.shift);
-        let mut next: Option<i64> = None;
+        let mut limit: Option<Samples> = None;
         for (id, strip) in strips.iter_mut() {
-            strip.grid.from = from;
+            let own = own_tick(s, here, pos, strip.grid.offset);
+            let was = strip.grid.to;
+            strip.grid.from = own.saturating_add(self.shift);
+            let retimed = goes_on && was != strip.grid.from;
             strip.grid.shift = self.shift;
-            self.bring(s, *id, strip, pos, here);
+            self.bring(s, *id, strip, (pos, here), retimed);
             let g = &strip.grid;
             let ends = g.voice.map(|v| v.began.saturating_add(v.cell.length));
-            for at in ends.into_iter().chain(g.queued.and_then(|q| q.at)) {
-                next = Some(next.map_or(at, |n| n.min(at)));
+            let follows = s.track(*id).and_then(|t| g.follows(s, t)).map(|(at, ..)| at).filter(|at| *at > g.from);
+            for at in ends.into_iter().chain(g.queued.and_then(|q| q.at)).chain(follows) {
+                let at = s.tempo.tick_to_samples(at.saturating_sub(self.shift), s.sample_rate).saturating_add(g.offset);
+                let away = at.saturating_sub(pos).max(1);
+                limit = Some(limit.map_or(away, |l| l.min(away)));
             }
         }
-        let limit = next.map(|at| s.tempo.tick_to_samples(at.saturating_sub(self.shift), s.sample_rate).saturating_sub(pos).max(1));
         let n = limit.and_then(|l| usize::try_from(l).ok()).map_or(n, |l| l.min(n)).max(1);
         let end = pos.saturating_add(i64::try_from(n).unwrap_or(0));
         self.to = tick_at(s, end).saturating_add(self.shift);
-        strips.values_mut().for_each(|strip| strip.grid.to = self.to);
+        for g in strips.values_mut().map(|strip| &mut strip.grid) {
+            g.to = own_tick(s, self.to.saturating_sub(self.shift), end, g.offset).saturating_add(self.shift);
+        }
         self.end = Some(end);
         self.frames = n;
         self.tell(strips, s);
         n
     }
 
-    /// What starts and stops on `strip` at the start of the block, which is at `here`.
-    fn bring(&self, s: &Session, id: TrackId, strip: &mut Strip, pos: Samples, here: i64) {
+    /// What starts and stops on `strip` at the start of the block, which is at the sample `pos` and the tick `here`. With
+    /// `retimed` the tempo or the track's MIDI offset changed since the last one.
+    fn bring(&self, s: &Session, id: TrackId, strip: &mut Strip, (pos, here): (Samples, i64), retimed: bool) {
         let Some(t) = s.track(id) else { return };
-        let say = |kind| {
+        // On the timeline, as if the notes had no offset.
+        let pos = pos.saturating_sub(strip.grid.offset);
+        let say_at = |at: Samples, kind| {
             if let Some(feed) = &self.feed {
-                feed.say(GridEvent { track: id, at: pos, kind });
+                feed.say(GridEvent { track: id, at: at.max(0), kind });
             }
         };
+        let say = |kind| say_at(pos, kind);
         let g = &mut strip.grid;
         // The cell may have been edited, or be gone.
         if let Some(v) = &mut g.voice {
@@ -331,6 +364,12 @@ impl GridPlayer {
                 }
             }
         }
+        if let Some((at, id, cell)) = g.follows(s, t).filter(|(at, ..)| *at <= g.from) {
+            g.since = None;
+            let chance = at.unsigned_abs() ^ id.0.rotate_left(32);
+            let next = cell.then.after(s, t, (id, cell), chance).map_or(Next::Silence, Next::Cell);
+            g.queued = Some(Queued { next, quantize: Quantize::Off, at: Some(g.from) });
+        }
         if let Some(q) = &mut g.queued {
             let quantize = if q.quantize == Quantize::Global { global_quantize(s) } else { q.quantize };
             let bar = s.tempo.meter_at_tick(here).ticks_per_bar().max(1);
@@ -342,15 +381,21 @@ impl GridPlayer {
                 match next {
                     Next::Cell(cell) => {
                         if let Some((clip, cell)) = find_cell(t, cell) {
-                            say(GridEventKind::Start { cell: clip.id, into: start(s, g, clip.id, cell, here) });
+                            // Notes that play ahead of the timeline are past the line when it was chosen too late for them.
+                            g.late = if g.offset < 0 { g.from.saturating_sub(at) } else { 0 };
+                            let began = here_of(g, at);
+                            let pos = if g.late > 0 { s.tempo.tick_to_samples(began, s.sample_rate) } else { pos };
+                            say_at(pos, GridEventKind::Start { cell: clip.id, into: start(s, g, clip.id, cell, began) });
                         }
                     }
                     Next::Silence => {
+                        g.since = None;
                         g.end_voice();
                         g.cells = true;
                         say(GridEventKind::Stop);
                     }
                     Next::Regions => {
+                        g.since = None;
                         g.end_voice();
                         g.cells = false;
                         strip.chase = true;
@@ -361,11 +406,21 @@ impl GridPlayer {
         }
         let g = &mut strip.grid;
         let Some(v) = &mut g.voice else { return };
+        if retimed {
+            // The timeline has other ticks here now: the cell goes on where it is in its beat, in audio that may be new.
+            let past = g.from.saturating_sub(v.began);
+            if v.cell.looped {
+                v.began = g.from.saturating_sub(past.rem_euclid(v.cell.length.max(1)));
+            }
+            let past = g.from.saturating_sub(v.began).max(0);
+            v.at = ticks_long(s, here, v.cell.start.saturating_add(past));
+        }
         let past = g.from.saturating_sub(v.began);
         if past >= v.cell.length {
             if v.cell.looped {
                 v.began = g.from.saturating_sub(past.rem_euclid(v.cell.length.max(1)));
                 v.at = ticks_long(s, here, v.cell.start);
+                v.hand = !v.hand;
                 g.round = true;
             } else {
                 g.end_voice();
@@ -378,8 +433,13 @@ impl GridPlayer {
         let Some(feed) = &self.feed else { return };
         for (id, strip) in strips {
             if let Some(v) = strip.grid.voice {
-                feed.say(GridEvent { track: *id, at: end, kind: GridEventKind::Stop });
-                feed.say(GridEvent { track: *id, at: pos, kind: GridEventKind::Start { cell: v.id, into: self.to.saturating_sub(v.began) } });
+                let own = |at: Samples| at.saturating_sub(strip.grid.offset).max(0);
+                feed.say(GridEvent { track: *id, at: own(end), kind: GridEventKind::Stop });
+                feed.say(GridEvent {
+                    track: *id,
+                    at: own(pos),
+                    kind: GridEventKind::Start { cell: v.id, into: strip.grid.to.saturating_sub(v.began) },
+                });
             }
         }
     }
@@ -406,6 +466,15 @@ impl GridPlayer {
 }
 
 impl StripGrid {
+    /// When something follows the cell started last, by the clock, and that cell. Not while the track waits for what was
+    /// asked for.
+    fn follows(&self, s: &Session, t: &Track) -> Option<(i64, ClipId, Cell)> {
+        let (id, since) = self.since.filter(|_| self.queued.is_none())?;
+        let (_, cell) = find_cell(t, id).filter(|(_, cell)| cell.then != Then::Nothing)?;
+        let bar = s.tempo.meter_at_tick(since.saturating_sub(self.shift)).ticks_per_bar().max(1);
+        Some((since.saturating_add(bar.saturating_mul(cell.after)), id, cell))
+    }
+
     /// The cell stops: it fades out, or its notes end.
     fn end_voice(&mut self) {
         if let Some(v) = self.voice.take() {
@@ -416,19 +485,31 @@ impl StripGrid {
     }
 }
 
+/// The tick of the timeline that notes `offset` samples late are at when the timeline is at `here`, the sample `pos`.
+fn own_tick(s: &Session, here: i64, pos: Samples, offset: Samples) -> i64 {
+    if offset == 0 { here } else { tick_at(s, pos.saturating_sub(offset)) }
+}
+
+/// The tick of the timeline a cell begins at that waited for the tick `at` of the clock.
+fn here_of(g: &StripGrid, at: i64) -> i64 {
+    if g.late > 0 { at.saturating_sub(g.shift) } else { g.from.saturating_sub(g.shift) }
+}
+
 /// Starts `cell` at `here` on the timeline, and gives how far in.
 fn start(s: &Session, g: &mut StripGrid, id: ClipId, cell: Cell, here: i64) -> i64 {
     let into = match cell.from {
         _ if g.join.is_some() => g.join.take().map_or(0, |began| here.saturating_sub(began)),
         PlayFrom::Start => 0,
         PlayFrom::StopPosition => g.stops.iter().find(|(stopped, _)| *stopped == id).map_or(0, |(_, into)| *into),
-        PlayFrom::PlayingPosition => g.voice.map_or(0, |v| g.from.saturating_sub(v.began)),
+        PlayFrom::PlayingPosition => g.voice.map_or(0, |v| g.from.saturating_sub(g.late).saturating_sub(v.began)),
     };
     let into = into.rem_euclid(cell.length.max(1));
     g.end_voice();
     g.cells = true;
+    g.since = Some((id, g.from.saturating_sub(g.late)));
+    let hand = g.tail.is_some_and(|v| !v.hand);
     let at = ticks_long(s, here, cell.start.saturating_add(into));
-    g.voice = Some(Voice { id, cell, began: g.from.saturating_sub(into), at, level: if at == 0 { 1.0 } else { 0.0 } });
+    g.voice = Some(Voice { id, cell, began: g.from.saturating_sub(g.late).saturating_sub(into), at, level: if at == 0 { 1.0 } else { 0.0 }, hand });
     into
 }
 
@@ -446,7 +527,22 @@ pub(crate) fn mix_audio(s: &Session, t: &Track, strip: &mut Strip, blk: Block) {
     for (v, step) in voices {
         if let Some((clip, _)) = find_cell(t, v.id).filter(|(clip, _)| !clip.muted) {
             let ramp = Ramp { from: v.level, step };
-            render_clip_ramped(s, clip, clip.start.saturating_add(v.at), blk.frames, &mut strip.buf, ramp);
+            let pos = clip.start.saturating_add(v.at);
+            let Some(params) = clip_fx_params(s, v.id.0) else {
+                render_clip_ramped(s, clip, pos, blk.frames, &mut strip.buf, ramp);
+                continue;
+            };
+            let nch = strip.buf.len();
+            let key = if v.hand { v.id.0 | OTHER_HAND } else { v.id.0 };
+            let new = usize::from(!strip.clip_fx.contains_key(&key));
+            let fx = strip.clip_fx.entry(key).or_insert_with(|| ClipFx::new(s.sample_rate.as_f64() as f32, nch));
+            strip.clip_fx_made = strip.clip_fx_made.wrapping_add(new + fx.configure(params));
+            strip.make_clipbuf(blk.frames);
+            let Some(fx) = strip.clip_fx.get_mut(&key) else { continue };
+            fx.render_from(s, clip, pos, blk.frames, &mut strip.clipbuf);
+            for (d, c) in strip.buf.iter_mut().zip(&strip.clipbuf) {
+                d.iter_mut().zip(c).take(blk.frames).enumerate().for_each(|(i, (x, y))| *x += *y * ramp.at(i));
+            }
         }
     }
 }
@@ -475,7 +571,8 @@ pub(crate) struct CellBlock<'a> {
 impl CellBlock<'_> {
     /// The frame of the block a tick of the clock falls on.
     fn frame(&self, clock: i64) -> usize {
-        let at = self.s.tempo.tick_to_samples(clock.saturating_sub(self.grid.shift), self.s.sample_rate).saturating_sub(self.pos);
+        let at = self.s.tempo.tick_to_samples(clock.saturating_sub(self.grid.shift), self.s.sample_rate);
+        let at = at.saturating_add(self.grid.offset).saturating_sub(self.pos);
         usize::try_from(at).unwrap_or(0).min(self.frames.saturating_sub(1))
     }
 
@@ -520,7 +617,7 @@ impl CellBlock<'_> {
         let shape = Shape::new(self.s, clip, Rtp::of(self.s, self.t.id));
         // From the clock to ticks of the clip.
         let into_clip = cell.start.saturating_sub(v.began);
-        let from = self.grid.from.saturating_add(into_clip);
+        let from = self.grid.from.saturating_sub(self.grid.late).saturating_add(into_clip);
         let last = cell.start.saturating_add(cell.length);
         let to = self.grid.to.saturating_add(into_clip).min(last);
         if turn {
@@ -533,7 +630,7 @@ impl CellBlock<'_> {
         for c in sequence.ctrls.iter().filter(|c| c.tick >= 0 && (from..to).contains(&shape.tick(c.tick))) {
             self.control(out, self.frame(shape.tick(c.tick).saturating_sub(into_clip)), c, &shape);
         }
-        for n in &sequence.notes {
+        for n in sequence.notes.iter().filter(|n| !soundcraft_midi::is_muted(n)) {
             let n = shape.note(n);
             if n.start < from || n.start >= to {
                 continue;

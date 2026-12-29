@@ -5,6 +5,8 @@ use crate::cmd::extension::{self, Scope};
 use crate::cmd::more_util::remove_playlist;
 use crate::edit::{self, TimeCtx, split_clip};
 use crate::pattern::clip_ticks;
+use crate::selection_repeat::copy_settings;
+use crate::warp::{self, Clock, WarpClip};
 use crate::{Engine, Result, live_loop};
 use serde::{Deserialize, Serialize};
 use soundcraft_mix::{CELL_KEY, Cell, GRID_KEY, GridEvent, GridEventKind, GridFeed, Quantize, cell_playlist, cells, find_cell, has_cells};
@@ -29,12 +31,39 @@ pub struct Scene {
     pub name: String,
 }
 
+/// A note of a MIDI controller and the place in the grid it stands for: a cell's, a scene, a track to stop, or, with
+/// neither, all of them to stop.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pad {
+    pub note: u8,
+    /// 1 to 16, `None` for any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track: Option<TrackId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene: Option<u64>,
+}
+
+impl Pad {
+    pub fn hears(&self, channel: u8, note: u8) -> bool {
+        self.note == note && self.channel.is_none_or(|own| own == channel)
+    }
+
+    /// Whether some note would play both.
+    pub(crate) fn hears_as(&self, other: &Pad) -> bool {
+        self.note == other.note && self.channel.zip(other.channel).is_none_or(|(a, b)| a == b)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Settings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     quantize: Option<String>,
     #[serde(default = "first_scenes")]
     scenes: Vec<Scene>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pads: Vec<Pad>,
 }
 
 fn first_scenes() -> Vec<Scene> {
@@ -43,11 +72,23 @@ fn first_scenes() -> Vec<Scene> {
 
 fn settings(s: &Session) -> Settings {
     let kept = extension::get::<Settings>(s, Scope::Session, GRID_KEY).ok().flatten();
-    kept.unwrap_or_else(|| Settings { quantize: None, scenes: first_scenes() })
+    kept.unwrap_or_else(|| Settings { quantize: None, scenes: first_scenes(), pads: Vec::new() })
 }
 
 pub fn scenes(s: &Session) -> Vec<Scene> {
     settings(s).scenes
+}
+
+pub fn pads(s: &Session) -> Vec<Pad> {
+    settings(s).pads
+}
+
+pub(crate) fn set_pads(s: &mut Session, mut pads: Vec<Pad>) -> Result<bool> {
+    // Those of tracks and scenes that are gone go, too.
+    let known = scenes(s);
+    pads.retain(|p| p.track.is_none_or(|t| s.track(t).is_some()) && p.scene.is_none_or(|id| known.iter().any(|x| x.id == id)));
+    let now = Settings { pads, ..settings(s) };
+    extension::set(s, Scope::Session, GRID_KEY, Some(&now))
 }
 
 pub(crate) fn set_scenes(s: &mut Session, scenes: Vec<Scene>) -> Result<bool> {
@@ -84,9 +125,20 @@ pub fn refusal(s: &Session, clip: &Clip, t: TrackId) -> Option<String> {
     clip.source().and_then(|source| edit::source_refusal(s, source, t))
 }
 
+/// A new number for `clip`, a copy of the clip whose number it had, with the settings of that one.
+pub(crate) fn renew(s: &mut Session, clip: &mut Clip) {
+    let id = s.new_clip_id();
+    copy_settings(s, clip.id, id);
+    clip.id = id;
+}
+
 /// The settings a region gets as a cell. A length close to a sixteenth is one: it was cut in samples.
 pub(crate) fn cell_of(s: &Session, clip: &Clip, scene: u64) -> Cell {
-    let ticks = clip_ticks(s, clip).1;
+    let cell = cell_of_length(clip_ticks(s, clip).1, scene);
+    Cell { follow: clip.is_audio().then_some(cell.looped), ..cell }
+}
+
+pub(crate) fn cell_of_length(ticks: i64, scene: u64) -> Cell {
     let step = TICKS_PER_QUARTER / 4;
     let near = ticks.saturating_add(step / 2).div_euclid(step).saturating_mul(step);
     let whole = near > 0 && near.abs_diff(ticks) <= 8;
@@ -97,6 +149,13 @@ pub(crate) fn cell_of(s: &Session, clip: &Clip, scene: u64) -> Cell {
 pub(crate) fn put(s: &mut Session, t: TrackId, mut clip: Clip, cell: Cell) -> ClipId {
     let id = clip.id;
     let ticks = clip_ticks(s, &clip).1;
+    if cell.follow == Some(true)
+        && !clip.extensions.contains_key(warp::KEY)
+        && let Some(w) = WarpClip::new(s, &clip, &Clock::new(s))
+    {
+        // In the bars it lies in now, and not those at the start.
+        w.write(&mut clip);
+    }
     clip.start = 0;
     if matches!(clip.content, ClipContent::Midi { .. }) {
         clip.length = s.tempo.tick_to_samples(ticks, s.sample_rate).max(1);
@@ -116,6 +175,29 @@ pub(crate) fn put(s: &mut Session, t: TrackId, mut clip: Clip, cell: Cell) -> Cl
         }
     }
     id
+}
+
+/// Keeps the cells with notes as many bars long as they were when the tempo changes. Those with audio are Warp's.
+pub(crate) fn follow(before: &Session, doc: &mut Arc<Session>) {
+    if (before.tempo.tempos(), before.sample_rate) == (doc.tempo.tempos(), doc.sample_rate) {
+        return;
+    }
+    let midi = |c: &Clip| matches!(c.content, ClipContent::Midi { .. });
+    let was: HashMap<ClipId, (Samples, i64)> =
+        before.tracks.iter().flat_map(cells).filter(|(c, _)| midi(c)).map(|(c, _)| (c.id, (c.length, clip_ticks(before, c).1))).collect();
+    if was.is_empty() {
+        return;
+    }
+    let s = Arc::make_mut(doc);
+    let (tempo, rate) = (&s.tempo, s.sample_rate);
+    for track in &mut s.tracks {
+        let Some(pl) = cell_playlist(track).and_then(|at| track.playlists.get_mut(at)) else { continue };
+        for c in &mut pl.clips {
+            if let Some((_, ticks)) = was.get(&c.id).filter(|(length, _)| *length == c.length) {
+                c.length = tempo.tick_to_samples(*ticks, rate).max(1);
+            }
+        }
+    }
 }
 
 /// Takes cells out of the grid.
@@ -203,6 +285,7 @@ fn rounds(s: &mut Session, span: &Span) -> Vec<Clip> {
             }
         }
         c.id = s.new_clip_id();
+        copy_settings(s, span.cell, c.id);
         out.push(c);
     }
     out
@@ -244,7 +327,10 @@ pub(crate) fn write_performance(s: &mut Session, events: &[GridEvent], end: Samp
         }
         for span in spans.iter().filter(|span| span.from < span.to) {
             edit::clear_range(s, t, Range::new(span.from, span.to), false);
-            for clip in rounds(s, span) {
+            for mut clip in rounds(s, span) {
+                if let Some(track) = s.track(t) {
+                    warp::settle_on(track, &mut clip);
+                }
                 made.push(clip.id);
                 edit::place_clip(s, t, clip);
             }

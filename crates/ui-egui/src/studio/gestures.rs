@@ -21,6 +21,8 @@ use std::sync::Arc;
 const EDGE: f32 = 7.0;
 /// A lane at least this high has zones in the upper half of an edge apart from those in the lower half.
 const TWO_ZONES: f32 = 28.0;
+/// The side of the square at a fade's handle, at the top of an audio region, that the Pointer fades from.
+const CORNER: f32 = 12.0;
 
 /// A drag held in the tracks area.
 #[derive(Clone, Debug)]
@@ -147,13 +149,15 @@ enum Zone {
     Loop(ClipId),
     /// The edge two regions share.
     Junction(ClipId, ClipId),
+    /// An upper corner of an audio region, where its fade in (true) or fade out is drawn.
+    Fade(ClipId, bool),
 }
 
 impl Zone {
     fn clip(self) -> Option<ClipId> {
         match self {
             Zone::Empty => None,
-            Zone::Body(c) | Zone::Edge(c, _) | Zone::Loop(c) | Zone::Junction(c, _) => Some(c),
+            Zone::Body(c) | Zone::Edge(c, _) | Zone::Loop(c) | Zone::Junction(c, _) | Zone::Fade(c, _) => Some(c),
         }
     }
 }
@@ -193,6 +197,22 @@ fn zone_at(s: &Session, track: &Track, tl: Rect, lane: Rect, p: Pos2, m: Modifie
     } else {
         Zone::Body(c.id)
     }
+}
+
+/// The fade handle under `p`: it sits at the inner end of the fade, so at the corner while there is none. Lanes too low
+/// to tell the corner from the rest, and regions too narrow to leave a body between two corners, have no handles.
+fn fade_corner(s: &Session, track: &Track, tl: Rect, lane: Rect, p: Pos2) -> Option<Zone> {
+    if lane.height() < CORNER * 3.0 || p.y >= lane.min.y + CORNER {
+        return None;
+    }
+    let c = clip_at(track, sample_at(s, tl, p.x).max(0)).filter(|c| c.is_audio())?;
+    let (a, b) = (x_of(s, tl, c.start), x_of(s, tl, c.end()));
+    if b - a < CORNER * 3.0 {
+        return None;
+    }
+    let from_in = (p.x - x_of(s, tl, c.start.saturating_add(c.fade_in.len))).abs();
+    let from_out = (p.x - x_of(s, tl, c.end().saturating_sub(c.fade_out.len))).abs();
+    (from_in.min(from_out) <= CORNER).then_some(Zone::Fade(c.id, from_in <= from_out))
 }
 
 /// `clip` with the other repeats of its loop: they go together.
@@ -290,6 +310,8 @@ pub(crate) fn lane(app: &mut SoundApp, ui: &mut Ui, resp: &egui::Response, track
     let line = line.filter(|_| edits_automation(tool));
     let automated = shown_automation(track).is_some();
     let zone = if line.is_some() { Zone::Empty } else { zone_at(then, track, tl, lane, p, m, automated) };
+    let corner = (tool == ArrangeTool::Pointer && line.is_none() && !automated).then(|| fade_corner(then, track, tl, lane, p)).flatten();
+    let zone = corner.unwrap_or(zone);
     let here = At { s: then, track, tl, p, m, tool, zone, line };
     if resp.hovered() {
         cursor(ui, &here);
@@ -380,6 +402,10 @@ fn cursor(ui: &Ui, here: &At<'_>) {
     }
     match here.zone {
         Zone::Edge(..) => ctx.set_cursor_icon(CursorIcon::ResizeHorizontal),
+        Zone::Fade(..) => {
+            ctx.set_cursor_icon(CursorIcon::ResizeHorizontal);
+            tools::badge(ctx, here.p, |p, r, c| tools::draw(p, r, ArrangeTool::Fade, c));
+        }
         Zone::Junction(..) => ctx.set_cursor_icon(CursorIcon::ResizeColumn),
         Zone::Loop(_) => {
             ctx.set_cursor_icon(CursorIcon::Default);
@@ -450,11 +476,17 @@ fn start(app: &mut SoundApp, here: &At<'_>) -> Option<Kind> {
     };
     match here.tool {
         ArrangeTool::Pencil if here.zone == Zone::Empty && track.kind.is_midi() => Some(Kind::Create { track: track.id, to: at }),
+        // Option-drag from empty space zooms to the box, as the Zoom tool does.
+        ArrangeTool::Pointer if here.m.alt && here.zone == Zone::Empty => Some(Kind::Zoom),
         ArrangeTool::Pointer | ArrangeTool::Pencil => match here.zone {
             Zone::Empty => band(app),
             Zone::Body(clip) => {
                 let clips = targets(&s, track, clip);
                 Some(Kind::Move { clips, clip, from: track.id, to: track.id, part: None, by: 0, copy: here.m.alt })
+            }
+            Zone::Fade(clip, fade_in) => {
+                let c = here.s.find_clip(clip)?.1;
+                Some(Kind::Fade(Fading::Side { clip, fade_in, len: if fade_in { c.fade_in.len } else { c.fade_out.len } }))
             }
             Zone::Edge(clip, start) => {
                 let clips = if s.edit.selected_clips.contains(&clip) { s.edit.selected_clips.clone() } else { vec![clip] };
@@ -573,12 +605,12 @@ fn clicked(app: &mut SoundApp, here: &At<'_>, double: bool) {
             remember_zoom(app);
             act(app, "view.zoom_by", json!({"factor": 2.0, "x": here.p.x - here.tl.min.x}));
         }
-        (ArrangeTool::Zoom, None) => {
-            if let Some((spp, scroll)) = app.ui.studio.zooms.pop() {
-                act(app, "view.zoom_set", json!({"samples_per_px": spp}));
-                act(app, "view.scroll", json!({"to": scroll}));
-            }
+        (ArrangeTool::Pointer, None) if here.m.shift => {
+            let at = super::arrange::snap_at(app, here.m, at);
+            act(app, "studio.locate", json!({"at": at}));
         }
+        (ArrangeTool::Zoom, None) => zoom_back(app),
+        (ArrangeTool::Pointer, None) if here.m.alt => zoom_back(app),
         (ArrangeTool::Marquee, _) => marquee_click(app, here, &s, at, clip, double),
         _ => {}
     }
@@ -617,6 +649,14 @@ fn marquee_click(app: &mut SoundApp, here: &At<'_>, s: &Session, at: Samples, cl
         }
     } else {
         act(app, "edit.select", json!({"tracks": [track.id.0], "start": at, "clips": []}));
+    }
+}
+
+/// Back to the zoom before the last one the pointer made.
+fn zoom_back(app: &mut SoundApp) {
+    if let Some((spp, scroll)) = app.ui.studio.zooms.pop() {
+        act(app, "view.zoom_set", json!({"samples_per_px": spp}));
+        act(app, "view.scroll", json!({"to": scroll}));
     }
 }
 

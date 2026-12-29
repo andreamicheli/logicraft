@@ -48,7 +48,10 @@
 //! sender's side and are delivered on the registered UI thread, so a processor posting every
 //! block never runs controller work on the audio thread.
 //!
-//! Not hosted yet: sidechain (aux buses are kept inactive) and 64-bit processing.
+//! Side chain: a second audio input bus is activated and fed the key the mixer gives (the
+//! track's own input without one). Other aux buses are kept inactive.
+//!
+//! Not hosted yet: 64-bit processing.
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 

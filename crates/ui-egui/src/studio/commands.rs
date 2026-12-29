@@ -27,11 +27,16 @@ pub(crate) fn params_doc(id: &str) -> Option<&'static str> {
             "{start?: samples, end?: samples, on?: bool} — sets the cycle range, or turns cycle on or off; `{}` toggles it, over the ",
             "selection or four bars when there is no range yet. Reply: {on, start, end}"
         ),
+        "studio.repeat_dialog" => "{} — asks how often to repeat the selected regions, as copies or aliases, and how far apart",
+        "studio.zoom_focused_track" => "{} — the selected tracks tall, or back to the height they had",
         "studio.tool" => {
             "{tool: \"pointer\"|\"pencil\"|\"eraser\"|\"text\"|\"scissors\"|\"glue\"|\"mute\"|\"zoom\"|\"fade\"|\"automation_curve\"|\"marquee\"|\"gain\", alternate?: bool} — `alternate` sets the Command-click tool"
         }
         "studio.automation_view" => "{value?: bool} — every track shows its volume automation, or its regions; toggles without `value`",
         "studio.warp_view" => "{value?: bool} — the tracks show the Warp switch, transients and markers; toggles without `value`. Reply: {value}",
+        "studio.control_bar" => "{capture?: bool} — whether the control bar has a Capture Recording key; `{}` reads it. Reply: {capture}",
+        "studio.new_stack" => "{kind?: summing|folder} — the dialog that makes a stack of the selected tracks",
+        "studio.solos" => "{} — clears every solo, or brings the cleared ones back. Reply: {soloed}",
         "studio.track_zoom" => "{height: points} — of every track shown",
         "studio.editor" => "{view?: \"piano_roll\"|\"step_grid\"|\"fretboard\"} — opens the editors on that view, or closes them when they show it",
         "studio.mixer_filter" => {
@@ -39,11 +44,12 @@ pub(crate) fn params_doc(id: &str) -> Option<&'static str> {
         }
         "studio.midifx_window" => "{track, id, open?: true} — the editor window of a MIDI effect",
         "studio.roll" => concat!(
-            "{tab?: \"piano_roll\"|\"step_sequencer\"|\"score\", tool?, command_tool?: \"pointer\"|\"pencil\"|\"eraser\"|\"scissors\"|\"glue\"|\"velocity\", ",
-            "snap?: \"smart\"|\"bar\"|\"beat\"|\"division\"|\"ticks\"|\"off\", zoom_x?, zoom_y?, inspector?, lane?, lane_open?, quantize_grid?, strength?, swing?, ",
-            "root?, scale?} — the editors under the tracks; `{}` reads them. Reply: the settings"
+            "{tab?: \"piano_roll\"|\"step_sequencer\"|\"score\", tool?, command_tool?: \"pointer\"|\"pencil\"|\"eraser\"|\"scissors\"|\"glue\"|\"velocity\"|\"mute\"|\"brush\"|\"time_range\", ",
+            "snap?: \"smart\"|\"bar\"|\"beat\"|\"division\"|\"ticks\"|\"off\", zoom_x?, zoom_y?, inspector?, lane?, lane_open?, chord_tones?, quantize_grid?, strength?, swing?, ",
+            "root?, scale?, drum_view?: bool, others?: \"edit\"|\"ghost\"|\"hide\", step_input?: bool, step_length?, record_steps?: bool (into a pattern region)} — the editors under the tracks; `{}` reads them. Reply: the settings"
         ),
         "studio.audio_editor" => super::audio_editor::PARAMS,
+        "studio.musical_typing" => super::typing::PARAMS,
         "studio.cycle_selection" | "studio.tool_menu" | "studio.split" | "studio.loop_regions" => "{}",
         _ => return super::actions::params_doc(id).or_else(|| super::loop_browser::params_doc(id)).or_else(|| super::clip_grid::params_doc(id)),
     })
@@ -59,8 +65,11 @@ pub(crate) fn run(app: &mut SoundApp, id: &str, p: &Value) -> Option<Result<Valu
         "studio.step" => step(app, p),
         "studio.cycle" => cycle::command(app, p),
         "studio.audio_editor" => super::audio_editor::command(app, p),
+        "studio.musical_typing" => super::typing::command(app, p),
         "studio.cycle_selection" => cycle::from_selection(app),
         "studio.tool" => tool(app, p),
+        "studio.zoom_focused_track" => super::lane_menu::zoom_focused(app),
+        "studio.repeat_dialog" => super::repeat::open(app),
         "studio.tool_menu" => {
             app.ui.studio.tool_menu = true;
             Ok(json!({}))
@@ -69,6 +78,12 @@ pub(crate) fn run(app: &mut SoundApp, id: &str, p: &Value) -> Option<Result<Valu
         "studio.loop_regions" => loop_regions(app),
         "studio.automation_view" => automation_view(app, p),
         "studio.warp_view" => super::warp::view_command(app, p),
+        "studio.control_bar" => {
+            app.ui.studio.capture_key = p.get("capture").and_then(Value::as_bool).unwrap_or(app.ui.studio.capture_key);
+            Ok(json!({"capture": app.ui.studio.capture_key}))
+        }
+        "studio.new_stack" => super::stack_dialog::open(app, p),
+        "studio.solos" => solos(app),
         "studio.track_zoom" => track_zoom(app, p),
         "studio.midifx_window" => midifx_window(app, p),
         "studio.mixer_filter" => mixer_filter(app, p),
@@ -267,4 +282,19 @@ fn editor(app: &mut SoundApp, p: &Value) -> Result<Value, String> {
     app.ui.studio.set_shown(editors, !(open && same));
     super::hand_midi_editor_over(app);
     Ok(json!({"value": !(open && same)}))
+}
+
+/// Clears all solos, keeping which tracks had them; with none soloed, brings those back.
+fn solos(app: &mut SoundApp) -> Result<Value, String> {
+    let soloed: Vec<soundcraft_model::TrackId> = app.engine.session().tracks.iter().filter(|t| t.mixer.solo).map(|t| t.id).collect();
+    if soloed.is_empty() {
+        let back: Vec<u64> = app.ui.studio.solos_before.iter().filter(|id| app.engine.session().track(**id).is_some()).map(|id| id.0).collect();
+        if !back.is_empty() {
+            app.run("mix.solo", json!({"tracks": back, "value": true, "follow_groups": false}))?;
+        }
+        return Ok(json!({"soloed": back.len()}));
+    }
+    app.run("mix.clear_solos", json!({}))?;
+    app.ui.studio.solos_before = soloed;
+    Ok(json!({"soloed": 0}))
 }

@@ -1,17 +1,21 @@
 //! The ruler, the keyboard, the note grid and what the pointer does on them.
 
-use super::view::{View, is_black, velocity_colour};
-use super::{Drag, Edited, edited, note_command, snap_step, snap_to};
+use super::regions::{self, Other};
+use super::view::{Rows, View, is_black, velocity_colour};
+use super::{Drag, Edited, edited, gestures, note_command, snap_step, snap_to, step_input};
 use crate::SoundApp;
 use crate::studio::editors::{RollTool, Snap, ZOOM_X, ZOOM_Y};
 use crate::theme::Tokens;
 use crate::widgets::show_focus;
 use egui::{Align2, Color32, CursorIcon, Rect, Sense, Stroke, StrokeKind, Ui, pos2};
 use serde_json::json;
+use soundcraft_midi::Note;
 use soundcraft_model::{ClipContent, ClipId, Session};
 use soundcraft_time::TICKS_PER_QUARTER;
 
-pub(super) const KEYS_W: f32 = 66.0;
+const KEYS_W: f32 = 66.0;
+/// The names of the drum view take more room.
+const NAMES_W: f32 = 118.0;
 const CYCLE_H: f32 = 9.0;
 const BARS_H: f32 = 17.0;
 const HEADERS_H: f32 = 14.0;
@@ -31,7 +35,7 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, body: Rect) {
     let lane_h = if app.ui.studio.editor.lane_open { LANE_H.min(body.height() * 0.45) } else { 0.0 };
     let (ruler, rest) = body.split_top_bottom_at_y(body.min.y + RULER_H);
     let (rows, lane) = rest.split_top_bottom_at_y(rest.max.y - lane_h);
-    let grid = rows.with_min_x(rows.min.x + KEYS_W);
+    let grid = rows.with_min_x(rows.min.x + if app.ui.studio.editor.drum_view { NAMES_W } else { KEYS_W });
     if grid.width() < 40.0 || grid.height() < 20.0 {
         return;
     }
@@ -40,12 +44,10 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, body: Rect) {
     let Some(view) = view_of(app, &s, clip.id, grid) else { return };
     let t = Tokens::current();
 
-    scroll_and_zoom(app, ui, rows.union(lane));
-    let view = view_of(app, &s, clip.id, grid).unwrap_or(view);
+    scroll_and_zoom(app, ui, rows.union(lane), grid.min.x, view.rows.count);
+    let mut view = view_of(app, &s, clip.id, grid).unwrap_or(view);
 
     let painter = ui.painter().with_clip_rect(grid);
-    background(&painter, &s, &view);
-    other_regions(&painter, &s, &view, &clip);
 
     // The grid's widget, under the notes it draws.
     let id = ui.scope_id().with("studio_note_grid");
@@ -57,20 +59,33 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, body: Rect) {
     }
     // Paste and split apply at the pointer while it is over the roll (see the shortcuts).
     ui.data_mut(|d| d.insert_temp(egui::Id::unique("soundcraft-midi-roll"), grid));
+    let mut clip = clip;
+    if regions::pick(app, ui, &view, &resp, &clip) {
+        let now = edited(app).and_then(|c| view_of(app, &app.engine.session_arc(), c.id, grid).map(|v| (c, v)));
+        let Some(now) = now else { return };
+        (clip, view) = now;
+    }
     pointer(app, ui, &view, &resp, &clip);
     if let Some(clip) = edited(app) {
         super::clipboard_keys(app, ui, &view, &clip, &resp);
     }
     // A command from the pointer may have changed the notes: draw what is there now.
     let Some(clip) = edited(app) else { return };
-    notes(app, &painter, &view, &clip);
+    let s = app.engine.session_arc();
+    let others = regions::others(app, &clip);
+    background(&painter, &s, &view, if regions::together(app) { &others } else { &[] });
+    if app.ui.studio.editor.chord_tones {
+        chord_rows(&painter, &s, &view);
+    }
+    chosen_time(app, &painter, &view);
+    notes(app, &painter, &view, &clip, &others);
     if resp.has_focus() {
         ui.painter().rect_stroke(grid.shrink(1.0), 0.0, Stroke::new(1.5, t.accent), StrokeKind::Inside);
     }
 
-    ruler_row(app, ui, &s, &view, &clip, Rect::from_min_max(pos2(grid.min.x, ruler.min.y), pos2(grid.max.x, ruler.max.y)));
+    ruler_row(app, ui, &s, &view, &others, clip.id, Rect::from_min_max(pos2(grid.min.x, ruler.min.y), pos2(grid.max.x, ruler.max.y)));
     ui.painter().rect_filled(ruler.with_max_x(grid.min.x), 0.0, t.studio.menu_row);
-    keyboard(app, ui, &view, rows.with_max_x(grid.min.x), clip.track);
+    keyboard(app, ui, &view, rows.with_max_x(grid.min.x), &clip);
     if lane_h > 0.0 {
         super::lane::show(app, ui, &view, lane, &clip);
     }
@@ -84,6 +99,39 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, body: Rect) {
     ui.painter().hline(body.x_range(), ruler.max.y - 0.5, Stroke::new(1.0, t.border));
 }
 
+/// The time the Time Range tool chose, and where the next step of step input goes.
+fn chosen_time(app: &SoundApp, p: &egui::Painter, v: &View) {
+    let t = Tokens::current();
+    let run = &app.ui.studio.editor.run;
+    let range = match &run.drag {
+        Some((_, _, Drag::Range { from, to })) => Some((*from.min(to), *from.max(to))),
+        _ => run.range,
+    };
+    let column = |from: i64, to: i64| Rect::from_x_y_ranges(v.x(from)..=v.x(to), v.grid.y_range());
+    if let Some((from, to)) = range {
+        p.rect(column(from, to), 0.0, t.accent.gamma_multiply(0.18), Stroke::new(1.0, t.accent), StrokeKind::Inside);
+    }
+    if super::step_input_on(app) {
+        let at = step_input::position(app);
+        p.rect_filled(column(at, at + step_input::length(app)), 0.0, t.rec.gamma_multiply(0.22));
+    }
+}
+
+/// The rows: every pitch, or in the drum view the named keys of the instrument and the pitches that have notes.
+fn rows_of(app: &SoundApp, s: &Session, id: ClipId) -> Rows {
+    if !app.ui.studio.editor.drum_view {
+        return Rows::all();
+    }
+    let Some((track, _)) = s.find_clip(id) else { return Rows::all() };
+    let named = s.track(track).map(soundcraft_engine::cmd::key_names).unwrap_or_default().into_iter().map(|n| n.0);
+    let with_notes = |id: &ClipId| match s.find_clip(*id).map(|c| &c.1.content) {
+        Some(ClipContent::Midi { sequence }) => sequence.notes.iter().map(|n| n.pitch).collect(),
+        _ => Vec::new(),
+    };
+    let shown = regions::together(app).then_some(&s.edit.selected_clips).into_iter().flatten();
+    Rows::of(named.chain(std::iter::once(&id).chain(shown).flat_map(with_notes)))
+}
+
 /// The geometry this frame, fitting the view to a clip the first time it is shown.
 fn view_of(app: &mut SoundApp, s: &Session, id: ClipId, grid: Rect) -> Option<View> {
     let (_, clip) = s.find_clip(id)?;
@@ -91,6 +139,7 @@ fn view_of(app: &mut SoundApp, s: &Session, id: ClipId, grid: Rect) -> Option<Vi
     let base = s.tempo.samples_to_ticks(clip.start, s.sample_rate);
     let len = (s.tempo.samples_to_ticks(clip.end(), s.sample_rate) - base).max(1);
     let fit = (app.doc_epoch, id.0);
+    let rows = rows_of(app, s, id);
     let ed = &mut app.ui.studio.editor;
     if ed.run.fitted != Some(fit) {
         ed.run.fitted = Some(fit);
@@ -100,7 +149,7 @@ fn view_of(app: &mut SoundApp, s: &Session, id: ClipId, grid: Rect) -> Option<Vi
         ed.run.left = (base as f32 - 8.0 / (ed.zoom_x / TICKS_PER_QUARTER as f32)).max(0.0);
         let hi = sequence.notes.iter().map(|n| n.pitch).max().unwrap_or(72);
         let lo = sequence.notes.iter().map(|n| n.pitch).min().unwrap_or(48);
-        let middle = 127.5 - (f32::from(hi) + f32::from(lo)) * 0.5;
+        let middle = (rows.row(hi) + rows.row(lo) + 1) as f32 * 0.5;
         ed.run.top = middle * ed.zoom_y - grid.height() * 0.5;
     }
     let px = ed.zoom_x / TICKS_PER_QUARTER as f32;
@@ -112,18 +161,18 @@ fn view_of(app: &mut SoundApp, s: &Session, id: ClipId, grid: Rect) -> Option<Vi
         if from < ed.run.left || to > ed.run.left + grid.width() / px {
             ed.run.left = from - grid.width() * 0.25 / px;
         }
-        let y = (127 - i32::from(n.pitch)) as f32 * ed.zoom_y;
+        let y = rows.row(n.pitch) as f32 * ed.zoom_y;
         if y < ed.run.top || y + ed.zoom_y > ed.run.top + grid.height() {
             ed.run.top = y - grid.height() * 0.5;
         }
     }
-    ed.run.top = ed.run.top.clamp(0.0, (128.0 * ed.zoom_y - grid.height()).max(0.0));
+    ed.run.top = ed.run.top.clamp(0.0, (rows.count as f32 * ed.zoom_y - grid.height()).max(0.0));
     ed.run.left = ed.run.left.clamp(0.0, (base + len) as f32);
-    Some(View { grid, px, row: ed.zoom_y, left: ed.run.left, top: ed.run.top, base, len })
+    Some(View { grid, px, row: ed.zoom_y, left: ed.run.left, top: ed.run.top, base, len, rows })
 }
 
 /// The wheel scrolls; a pinch, or the wheel with Command, zooms across, and with Option too, down.
-fn scroll_and_zoom(app: &mut SoundApp, ui: &mut Ui, area: Rect) {
+fn scroll_and_zoom(app: &mut SoundApp, ui: &mut Ui, area: Rect, left: f32, rows: usize) {
     if !ui.rect_contains_pointer(area) {
         return;
     }
@@ -134,7 +183,7 @@ fn scroll_and_zoom(app: &mut SoundApp, ui: &mut Ui, area: Rect) {
             ed.zoom_y = (ed.zoom_y * zoom).clamp(*ZOOM_Y.start(), *ZOOM_Y.end());
         } else {
             // What is under the pointer stays there.
-            let at = ui.input(|i| i.pointer.latest_pos()).map_or(0.0, |p| p.x - area.min.x - KEYS_W);
+            let at = ui.input(|i| i.pointer.latest_pos()).map_or(0.0, |p| p.x - left);
             let before = ed.zoom_x / TICKS_PER_QUARTER as f32;
             ed.zoom_x = (ed.zoom_x * zoom).clamp(*ZOOM_X.start(), *ZOOM_X.end());
             let after = ed.zoom_x / TICKS_PER_QUARTER as f32;
@@ -143,7 +192,8 @@ fn scroll_and_zoom(app: &mut SoundApp, ui: &mut Ui, area: Rect) {
     }
     let px = ed.zoom_x / TICKS_PER_QUARTER as f32;
     ed.run.left -= scroll.x / px;
-    ed.run.top -= scroll.y;
+    // The rows of a drum view may all fit: then there is nothing to scroll.
+    ed.run.top = (ed.run.top - scroll.y).clamp(0.0, rows as f32 * ed.zoom_y);
 }
 
 fn grid_name(app: &SoundApp, s: &Session, clip: &Edited) -> String {
@@ -154,12 +204,34 @@ fn grid_name(app: &SoundApp, s: &Session, clip: &Edited) -> String {
         total = clip.notes.len(),
         selected = app.midi.selected.len()
     );
+    let more: usize = app.ui.studio.editor.run.also.values().map(|a| a.selected.len()).sum();
+    let name = if more == 0 { name } else { crate::localized_format!("{name}, {n} more in other regions", name = name, n = more) };
     match app.midi.selected.first().and_then(|&i| clip.notes.get(i)) {
         Some(n) => format!(
-            "{name}, {}",
-            describe(s, s.find_clip(clip.id).map_or(0, |c| s.tempo.samples_to_ticks(c.1.start, s.sample_rate)) + n.start, n.pitch)
+            "{name}, {}{}",
+            describe(s, s.find_clip(clip.id).map_or(0, |c| s.tempo.samples_to_ticks(c.1.start, s.sample_rate)) + n.start, n.pitch),
+            if soundcraft_midi::is_muted(n) { format!(", {}", crate::localization::text("muted")) } else { String::new() }
         ),
         None => name,
+    }
+}
+
+/// The chord track's tones as tinted rows, with each chord's name where it starts.
+fn chord_rows(p: &egui::Painter, s: &Session, v: &View) {
+    use soundcraft_model::chords::{Chord, events};
+    let t = Tokens::current();
+    let g = v.grid;
+    for (_, at, len, symbol) in events(&s.extensions) {
+        let span = Rect::from_min_max(pos2(v.x(at), g.min.y), pos2(v.x(at.saturating_add(len)), g.max.y)).intersect(g);
+        let Some(chord) = Chord::parse(symbol).filter(|_| span.is_positive()) else { continue };
+        for pitch in v.pitches() {
+            if chord.pitches() & (1 << (pitch % 12)) != 0 {
+                let y = v.y(pitch);
+                let strength = if pitch % 12 == chord.root.pc { 0.4 } else { 0.22 };
+                p.rect_filled(Rect::from_min_max(pos2(span.min.x, y), pos2(span.max.x, y + v.row - 1.0)), 0.0, t.accent.gamma_multiply(strength));
+            }
+        }
+        p.text(pos2(span.min.x + 3.0, g.min.y + 2.0), egui::Align2::LEFT_TOP, symbol, crate::theme::bold(10.5), t.text);
     }
 }
 
@@ -169,13 +241,19 @@ pub(super) fn describe(s: &Session, tick: i64, pitch: u8) -> String {
     format!("{}  {} {} {} {}", soundcraft_midi::note_name(pitch), at.bar, at.beat, at.tick / 240 + 1, at.tick % 240 + 1)
 }
 
-fn background(p: &egui::Painter, s: &Session, v: &View) {
+fn background(p: &egui::Painter, s: &Session, v: &View, others: &[Other]) {
     let t = Tokens::current();
     let g = v.grid;
-    for pitch in v.pitch(g.max.y)..=v.pitch(g.min.y) {
-        let y = v.y(i32::from(pitch));
+    let every = v.rows.count == 128;
+    for (k, pitch) in v.pitches().enumerate() {
+        let y = v.y(pitch);
         let row = Rect::from_min_max(pos2(g.min.x, y), pos2(g.max.x, y + v.row));
-        p.rect_filled(row, 0.0, if is_black(i32::from(pitch)) { t.studio.roll_row_black } else { t.studio.roll_row });
+        let dark = if every { is_black(i32::from(pitch)) } else { (k + v.rows.row(v.pitch(g.min.y))) % 2 == 1 };
+        p.rect_filled(row, 0.0, if dark { t.studio.roll_row_black } else { t.studio.roll_row });
+        if !every {
+            p.hline(g.x_range(), y + v.row - 0.5, Stroke::new(1.0, t.studio.roll_line));
+            continue;
+        }
         let octave = pitch % 12 == 0;
         if octave || pitch % 12 == 5 {
             let colour = if octave { t.studio.roll_bar_line.gamma_multiply(0.7) } else { t.studio.roll_line };
@@ -208,84 +286,111 @@ fn background(p: &egui::Painter, s: &Session, v: &View) {
             tick += fine.max(1);
         }
     }
-    // What lies outside the region is not played.
+    // What lies outside the regions that are edited is not played.
     let shade = Color32::from_black_alpha(55);
-    let (a, b) = (v.x(v.base), v.x(v.base + v.len));
-    if a > g.min.x {
-        p.rect_filled(g.with_max_x(a), 0.0, shade);
-    }
-    if b < g.max.x {
-        p.rect_filled(g.with_min_x(b), 0.0, shade);
-    }
-    p.vline(b, g.y_range(), Stroke::new(1.0, t.studio.roll_bar_line));
-}
-
-/// The other selected regions of the track, dimmed: they are heard with this one but not edited here.
-fn other_regions(p: &egui::Painter, s: &Session, v: &View, clip: &Edited) {
-    for (start, c) in regions(s, clip).into_iter().filter(|(_, c)| c.id != clip.id) {
-        let ClipContent::Midi { sequence } = &c.content else { continue };
-        for n in &sequence.notes {
-            let r = v.note(start, n.start, n.length, n.pitch);
-            if r.intersects(v.grid) {
-                p.rect_filled(r, 2.0, velocity_colour(n.velocity).gamma_multiply(0.35));
-            }
+    let mut spans: Vec<(i64, i64)> = others.iter().map(|o| (o.base, o.base + o.len)).collect();
+    spans.push((v.base, v.base + v.len));
+    spans.sort_unstable();
+    let mut from = g.min.x;
+    for (a, b) in spans {
+        let (a, b) = (v.x(a), v.x(b));
+        if a > from {
+            p.rect_filled(Rect::from_x_y_ranges(from..=a.min(g.max.x), g.y_range()), 0.0, shade);
         }
+        from = from.max(b);
     }
+    if from < g.max.x {
+        p.rect_filled(g.with_min_x(from), 0.0, shade);
+    }
+    p.vline(v.x(v.base + v.len), g.y_range(), Stroke::new(1.0, t.studio.roll_bar_line));
 }
 
-/// The MIDI regions shown: those selected on the edited clip's track, with their first ticks.
-fn regions<'a>(s: &'a Session, clip: &Edited) -> Vec<(i64, &'a soundcraft_model::Clip)> {
-    let Some(track) = s.track(clip.track) else { return Vec::new() };
-    track
-        .clips()
-        .iter()
-        .filter(|c| c.id == clip.id || s.edit.selected_clips.contains(&c.id))
-        .filter(|c| matches!(c.content, ClipContent::Midi { .. }))
-        .map(|c| (s.tempo.samples_to_ticks(c.start, s.sample_rate), c))
-        .collect()
-}
-
-/// The notes as the drag in progress would leave them, with the originals a copy keeps.
-fn notes(app: &SoundApp, p: &egui::Painter, v: &View, clip: &Edited) {
-    let t = Tokens::current();
-    let drag = app.ui.studio.editor.run.drag.as_ref().map(|d| &d.2);
-    let selected = |i: usize| app.midi.selected.binary_search(&i).is_ok() || app.midi.selected.contains(&i);
-    let band = match drag {
-        Some(Drag::Band { from, to, .. }) => Some(Rect::from_two_pos(*from, *to)),
-        _ => None,
-    };
-    for (i, n) in clip.notes.iter().enumerate() {
-        let (mut start, mut length, mut pitch, mut velocity) = (n.start, n.length, n.pitch, n.velocity);
-        let mut sel = selected(i);
-        sel |= band.is_some_and(|b| v.note(v.base, n.start, n.length, n.pitch).intersects(b));
+/// How a drag in progress shows note `n` of a region starting at `base`: where it would be, and whether it is chosen.
+fn as_dragged(v: &View, base: i64, n: &Note, selected: bool, drag: Option<&Drag>) -> (Note, bool) {
+    let mut n = *n;
+    let overlaps = |from: i64, to: i64| base + n.start < from.max(to) && base + n.start + n.length > from.min(to);
+    let selected = selected
+        || match drag {
+            Some(Drag::Band { from, to, .. }) => v.note(base, n.start, n.length, n.pitch).intersects(Rect::from_two_pos(*from, *to)),
+            Some(Drag::Range { from, to }) => overlaps(*from, *to),
+            _ => false,
+        };
+    if selected {
         match drag {
-            Some(Drag::Move { ticks, semitones, copy, .. }) if sel => {
-                if *copy {
-                    draw_note(p, v, v.note(v.base, start, length, pitch), velocity, false, pitch);
-                }
-                start = (start + ticks).max(0);
-                pitch = (i64::from(pitch) + semitones).clamp(0, 127) as u8;
+            Some(Drag::Move { ticks, semitones, .. }) => {
+                n.start = (n.start + ticks).max(0);
+                n.pitch = (i64::from(n.pitch) + semitones).clamp(0, 127) as u8;
             }
-            Some(Drag::Resize { ticks, .. }) if sel => length = (length + ticks).max(1),
-            Some(Drag::Velocity { add }) | Some(Drag::Stems { add, .. }) if sel => {
-                velocity = (i64::from(velocity) + add).clamp(1, 127) as u8;
+            Some(Drag::Resize { ticks, .. }) => n.length = (n.length + ticks).max(1),
+            Some(Drag::Velocity { add } | Drag::Stems { add, .. }) => {
+                n.velocity = (i64::from(n.velocity) + add).clamp(1, 127) as u8;
             }
             _ => {}
         }
-        let r = v.note(v.base, start, length, pitch);
+    }
+    (n, selected)
+}
+
+/// The notes of one region: `colour` is its own when several are edited together.
+fn region_notes(p: &egui::Painter, v: &View, o: &Other, colour: Option<[u8; 3]>, drag: Option<&Drag>) {
+    let t = Tokens::current();
+    for (i, was) in o.notes.iter().enumerate() {
+        let chosen = o.selected.contains(&i);
+        let (mut n, selected) = as_dragged(v, o.base, was, chosen, drag);
+        if chosen && matches!(drag, Some(Drag::Move { copy: true, .. })) {
+            draw_note(p, v, v.note(o.base, was.start, was.length, was.pitch), was, false, colour);
+        }
+        let marked = |m: &std::collections::BTreeSet<(u64, usize)>| m.contains(&(o.id.0, i));
+        if let Some(Drag::Mute { marked: m, muted }) = drag
+            && marked(m)
+        {
+            n = soundcraft_midi::with_mute(n, *muted);
+        }
+        let r = v.note(o.base, n.start, n.length, n.pitch);
         if !r.intersects(v.grid) {
             continue;
         }
-        draw_note(p, v, r, velocity, sel, pitch);
-        if matches!(drag, Some(Drag::Erase { marked }) if marked.contains(&i)) {
+        draw_note(p, v, r, &n, selected, colour);
+        if matches!(drag, Some(Drag::Erase { marked: m }) if marked(m)) {
             p.rect_stroke(r, 2.0, Stroke::new(2.0, t.rec), StrokeKind::Outside);
         }
     }
-    match drag {
-        Some(Drag::Create { pitch, start, length }) => {
-            let r = v.note(v.base, *start, *length, *pitch);
-            draw_note(p, v, r, app.ui.studio.editor.run.velocity.unwrap_or(90), true, *pitch);
+}
+
+/// The notes as the drag in progress would leave them, the edited region's over the others'.
+fn notes(app: &SoundApp, p: &egui::Painter, v: &View, clip: &Edited, others: &[Other]) {
+    let t = Tokens::current();
+    let drag = app.ui.studio.editor.run.drag.as_ref().map(|d| &d.2);
+    let together = regions::together(app) && !others.is_empty();
+    for o in others {
+        if together {
+            region_notes(p, v, o, Some(o.colour), drag);
+            continue;
         }
+        for n in &o.notes {
+            let r = v.note(o.base, n.start, n.length, n.pitch);
+            if r.intersects(v.grid) {
+                p.rect_filled(r, 2.0, colour32(o.colour).gamma_multiply(0.35));
+            }
+        }
+    }
+    let main = Other {
+        id: clip.id,
+        base: v.base,
+        len: v.len,
+        colour: regions::colour_of(app.engine.session(), clip.id),
+        notes: clip.notes.clone(),
+        selected: app.midi.selected.clone(),
+    };
+    region_notes(p, v, &main, together.then_some(main.colour), drag);
+    let velocity = app.ui.studio.editor.run.velocity.unwrap_or(90);
+    let new = |pitch: u8, start: i64, length: i64| {
+        let note = Note { pitch, velocity, release_velocity: 64, channel: 0, start, length };
+        draw_note(p, v, v.note(v.base, start, length, pitch), &note, true, None);
+    };
+    match drag {
+        Some(Drag::Create { pitch, start, length }) => new(*pitch, *start, *length),
+        Some(Drag::Brush { cells, by, .. }) => cells.iter().for_each(|(start, pitch)| new(*pitch, *start, *by)),
         Some(Drag::Band { from, to, .. }) => {
             p.rect(Rect::from_two_pos(*from, *to), 0.0, t.accent.gamma_multiply(0.15), Stroke::new(1.0, t.accent), StrokeKind::Inside);
         }
@@ -293,25 +398,43 @@ fn notes(app: &SoundApp, p: &egui::Painter, v: &View, clip: &Edited) {
     }
 }
 
-fn draw_note(p: &egui::Painter, v: &View, r: Rect, velocity: u8, selected: bool, pitch: u8) {
+fn colour32([r, g, b]: [u8; 3]) -> Color32 {
+    Color32::from_rgb(r, g, b)
+}
+
+/// A note, coloured by its velocity or by its region. A muted one is hollow and struck through.
+fn draw_note(p: &egui::Painter, v: &View, r: Rect, n: &Note, selected: bool, colour: Option<[u8; 3]>) {
     let t = Tokens::current();
-    let fill = velocity_colour(velocity);
-    let fill = if selected { crate::widgets::shade(fill, 0.25) } else { fill };
-    let edge = if selected { Stroke::new(1.5, t.studio.region_edge_on) } else { Stroke::new(1.0, Color32::from_black_alpha(150)) };
-    p.rect(r, 2.0, fill, edge, StrokeKind::Inside);
+    let own = colour.map_or_else(|| velocity_colour(n.velocity), colour32);
+    let muted = soundcraft_midi::is_muted(n);
+    let fill = if muted {
+        t.studio.roll_row
+    } else if selected {
+        crate::widgets::shade(own, 0.25)
+    } else {
+        own
+    };
     let ink = t.ink_on(fill);
-    // The velocity, as a line along the middle.
-    if r.width() > 9.0 && r.height() >= 6.0 {
+    let edge = match (selected, muted) {
+        (true, _) => Stroke::new(1.5, t.studio.region_edge_on),
+        (false, true) => Stroke::new(1.0, ink.gamma_multiply(0.7)),
+        (false, false) => Stroke::new(1.0, Color32::from_black_alpha(150)),
+    };
+    p.rect(r, 2.0, fill, edge, StrokeKind::Inside);
+    if muted {
+        p.line_segment([r.left_bottom(), r.right_top()], Stroke::new(1.0, ink.gamma_multiply(0.7)));
+    } else if r.width() > 9.0 && r.height() >= 6.0 {
+        // The velocity, as a line along the middle.
         let room = r.width() - 6.0;
         let y = r.center().y + if v.row >= 16.0 { 3.0 } else { 0.0 };
-        let to = r.min.x + 3.0 + room * f32::from(velocity) / 127.0;
+        let to = r.min.x + 3.0 + room * f32::from(n.velocity) / 127.0;
         p.line_segment([pos2(r.min.x + 3.0, y), pos2(to, y)], Stroke::new(1.5, ink.gamma_multiply(0.75)));
     }
     if v.row >= 16.0 && r.width() > 30.0 {
         p.with_clip_rect(p.clip_rect().intersect(r)).text(
             pos2(r.min.x + 3.0, r.min.y + 1.0),
             Align2::LEFT_TOP,
-            soundcraft_midi::note_name(pitch),
+            soundcraft_midi::note_name(n.pitch),
             crate::theme::regular(9.0),
             ink,
         );
@@ -341,7 +464,7 @@ fn pointer(app: &mut SoundApp, ui: &Ui, v: &View, resp: &egui::Response, clip: &
             if mods.shift {
                 select_add(app, i);
             } else if !was_selected {
-                app.midi.selected = vec![i];
+                regions::select_only(app, vec![i]);
             }
             if let Some(n) = clip.notes.get(i) {
                 app.ui.studio.editor.run.sounding = Some(n.pitch);
@@ -371,7 +494,13 @@ fn pointer(app: &mut SoundApp, ui: &Ui, v: &View, resp: &egui::Response, clip: &
                 Drag::Move { grabbed: i, ticks: 0, semitones: 0, copy: mods.alt }
             }),
             (Some(_), RollTool::Velocity) => Some(Drag::Velocity { add: 0 }),
-            (note, RollTool::Eraser) => Some(Drag::Erase { marked: note.into_iter().collect() }),
+            (note, RollTool::Eraser) => Some(Drag::Erase { marked: note.map(|i| (clip.id.0, i)).into_iter().collect() }),
+            (_, RollTool::Mute) => Some(gestures::start_mute(app, v, clip, o)),
+            (_, RollTool::Brush) => Some(gestures::start_brush(app, v, o)),
+            (_, RollTool::TimeRange) => {
+                let at = snapping.line(app, v.tick(o.x));
+                Some(Drag::Range { from: at, to: at })
+            }
             (None, RollTool::Pointer | RollTool::Velocity) => Some(Drag::Band { from: o, to: o, add: mods.shift }),
             (None, RollTool::Pencil) => {
                 let start = snapping.start_at(app, v.tick(o.x));
@@ -407,10 +536,10 @@ fn pointer(app: &mut SoundApp, ui: &Ui, v: &View, resp: &egui::Response, clip: &
                         t = 0;
                     }
                 }
-                let chosen = || app.midi.selected.iter().filter_map(|&i| clip.notes.get(i));
-                t = t.max(-chosen().map(|n| n.start).min().unwrap_or(0));
-                let low = chosen().map(|n| i64::from(n.pitch)).min().unwrap_or(0);
-                let high = chosen().map(|n| i64::from(n.pitch)).max().unwrap_or(127);
+                let chosen = gestures::chosen(app);
+                t = t.max(-chosen.iter().map(|(_, n)| n.start).min().unwrap_or(0));
+                let low = chosen.iter().map(|(_, n)| i64::from(n.pitch)).min().unwrap_or(0);
+                let high = chosen.iter().map(|(_, n)| i64::from(n.pitch)).max().unwrap_or(127);
                 semi = semi.clamp(-low, 127 - high);
                 if semi != *semitones
                     && let Some(n) = press.and_then(|p| p.note).and_then(|i| clip.notes.get(i))
@@ -426,7 +555,7 @@ fn pointer(app: &mut SoundApp, ui: &Ui, v: &View, resp: &egui::Response, clip: &
                 if let Some(n) = clip.notes.get(*grabbed) {
                     let end = n.start + n.length + raw;
                     let end = if free { end } else { snap_to(&s.tempo, v.base + end, by, false) - v.base };
-                    let shortest = app.midi.selected.iter().filter_map(|&i| clip.notes.get(i)).map(|n| n.length).min().unwrap_or(n.length);
+                    let shortest = gestures::chosen(app).iter().map(|(_, n)| n.length).min().unwrap_or(n.length);
                     let least = if free { 1 } else { by.min(shortest) };
                     *ticks = (end - n.start - n.length).max(least - shortest);
                 }
@@ -437,15 +566,9 @@ fn pointer(app: &mut SoundApp, ui: &Ui, v: &View, resp: &egui::Response, clip: &
                 let end = if free { end } else { snap_to(&s.tempo, v.base + end + by - 1, by, true) - v.base };
                 *length = (end - *start).max(if free { 1 } else { by });
             }
-            Drag::Erase { marked } => {
-                let from = p - resp.drag_delta();
-                let steps = (from.distance(p) / 3.0).ceil().max(1.0) as usize;
-                for k in 0..=steps {
-                    if let Some((i, _)) = v.hit(&clip.notes, from.lerp(p, k as f32 / steps as f32)) {
-                        marked.insert(i);
-                    }
-                }
-            }
+            Drag::Erase { marked } | Drag::Mute { marked, .. } => gestures::mark(app, v, clip, (p - resp.drag_delta(), p), marked),
+            Drag::Brush { .. } => gestures::brush(&s.tempo, v, (p - resp.drag_delta(), p), mods.shift, &mut drag),
+            Drag::Range { to, .. } => *to = snapping.line(app, v.tick(p.x)),
             Drag::Band { to, .. } => *to = p.clamp(v.grid.min, v.grid.max),
             Drag::Stems { .. } | Drag::Draw { .. } => {}
         }
@@ -483,6 +606,12 @@ impl Snapping<'_> {
         (snap_step(snap, &self.s.tempo, tick, self.view.px), matches!(snap, Snap::Off | Snap::Ticks))
     }
 
+    /// The grid line nearest `tick`, from the session's start.
+    fn line(&self, app: &SoundApp, tick: i64) -> i64 {
+        let (by, free) = self.step(app, tick);
+        if free { tick.max(0) } else { snap_to(&self.s.tempo, tick, by, false).max(0) }
+    }
+
     /// Where a note starts for a press at `tick`, counted from the clip.
     fn start_at(&self, app: &SoundApp, tick: i64) -> i64 {
         let (by, free) = self.step(app, tick);
@@ -510,12 +639,15 @@ fn click(app: &mut SoundApp, ui: &Ui, resp: &egui::Response, clip: &Edited, pres
     };
     match press.tool {
         RollTool::Pointer => match press.note {
-            Some(i) if double => super::delete(app, &[i]),
+            Some(i) if double => {
+                regions::select_only(app, vec![i]);
+                super::delete_selected(app);
+            }
             Some(i) if mods.shift && press.was_selected => app.midi.selected.retain(|&x| x != i),
-            Some(i) if !mods.shift => app.midi.selected = vec![i],
+            Some(i) if !mods.shift => regions::select_only(app, vec![i]),
             Some(_) => {}
             None if double => create(app),
-            None if !mods.shift => app.midi.selected.clear(),
+            None if !mods.shift => regions::clear(app),
             None => {}
         },
         RollTool::Pencil => {
@@ -525,8 +657,10 @@ fn click(app: &mut SoundApp, ui: &Ui, resp: &egui::Response, clip: &Edited, pres
         }
         RollTool::Eraser => {
             if let Some(i) = press.note {
-                let chosen = if app.midi.selected.contains(&i) { app.midi.selected.clone() } else { vec![i] };
-                super::delete(app, &chosen);
+                if !app.midi.selected.contains(&i) {
+                    regions::select_only(app, vec![i]);
+                }
+                super::delete_selected(app);
             }
         }
         RollTool::Scissors => {
@@ -565,11 +699,23 @@ fn click(app: &mut SoundApp, ui: &Ui, resp: &egui::Response, clip: &Edited, pres
             };
             note_command(app, "midi.notes_glue", json!({"clip": clip.id.0, "indices": chosen}));
         }
-        RollTool::Velocity | RollTool::Mute => {
+        RollTool::Velocity => {
             if press.note.is_none() {
-                app.midi.selected.clear();
+                regions::clear(app);
             }
         }
+        RollTool::Mute => match press.note {
+            Some(i) if app.midi.selected.contains(&i) => super::mute_selected(app),
+            Some(i) => regions::keeping_selection(app, |app| {
+                regions::command_on(app, "midi.notes_mute", json!({}), [(clip.id.0, i)]);
+            }),
+            None => regions::clear(app),
+        },
+        RollTool::Brush => {
+            let drag = gestures::start_brush(app, v, p);
+            gestures::commit(app, v, clip, drag);
+        }
+        RollTool::TimeRange => regions::clear(app),
     }
 }
 
@@ -582,17 +728,15 @@ fn select_add(app: &mut SoundApp, i: usize) {
 /// What the end of a drag does.
 fn commit(app: &mut SoundApp, v: &View, clip: &Edited, drag: Drag) {
     let id = clip.id.0;
-    let selected = app.midi.selected.clone();
     match drag {
         Drag::Move { ticks, semitones, copy, .. } => {
             if ticks != 0 || semitones != 0 {
-                let params = json!({"clip": id, "indices": selected, "ticks": ticks, "semitones": semitones, "copy": copy});
-                note_command(app, "midi.notes_move", params);
+                regions::command(app, "midi.notes_move", json!({"ticks": ticks, "semitones": semitones, "copy": copy}));
             }
         }
         Drag::Resize { ticks, grabbed } => {
             if ticks != 0 {
-                note_command(app, "midi.notes_set", json!({"clip": id, "indices": selected, "length_add": ticks}));
+                regions::command(app, "midi.notes_set", json!({"length_add": ticks}));
                 let grew = app.midi.selected.contains(&grabbed);
                 if let Some(n) = clip.notes.get(grabbed).filter(|_| grew) {
                     app.ui.studio.editor.run.length = Some((n.length + ticks).max(1));
@@ -601,8 +745,8 @@ fn commit(app: &mut SoundApp, v: &View, clip: &Edited, drag: Drag) {
         }
         Drag::Velocity { add } | Drag::Stems { add, .. } => {
             if add != 0 {
-                note_command(app, "midi.notes_velocity", json!({"clip": id, "indices": selected, "add": add}));
-                let last = selected.first().and_then(|&i| clip.notes.get(i));
+                regions::command(app, "midi.notes_velocity", json!({"add": add}));
+                let last = app.midi.selected.first().and_then(|&i| clip.notes.get(i));
                 if let Some(n) = last {
                     app.ui.studio.editor.run.velocity = Some((i64::from(n.velocity) + add).clamp(1, 127) as u8);
                 }
@@ -616,22 +760,12 @@ fn commit(app: &mut SoundApp, v: &View, clip: &Edited, drag: Drag) {
                 crate::midi_editor::preview_tap(app, clip.track, pitch, velocity);
             }
         }
-        Drag::Erase { marked } => {
-            let marked: Vec<usize> = marked.into_iter().collect();
-            super::delete(app, &marked);
-        }
         Drag::Band { from, to, add } => {
             let band = Rect::from_two_pos(from, to);
-            if !add {
-                app.midi.selected.clear();
-            }
-            for (i, n) in clip.notes.iter().enumerate() {
-                if v.note(v.base, n.start, n.length, n.pitch).intersects(band) {
-                    select_add(app, i);
-                }
-            }
+            regions::select_where(app, clip, v.base, add, |base, n| v.note(base, n.start, n.length, n.pitch).intersects(band));
         }
         Drag::Draw { .. } => {}
+        other => gestures::commit(app, v, clip, other),
     }
 }
 
@@ -648,32 +782,44 @@ fn cursor(app: &SoundApp, ui: &Ui, v: &View, resp: &egui::Response, clip: &Edite
         (RollTool::Pointer | RollTool::Pencil, Some((_, true))) => CursorIcon::ResizeHorizontal,
         _ if resizing => CursorIcon::ResizeHorizontal,
         (RollTool::Pointer, Some(_)) => CursorIcon::Grab,
-        (RollTool::Pencil | RollTool::Scissors | RollTool::Glue, _) => CursorIcon::Crosshair,
+        (RollTool::Pencil | RollTool::Brush | RollTool::Scissors | RollTool::Glue, _) => CursorIcon::Crosshair,
         (RollTool::Eraser, _) => CursorIcon::NotAllowed,
         (RollTool::Velocity, Some(_)) => CursorIcon::ResizeVertical,
+        (RollTool::TimeRange, _) => CursorIcon::Text,
+        (RollTool::Mute, Some(_)) => CursorIcon::PointingHand,
         _ => CursorIcon::Default,
     });
 }
 
 /// The keyboard beside the grid: a press sounds the key on the track's instrument.
-fn keyboard(app: &mut SoundApp, ui: &mut Ui, v: &View, r: Rect, track: soundcraft_model::TrackId) {
+fn keyboard(app: &mut SoundApp, ui: &mut Ui, v: &View, r: Rect, clip: &Edited) {
     let t = Tokens::current();
+    let track = clip.track;
+    let named: Vec<(u8, String)> = if app.ui.studio.editor.drum_view {
+        app.engine.session().track(track).map(soundcraft_engine::cmd::key_names).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let name_of = |pitch: u8| named.iter().find(|n| n.0 == pitch).map_or_else(|| soundcraft_midi::note_name(pitch), |n| n.1.clone());
+    let choose = |app: &mut SoundApp, pitch: u8, add: bool| regions::select_where(app, clip, v.base, add, |_, n| n.pitch == pitch);
     let p = ui.painter().with_clip_rect(r);
     p.rect_filled(r, 0.0, t.studio.white_key);
     let id = ui.scope_id().with("studio_keyboard");
     let resp = ui.interact(r, id, Sense::click_and_drag());
     let cursor = app.midi.key.unwrap_or(60);
     let name =
-        crate::localized_format!("Keyboard, {key}: press a key, or use Up, Down and Enter, to hear it", key = soundcraft_midi::note_name(cursor));
+        crate::localized_format!("Keyboard, {key}: press a key, or use Up, Down and Enter, to hear it and select its notes", key = name_of(cursor));
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
     if resp.has_focus() {
         ui.memory_mut(|m| m.set_focus_lock_filter(id, egui::EventFilter { vertical_arrows: true, ..Default::default() }));
         let steps = ui.input(|i| i.num_presses(egui::Key::ArrowUp) as i32 - i.num_presses(egui::Key::ArrowDown) as i32);
         if steps != 0 {
-            app.midi.key = Some((i32::from(cursor) + steps).clamp(0, 127) as u8);
+            app.midi.key = Some(v.rows.pitch(v.rows.row(cursor).saturating_add_signed(-(steps as isize))));
         }
         if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
             crate::midi_editor::preview_tap(app, track, cursor, 100);
+            let add = ui.input(|i| i.modifiers.shift);
+            choose(app, cursor, add);
         }
     }
     let under = resp.interact_pointer_pos().filter(|_| resp.is_pointer_button_down_on()).map(|q| v.pitch(q.y));
@@ -684,6 +830,11 @@ fn keyboard(app: &mut SoundApp, ui: &mut Ui, v: &View, r: Rect, track: soundcraf
             app.ui.studio.editor.run.sounding = Some(pitch);
             app.midi.key = Some(pitch);
             crate::midi_editor::preview_press(app, track, pitch, 100);
+            // Sliding over the keys only sounds them: the first one chooses.
+            if was.is_none() {
+                let add = ui.input(|i| i.modifiers.shift);
+                choose(app, pitch, add);
+            }
         }
         None => {
             if resp.drag_stopped() || resp.clicked() {
@@ -692,8 +843,25 @@ fn keyboard(app: &mut SoundApp, ui: &mut Ui, v: &View, r: Rect, track: soundcraf
         }
     }
     let lit = app.midi.audition.sounding(track);
-    for pitch in v.pitch(r.max.y)..=v.pitch(r.min.y) {
-        let y = v.y(i32::from(pitch));
+    if app.ui.studio.editor.drum_view {
+        p.rect_filled(r, 0.0, t.studio.menu_row);
+        for pitch in v.pitches() {
+            let row = Rect::from_min_max(pos2(r.min.x, v.y(pitch)), pos2(r.max.x - 1.0, v.y(pitch) + v.row));
+            let on = lit == Some(pitch);
+            if on {
+                p.rect_filled(row, 0.0, t.accent);
+            }
+            p.hline(r.x_range(), row.max.y - 0.5, Stroke::new(1.0, t.border));
+            let ink = if on { t.ink_on(t.accent) } else { t.text };
+            let font = crate::theme::regular((v.row - 2.0).clamp(7.0, 11.0));
+            p.text(pos2(r.min.x + 6.0, row.center().y), Align2::LEFT_CENTER, name_of(pitch), font, ink);
+        }
+        ui.painter().vline(r.max.x - 0.5, r.y_range(), Stroke::new(1.0, t.border));
+        show_focus(ui.painter(), r, &resp);
+        return;
+    }
+    for pitch in v.pitches() {
+        let y = v.y(pitch);
         let row = Rect::from_min_max(pos2(r.min.x, y), pos2(r.max.x - 1.0, y + v.row));
         if is_black(i32::from(pitch)) {
             let key = row.with_max_x(r.min.x + r.width() * 0.62);
@@ -719,7 +887,7 @@ fn keyboard(app: &mut SoundApp, ui: &mut Ui, v: &View, r: Rect, track: soundcraf
 }
 
 /// Bar numbers, the cycle strip over them and the region headers under them.
-fn ruler_row(app: &mut SoundApp, ui: &mut Ui, s: &Session, v: &View, clip: &Edited, r: Rect) {
+fn ruler_row(app: &mut SoundApp, ui: &mut Ui, s: &Session, v: &View, others: &[Other], main: ClipId, r: Rect) {
     let t = Tokens::current();
     let p = ui.painter().with_clip_rect(r);
     let (strip, rest) = r.split_top_bottom_at_y(r.min.y + CYCLE_H);
@@ -790,16 +958,16 @@ fn ruler_row(app: &mut SoundApp, ui: &mut Ui, s: &Session, v: &View, clip: &Edit
     }
 
     // The regions whose notes are shown.
-    let shown = regions(s, clip);
-    let others = s.edit.selected_clips.clone();
-    for (start, c) in shown {
+    let selected = s.edit.selected_clips.clone();
+    let shown = others.iter().map(|o| (o.base, o.id)).chain(std::iter::once((v.base, main)));
+    for (start, c) in shown.filter_map(|(start, id)| s.find_clip(id).map(|(_, c)| (start, c))) {
         let end = ticks(c.end());
         let block = Rect::from_min_max(pos2(v.x(start), headers.min.y + 1.0), pos2(v.x(end), headers.max.y - 1.0));
         if !block.intersects(headers) {
             continue;
         }
-        let here = c.id == clip.id;
-        let color = c.color.or_else(|| s.track(clip.track).map(|t| t.color)).unwrap_or([128; 3]);
+        let here = c.id == main;
+        let color = regions::colour_of(s, c.id);
         let (_, name_fill, _) = crate::studio::regions::colours(color, here);
         p.rect_filled(block, 3.0, name_fill);
         if here {
@@ -818,7 +986,7 @@ fn ruler_row(app: &mut SoundApp, ui: &mut Ui, s: &Session, v: &View, clip: &Edit
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, here, &name));
         show_focus(ui.painter(), hit, &resp);
         if resp.clicked() && !here {
-            let ids: Vec<u64> = std::iter::once(c.id).chain(others.iter().copied().filter(|x| *x != c.id)).map(|x| x.0).collect();
+            let ids: Vec<u64> = std::iter::once(c.id).chain(selected.iter().copied().filter(|x| *x != c.id)).map(|x| x.0).collect();
             let _ = app.run("edit.select", json!({"clips": ids}));
         }
     }

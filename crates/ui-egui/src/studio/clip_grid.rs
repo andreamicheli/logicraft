@@ -1,11 +1,13 @@
 //! The Clip Grid beside or in place of the tracks area: a column of cells for each scene, in the rows of the tracks. What
 //! is in it and what plays are the engine's (`grid.*` commands); this draws it and says where it goes.
 
+pub(crate) mod bounce;
 mod cell;
 pub(crate) mod drag;
 mod face;
 pub(super) mod inspector;
 mod menu;
+pub(crate) mod pads;
 mod scenes;
 
 use super::controls::menu_button;
@@ -69,6 +71,9 @@ pub struct GridState {
     /// The scene whose name is being typed.
     #[serde(skip)]
     renaming: Option<(u64, String)>,
+    /// What the next pad that is hit is for.
+    #[serde(skip)]
+    learning: Option<(Option<TrackId>, Option<u64>)>,
 }
 
 impl Default for GridState {
@@ -88,6 +93,7 @@ impl Default for GridState {
             dragged: None,
             held: None,
             renaming: None,
+            learning: None,
         }
     }
 }
@@ -349,6 +355,7 @@ fn head(app: &mut SoundApp, ui: &mut Ui, s: &Session, r: Rect) {
     if switch(ui, Icon::Disc, !waveforms, t.accent, text("Show cells as discs")) {
         run(app, "studio.clip_grid_style", json!({}));
     }
+    menu_button(ui, text("Pads"), text("Pads of a MIDI controller"), |ui| pads::whole(app, ui));
     let on = app.engine.grid_recording();
     let (dot, resp) = ui.allocate_exact_size(vec2(24.0, 22.0), Sense::click());
     let name = text("Record the performance into the tracks area");
@@ -438,9 +445,11 @@ fn side_buttons(app: &mut SoundApp, ui: &mut Ui, track: &Track, state: TrackStat
         }
         icons::draw(ui.painter(), r.shrink(6.0), Icon::Stop, if busy { t.text } else { t.text_dim.gamma_multiply(0.5) });
         show_focus(ui.painter(), r, &resp);
-        if resp.on_hover_text(name).clicked() && busy {
+        if resp.clicked() && busy {
             run(app, "grid.stop", json!({"track": track.id.0}));
         }
+        resp.context_menu(|ui| pads::items(app, ui, (Some(track.id), None)));
+        resp.on_hover_text(name);
     }
 }
 

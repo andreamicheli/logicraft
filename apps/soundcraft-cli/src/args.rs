@@ -11,14 +11,15 @@ use std::sync::OnceLock;
 use clap::builder::NonEmptyStringValueParser;
 use clap::error::ErrorKind;
 use clap::{ArgAction, Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
-use craft_audio::{DECODE_EXTENSIONS, ENCODE_EXTENSIONS};
+use craft_audio::DECODE_EXTENSIONS;
 use serde_json::{Value, json};
 use soundcraft_automation::ControlTarget;
 use soundcraft_automation::agents::WhenAppClosed;
 use soundcraft_automation::args::{AutomationArgs, ControlClientArgs, blank_env_is_unset, control_target, long_version, name_env_vars};
+use soundcraft_engine::io::BOUNCE_EXTENSIONS;
 
-/// Help text that names the extensions in `list`, built once from craft-audio's
-/// [`DECODE_EXTENSIONS`] or [`ENCODE_EXTENSIONS`] so it can't drift from what the code accepts.
+/// Help text that names the extensions in `list`, built once from
+/// [`DECODE_EXTENSIONS`] or [`BOUNCE_EXTENSIONS`] so it can't drift from what the code accepts.
 fn with_formats(cell: &'static OnceLock<String>, before: &str, list: &[&str], after: &str) -> &'static str {
     cell.get_or_init(|| format!("{before}({}){after}", list.join(", ")))
 }
@@ -35,7 +36,7 @@ fn read_help() -> &'static str {
 
 fn write_help() -> &'static str {
     static C: OnceLock<String> = OnceLock::new();
-    with_formats(&C, "The audio file to write; its extension picks the format ", ENCODE_EXTENSIONS, "")
+    with_formats(&C, "The audio file to write; its extension picks the format ", BOUNCE_EXTENSIONS, "")
 }
 
 /// soundcraft-cli: SoundCraft without a window
@@ -80,7 +81,7 @@ pub(crate) struct ConvertArgs {
     pub(crate) input: PathBuf,
     #[arg(value_name = "OUT", help = write_help())]
     pub(crate) output: PathBuf,
-    /// The output's bit depth
+    /// The output's bit depth (an MP3 has none)
     #[arg(long, value_enum, value_name = "16|24|32f", default_value = "24")]
     pub(crate) bit_depth: BitDepthArg,
     /// Resample to this sample rate
@@ -95,6 +96,12 @@ pub(crate) struct ConvertArgs {
     /// Never dither
     #[arg(long)]
     pub(crate) no_dither: bool,
+    /// The constant bit rate of an MP3, 32 to 320 kbit/s [default: 320]
+    #[arg(long, value_name = "KBPS")]
+    pub(crate) mp3_bitrate: Option<u32>,
+    /// A variable bit rate for an MP3 instead, from 0 (the best) to 9
+    #[arg(long, value_name = "0-9", conflicts_with = "mp3_bitrate")]
+    pub(crate) mp3_quality: Option<u8>,
     /// Allow an <OUT> that is the <IN> file, replacing the original
     #[arg(long)]
     pub(crate) in_place: bool,
@@ -109,12 +116,19 @@ pub(crate) struct EngineArgs {
     /// Start from the demo session
     #[arg(long, visible_alias = "sample")]
     pub(crate) demo: bool,
-    /// Bounce the mix to this file at the end; without --start and --end, the whole session
+    /// Bounce the mix to this file at the end; its extension picks the format (.mp3 is one); without --start and --end,
+    /// the whole session
     #[arg(long, value_name = "OUT")]
     pub(crate) bounce: Option<PathBuf>,
     /// Explicitly replace the existing --bounce output
     #[arg(long, requires = "bounce")]
     pub(crate) replace: bool,
+    /// The constant bit rate of an MP3 bounce, 32 to 320 kbit/s [default: 320]
+    #[arg(long, value_name = "KBPS", requires = "bounce")]
+    pub(crate) mp3_bitrate: Option<u32>,
+    /// A variable bit rate for an MP3 bounce instead, from 0 (the best) to 9
+    #[arg(long, value_name = "0-9", requires = "bounce", conflicts_with = "mp3_bitrate")]
+    pub(crate) mp3_quality: Option<u8>,
     /// Where the bounce starts: seconds (12.5) or a time string
     #[arg(long, value_name = "T", allow_negative_numbers = true, requires = "bounce", value_parser = time_arg)]
     pub(crate) start: Option<TimeArg>,

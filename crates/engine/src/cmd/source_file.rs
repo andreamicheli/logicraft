@@ -7,9 +7,10 @@ use crate::{Engine, Result, cmd};
 use craft_audio::AudioBuffer;
 use serde_json::{Value, json};
 use soundcraft_dsp::offline;
-use soundcraft_model::{Clip, ClipContent, FadeShape, Session, SourceId};
-use soundcraft_time::Samples;
+use soundcraft_model::{Clip, ClipContent, FadeShape, Session, SourceAudio, SourceId};
+use soundcraft_time::{SampleRate, Samples};
 use std::ops::Range;
+use std::sync::Arc;
 
 const PROCESS: &str = "file.process";
 const ZERO: &str = "file.zero_crossing";
@@ -77,6 +78,22 @@ pub fn played(s: &Session, c: &Clip) -> Option<(f64, f64)> {
     let ClipContent::Audio { offset, .. } = c.content else { return None };
     let stretch = if c.stretch > 0.0 { c.stretch } else { 1.0 };
     Some((offset as f64, offset as f64 + c.length as f64 / stretch))
+}
+
+/// What `file.process` does to an audio file.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Change {
+    op: Op,
+    at: Range<usize>,
+}
+
+impl Change {
+    /// The changed audio. Slow for a long file, and needs nothing of the session: any thread can do it.
+    pub(crate) fn make(&self, audio: &SourceAudio, rate: SampleRate) -> std::result::Result<AudioBuffer, String> {
+        let mut channels = soundcraft_mix::source_span(audio, 0, soundcraft_mix::source_frames(audio))?;
+        self.op.apply(&mut channels, &self.at, rate.as_f64());
+        Ok(AudioBuffer { sample_rate: rate.hz(), channels })
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -185,17 +202,16 @@ fn process(e: &mut Engine, p: &Value) -> Result<Value> {
     crate::io::refuse_longer(s, PROCESS, &clip.name, "process", frames as i64, crate::io::render_limit(channels.max(1)))?;
     let shortened = check(s, clip, old, op, &at)?;
 
-    let mut ch = soundcraft_mix::source_span(audio, 0, frames).map_err(|why| bad(PROCESS, why))?;
-    let sr = s.sample_rate;
-    op.apply(&mut ch, &at, sr.as_f64());
-    let new_frames = ch.first().map_or(0, Vec::len) as u64;
+    let task = warp::Task::Change { audio: Arc::clone(audio), rate: s.sample_rate, change: Change { op, at: at.clone() } };
+    let Some(warp::Made::Audio(changed)) = e.slow(task).map_err(|why| bad(PROCESS, why))? else { return Ok(Value::Null) };
+    let new_frames = changed.frames() as u64;
     let folder = crate::io::RenderFolder::for_session(e);
     let name = if name.ends_with("-Edited") { name } else { format!("{name}-Edited") };
     let s = e.session_mut();
     if let Some((start, end)) = shortened {
         crate::edit::trim_clip(s, id, Some(start), Some(end), false);
     }
-    let new = crate::io::add_rendered(s, folder.as_ref(), &name, AudioBuffer { sample_rate: sr.hz(), channels: ch });
+    let new = crate::io::add_rendered(s, folder.as_ref(), &name, changed);
     let cut = if op == Op::Trim { at.start } else { 0 };
     if op != Op::Reverse {
         keep_transients(s, old, new, cut, new_frames as usize);

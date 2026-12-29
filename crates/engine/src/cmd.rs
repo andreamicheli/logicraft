@@ -14,6 +14,7 @@ mod arrange;
 mod audio_midi;
 mod audiosuite;
 mod auto_rename;
+pub mod chords;
 pub(crate) mod clap;
 mod clip;
 mod clip_list;
@@ -28,6 +29,7 @@ mod file;
 pub mod folder_block;
 pub(crate) mod freeze;
 mod grid;
+mod grid_pads;
 mod health;
 pub(crate) mod impulse;
 mod impulse_library;
@@ -37,6 +39,7 @@ pub(crate) mod loops;
 mod merge_strip;
 mod midi;
 pub(crate) mod midi_clipboard;
+mod midi_notes;
 mod midi_overlaps;
 mod midi_range;
 mod midi_roll;
@@ -44,9 +47,12 @@ mod midi_set;
 mod midifx;
 mod mix;
 pub(crate) mod more_util;
+pub(crate) mod names;
+mod note_names;
 mod options;
 mod param_key;
 pub mod patch;
+mod patch_audio;
 mod patch_factory;
 mod pattern;
 mod plugin_params;
@@ -55,12 +61,18 @@ mod plugin_state;
 mod plugins;
 mod query;
 mod region;
+mod region_edit;
+pub mod reverse;
 mod room_tone;
 pub(crate) mod sampler;
 mod sampler_instrument;
 mod sampler_tempo;
+pub mod section;
 mod setup_more;
+pub mod sidechain;
 pub mod source_file;
+pub(crate) use source_file::Change;
+mod stacks;
 mod steps;
 mod strip_silence;
 mod surround;
@@ -130,6 +142,7 @@ pub use midi::{
 };
 pub use midi_roll::ctrl_kind;
 pub use mix::{DEFAULT_GROUP_ATTRIBUTES, GROUP_ATTRIBUTES, GroupAttribute, group_members};
+pub use note_names::key_names;
 
 pub(crate) use edit::remember_selection;
 pub(crate) use mix::{LinkedMoves, current_value};
@@ -216,6 +229,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(track::specs());
         v.extend(freeze::specs());
         v.extend(patch::specs());
+        v.extend(stacks::specs());
         v.extend(track_rename::specs());
         v.extend(clip::specs());
         v.extend(event::specs());
@@ -230,6 +244,8 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(midi::specs());
         v.extend(midi_range::specs());
         v.extend(midi_clipboard::specs());
+        v.extend(midi_notes::specs());
+        v.extend(note_names::specs());
         v.extend(midi_overlaps::specs());
         v.extend(midi_set::specs());
         v.extend(midi_roll::specs());
@@ -261,8 +277,13 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(strip_silence::specs());
         v.extend(room_tone::specs());
         v.extend(extension::specs());
+        v.extend(section::specs());
+        v.extend(region_edit::specs());
+        v.extend(reverse::specs());
         v.extend(region::specs());
         v.extend(midifx::specs());
+        v.extend(sidechain::specs());
+        v.extend(chords::specs());
         v.extend(track_icon::specs());
         v.extend(controls::specs());
         v.extend(pattern::specs());
@@ -271,6 +292,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(tune::specs());
         v.extend(warp::specs());
         v.extend(grid::specs());
+        v.extend(grid_pads::specs());
         #[cfg(test)]
         v.extend(panic_probe::specs());
         v
@@ -291,7 +313,8 @@ const STARTS_TRANSPORT: &[&str] =
     &["transport.play", "transport.toggle", "transport.record", "transport.half_speed", "transport.play_selection", "edit.play_timeline"];
 
 /// Commands that ask the Clip Grid's player for something. `grid.render` plays the grid without one.
-const PLAYS_GRID: &[&str] = &["grid.launch", "grid.trigger", "grid.launch_scene", "grid.stop", "grid.stop_all", "grid.activate", "grid.record"];
+const PLAYS_GRID: &[&str] =
+    &["grid.launch", "grid.trigger", "grid.launch_scene", "grid.stop", "grid.stop_all", "grid.activate", "grid.record", "grid.pad"];
 
 /// Whether `id` does nothing without the open window: one of [`WINDOW_ONLY`], or a command that starts
 /// playback or recording. A caller without the window (the CLI, headless MCP) says so instead of calling

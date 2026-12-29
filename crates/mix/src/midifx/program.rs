@@ -57,7 +57,7 @@ impl Program {
             let (base, clip_end) = (s.tempo.samples_to_ticks(clip.start, sr), s.tempo.samples_to_ticks(clip.end(), sr));
             end = end.max(clip_end);
             let shape = Shape::new(s, clip, rtp);
-            for n in &sequence.notes {
+            for n in sequence.notes.iter().filter(|n| !soundcraft_midi::is_muted(n)) {
                 let n = shape.note(n);
                 let on = base.saturating_add(n.start);
                 if on < clip_end {
@@ -150,7 +150,7 @@ pub(crate) fn fingerprint(s: &Session, t: &Track) -> Option<(ChainConfig, u64)> 
         let r = crate::RegionParams::of(&clip.extensions);
         (r.grid, r.swing, r.strength, r.transpose, r.velocity, r.dynamics, r.gate, r.delay).hash(&mut h);
         for n in &sequence.notes {
-            (n.start, n.length, n.pitch, n.velocity).hash(&mut h);
+            (n.start, n.length, n.pitch, n.velocity, soundcraft_midi::is_muted(n)).hash(&mut h);
         }
     }
     Some((cfg, h.finish()))

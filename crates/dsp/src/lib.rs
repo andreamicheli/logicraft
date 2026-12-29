@@ -33,6 +33,7 @@ pub mod watch;
 pub use offline::FadeShape;
 pub use osc::Waveform;
 pub use plugins::cleanq::{cleanq_band_response, cleanq_response};
+pub use plugins::drums::has_key as drum_has_key;
 pub use plugins::eq::{eq1_response, eq7_response};
 pub use view::{ChoiceIs, EqBand, EqView, PluginView};
 
@@ -325,6 +326,16 @@ pub trait Plugin: Send {
     }
     /// In-place processing of `channels` planar buffers each `frames` long.
     fn process(&mut self, io: &mut [Vec<f32>], frames: usize);
+    /// Whether it can be keyed from outside (a side chain): [`Plugin::process_keyed`] then listens to the key.
+    fn accepts_key(&self) -> bool {
+        false
+    }
+    /// [`Plugin::process`] with the detector listening to `key` (as many channels and frames as `io`)
+    /// instead of `io`. Plugins without a side chain ignore it.
+    fn process_keyed(&mut self, io: &mut [Vec<f32>], key: &[Vec<f32>], frames: usize) {
+        let _ = key;
+        self.process(io, frames);
+    }
     /// Processing latency in samples (for delay compensation).
     fn latency(&self) -> usize {
         0

@@ -36,6 +36,8 @@ pub struct MidiEditorState {
     pub scroll: f32,
     /// When the wheel last moved in a run that began beside the notes, and where the pointer was beside them.
     pub(crate) wheel_beside: Option<(f64, egui::Pos2)>,
+    /// How wide a tick was drawn last, which Smart snap goes by.
+    pub(crate) px_per_tick: f32,
     pub clip: Option<ClipId>,
     /// The clip whose notes the piano roll last scrolled to. The other views open clips too.
     centred: Option<ClipId>,
@@ -912,6 +914,8 @@ pub fn show(app: &mut SoundApp, ui: &mut Ui) {
     app.midi.scroll = app.midi.scroll.clamp(0.0, (128.0 * ROW_H - roll.height()).max(0.0));
     let scroll = app.midi.scroll;
     let px_per_tick = roll.width() / len_ticks as f32;
+    app.midi.px_per_tick = px_per_tick;
+    let grid_ticks = grid_ticks_of(app);
     let g = Roll { sequence, roll, keys, vel, px_per_tick, len_ticks, scroll, grid_ticks, rows };
     let painter = ui.painter().with_clip_rect(roll.union(keys));
     draw_roll_background(&painter, &g);
@@ -1136,7 +1140,11 @@ fn empty_state(app: &mut SoundApp, ui: &mut Ui, full: Rect, header: Rect) {
 
 /// The grid step in ticks, from the Edit window's grid value.
 fn grid_ticks_of(app: &SoundApp) -> i64 {
-    match app.engine.session().edit.grid {
+    let s = app.engine.session();
+    if s.edit.flag(soundcraft_model::SNAP_SMART) && app.midi.px_per_tick > 0.0 {
+        return smart_ticks(app.midi.px_per_tick, s.tempo.meter_at_tick(0).ticks_per_bar());
+    }
+    match s.edit.grid {
         soundcraft_time::GridValue::Note { value, dotted, triplet } => {
             let mut g = value.ticks();
             if dotted {
@@ -1149,6 +1157,11 @@ fn grid_ticks_of(app: &SoundApp) -> i64 {
         }
         _ => TICKS_PER_QUARTER / 4,
     }
+}
+
+/// Smart snap here: the finest of a sixteenth, a beat or a bar whose lines are at least twelve points apart.
+fn smart_ticks(px_per_tick: f32, bar: i64) -> i64 {
+    [TICKS_PER_QUARTER / 4, TICKS_PER_QUARTER].into_iter().find(|t| *t as f32 * px_per_tick >= 12.0).unwrap_or(bar.max(1))
 }
 
 /// Whether a toolbar `width` wide leaves the header for a row of its own: it does when it would
@@ -1309,9 +1322,12 @@ fn grid_menu(app: &mut SoundApp, ui: &mut Ui) -> f32 {
         GridValue::Note { value, dotted, triplet } => Some((value, dotted, triplet)),
         _ => None,
     };
+    let smart = app.engine.session().edit.flag(soundcraft_model::SNAP_SMART);
     let (value, dotted, triplet) = current.unwrap_or((NoteValue::Sixteenth, false, false));
     let name = note_value_name(value);
-    let shown = if triplet {
+    let shown = if smart {
+        crate::localization::text("Smart").to_owned()
+    } else if triplet {
         crate::localized_format!("{value}, triplet", value = name)
     } else if dotted {
         crate::localized_format!("{value}, dotted", value = name)
@@ -1333,8 +1349,11 @@ fn grid_menu(app: &mut SoundApp, ui: &mut Ui) -> f32 {
     };
     let mut pick: Option<String> = None;
     let resp = ui.menu_button(crate::localized_format!("Grid: {value}", value = shown), |ui| {
+        if crate::widgets::radio(ui, smart, crate::localization::text("Smart (follows zoom)")).clicked() {
+            pick = Some("smart".to_owned());
+        }
         for v in NoteValue::ALL {
-            let on = current.is_some_and(|(c, _, _)| c == v);
+            let on = !smart && current.is_some_and(|(c, _, _)| c == v);
             if crate::widgets::radio(ui, on, note_value_name(v)).clicked() {
                 pick = Some(id(v, dotted, triplet));
             }
@@ -1451,6 +1470,12 @@ fn draw_notes(app: &SoundApp, painter: &egui::Painter, g: &Roll<'_>, base: Color
             }
         }
         let r = g.note_rect(st, ln, p).shrink2(vec2(0.0, 1.0));
+        if soundcraft_midi::is_muted(n) {
+            // Hollow and struck through, as in the piano roll.
+            painter.rect(r, 2.0, fill.gamma_multiply(0.15), Stroke::new(1.0, fill), StrokeKind::Inside);
+            painter.with_clip_rect(painter.clip_rect().intersect(r)).line_segment([r.left_bottom(), r.right_top()], Stroke::new(1.0, fill));
+            continue;
+        }
         painter.rect(r, 2.0, fill, Stroke::new(1.0, Color32::BLACK), StrokeKind::Inside);
         if names && let Ok(pitch) = u8::try_from(p) {
             draw_note_name(painter, r, pitch, fill);

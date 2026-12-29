@@ -2,6 +2,7 @@
 //! up, or, for a host that must not wait ([`crate::Engine::defer_renders`]), listed to be done on another thread.
 
 use super::render::{Job, detect};
+use crate::cmd::Change;
 use craft_audio::AudioBuffer;
 use soundcraft_dsp::watch;
 use soundcraft_model::SourceAudio;
@@ -11,15 +12,28 @@ use std::sync::Arc;
 /// One piece of slow work. It holds all it needs, so any thread can do it.
 #[derive(Clone)]
 pub(crate) enum Task {
-    Transients { audio: Arc<SourceAudio>, rate: SampleRate },
+    Transients {
+        audio: Arc<SourceAudio>,
+        rate: SampleRate,
+        sensitivity: f32,
+    },
     Render(Job),
+    /// `file.process`.
+    Change {
+        audio: Arc<SourceAudio>,
+        rate: SampleRate,
+        change: Change,
+    },
 }
 
 impl PartialEq for Task {
     fn eq(&self, other: &Task) -> bool {
         match (self, other) {
-            (Task::Transients { audio: a, rate: r }, Task::Transients { audio: b, rate: q }) => Arc::ptr_eq(a, b) && r == q,
+            (Task::Transients { audio: a, rate: r, sensitivity: s }, Task::Transients { audio: b, rate: q, sensitivity: t }) => {
+                Arc::ptr_eq(a, b) && r == q && s == t
+            }
             (Task::Render(a), Task::Render(b)) => a == b,
+            (Task::Change { audio: a, rate: r, change: c }, Task::Change { audio: b, rate: q, change: d }) => Arc::ptr_eq(a, b) && r == q && c == d,
             _ => false,
         }
     }
@@ -34,8 +48,9 @@ impl Task {
     /// `Err` when it can't be done, or was stopped ([`soundcraft_dsp::watch`]).
     pub(crate) fn run(&self) -> Result<Made, String> {
         let made = match self {
-            Task::Transients { audio, rate } => detect(audio, *rate, 0.5).map(Made::Transients)?,
+            Task::Transients { audio, rate, sensitivity } => detect(audio, *rate, *sensitivity).map(Made::Transients)?,
             Task::Render(job) => Made::Audio(job.run()?),
+            Task::Change { audio, rate, change } => Made::Audio(change.make(audio, *rate)?),
         };
         if watch::stopped() { Err("it was stopped".into()) } else { Ok(made) }
     }

@@ -27,7 +27,11 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
     let (menu, body) = full.split_top_bottom_at_y(full.min.y + MENU_ROW_H);
     menu_row(app, ui, menu);
     let global: Vec<String> = if app.ui.studio.global_tracks { GLOBAL.map(String::from).to_vec() } else { Vec::new() };
-    let global_h = if global.is_empty() { 0.0 } else { global.iter().map(|r| crate::edit_window::ruler_height(r)).sum::<f32>() + 6.0 };
+    let global_h = if global.is_empty() {
+        0.0
+    } else {
+        global.iter().map(|r| crate::edit_window::ruler_height(r)).sum::<f32>() + super::chord_track::HEIGHT + 6.0
+    };
     let ruler_h = CYCLE_H + BARS_H + global_h;
     let header_w = app.ui.studio.size(Edge::Headers).min((body.width() - 160.0).max(190.0));
     let grid = super::clip_grid::Place::of(app, body, header_w, ruler_h);
@@ -45,7 +49,8 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
         if grid.tracks {
             ruler(app, ui, tl, bars);
             if !global.is_empty() {
-                crate::edit_window::draw_rulers(app, ui, top.with_min_y(bars.max.y), tl, &global);
+                let chords = Rect::from_min_max(pos2(tl.min.x, top.max.y - super::chord_track::HEIGHT), pos2(tl.max.x, top.max.y));
+                crate::edit_window::draw_rulers(app, ui, top.with_min_y(bars.max.y).with_max_y(chords.min.y), tl, &global);
             }
         }
         header_corner(app, ui, Rect::from_min_max(top.min, pos2(top.min.x + header_w, bars.max.y)));
@@ -54,6 +59,11 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui) {
     });
     super::clip_grid::show(app, ui, &grid, tl);
     if grid.tracks {
+        // After the timeline, whose overlay over the rulers would otherwise take the lane's clicks.
+        if !global.is_empty() {
+            let chords = Rect::from_min_max(pos2(tl.min.x, top.max.y - super::chord_track::HEIGHT), pos2(tl.max.x, top.max.y));
+            super::chord_track::lane(app, ui, top.with_min_y(chords.min.y), tl, chords);
+        }
         playhead(app, ui, tl, top);
         super::gestures::overlay(app, ui, tl);
         super::automation::entry(app, ui);
@@ -89,11 +99,22 @@ fn header_corner(app: &mut SoundApp, ui: &mut Ui, r: Rect) {
     if flat_icon(ui, at(r.min.x + 48.0), Icon::Global, crate::localization::text(Pane::GlobalTracks.label())).clicked() {
         let _ = app.run("studio.toggle_pane", json!({"pane": Pane::GlobalTracks.id()}));
     }
+    let any = app.engine.session().tracks.iter().any(|t| t.mixer.solo);
+    let said = crate::localization::text("Solos: clear or restore");
+    if super::controls::letter(ui, at(r.min.x + 76.0).shrink(2.0), "S", any, false, t.solo, said).on_hover_text(said).clicked()
+        && let Err(e) = app.run("studio.solos", json!({}))
+    {
+        app.ui.say(e);
+    }
 }
 
 /// `at` as Snap leaves it: Control for the finer grid, Control-Shift (or Command on a Mac) free.
 pub(super) fn snapped(app: &SoundApp, ui: &Ui, at: Samples) -> Samples {
-    let m = ui.input(|i| i.modifiers);
+    snap_at(app, ui.input(|i| i.modifiers), at)
+}
+
+/// [`snapped`] with the keys that were held.
+pub(super) fn snap_at(app: &SoundApp, m: egui::Modifiers, at: Samples) -> Samples {
     let at = at.max(0);
     if m.ctrl && m.shift || m.command && !m.ctrl {
         return at;
@@ -117,8 +138,21 @@ fn ruler(app: &mut SoundApp, ui: &mut Ui, tl: Rect, r: Rect) {
         && let Some(p) = resp.interact_pointer_pos()
     {
         let at = snapped(app, ui, sample_at(&s, tl, p.x.clamp(tl.min.x, tl.max.x)));
-        if at != app.position() {
-            let _ = app.run("studio.locate", json!({"at": at}));
+        // Shift moves the nearer end of the cycle there; without a cycle it is a plain press.
+        match cycle::range(app.engine.session()).filter(|_| ui.input(|i| i.modifiers.shift && !i.modifiers.ctrl)) {
+            Some(range) => {
+                let edge = if (at - range.start).abs() <= (at - range.end).abs() { "start" } else { "end" };
+                let held = if edge == "start" { range.start } else { range.end };
+                if at != held
+                    && let Err(e) = app.run("studio.cycle", json!({edge: at, "on": cycle::active(app.engine.session()).is_some()}))
+                {
+                    app.ui.say(e);
+                }
+            }
+            None if at != app.position() => {
+                let _ = app.run("studio.locate", json!({"at": at}));
+            }
+            None => {}
         }
     }
     if resp.double_clicked() {
@@ -295,6 +329,9 @@ const EDIT: Items = &[
     ("Join", "arrange.join", "{}"),
     ("Repeat Once", "studio.repeat", "{}"),
     ("Repeat...", "edit.repeat", "{}"),
+    ("Repeat Multiple...", "studio.repeat_dialog", "{}"),
+    ("Set Start to Playhead", "region.set_edge", r#"{"edge": "start"}"#),
+    ("Set End to Playhead", "region.set_edge", r#"{"edge": "end"}"#),
 ];
 
 /// Edit › Select.
@@ -351,6 +388,9 @@ const FUNCTIONS: Items = &[
 
 /// The context menu of a region, for the selected regions.
 const REGION: Items = &[
+    ("Set Start to Playhead", "region.set_edge", r#"{"edge": "start"}"#),
+    ("Set End to Playhead", "region.set_edge", r#"{"edge": "end"}"#),
+    ("Repeat Multiple...", "studio.repeat_dialog", "{}"),
     ("Cut", "edit.cut", "{}"),
     ("Copy", "edit.copy", "{}"),
     ("Paste", "edit.paste", "{}"),
@@ -371,11 +411,26 @@ const REGION: Items = &[
     ("Set Cycle to Selection", "studio.cycle_selection", "{}"),
 ];
 
+/// Edit › Section: the cycle range, or else the selection, of every track or the selected ones.
+const SECTION: Items = &[
+    ("Cut Section", "section.cut", "{}"),
+    ("Copy Section", "section.copy", "{}"),
+    ("Insert Section at Playhead", "section.insert", "{}"),
+    ("Repeat Section...", "section.repeat", "{}"),
+    ("Insert Silent Section", "section.insert_silence", "{}"),
+    ("", "", ""),
+    ("Cut Section of Selected Tracks", "section.cut", r#"{"selected": true}"#),
+    ("Copy Section of Selected Tracks", "section.copy", r#"{"selected": true}"#),
+    ("Repeat Section on Selected Tracks...", "section.repeat_selected", "{}"),
+    ("Insert Silence on Selected Tracks", "section.insert_silence", r#"{"selected": true}"#),
+];
+
 /// Edit, with the automation switch as an item that is on or off.
 fn edit_items(app: &mut SoundApp, ui: &mut Ui) {
     items(app, ui, EDIT);
     ui.menu_button(crate::localization::text("Select"), |ui| items(app, ui, SELECT));
     ui.menu_button(crate::localization::text("Move"), |ui| items(app, ui, MOVE));
+    ui.menu_button(crate::localization::text("Section"), |ui| items(app, ui, SECTION));
     ui.separator();
     let follows = app.engine.session().edit.automation_follows_edit;
     if ui.selectable_label(follows, crate::localization::text("Move Automation with Regions")).clicked() {
@@ -524,6 +579,7 @@ fn menu_row(app: &mut SoundApp, ui: &mut Ui, r: Rect) {
     right.set_clip_rect(r.with_min_x(taken + 6.0));
     right.spacing_mut().item_spacing.x = 4.0;
     zoom_sliders(app, &mut right);
+    super::lane_menu::waveform_zoom(app, &mut right);
     right.add_space(8.0);
     snap_menus(app, &mut right);
 }
@@ -545,6 +601,7 @@ fn view_items(app: &mut SoundApp, ui: &mut Ui) {
     ui.separator();
     command_item(app, ui, "Zoom to Fit", "view.zoom_fit", json!({}));
     command_item(app, ui, "Zoom Toggle", "view.zoom_toggle", json!({}));
+    command_item(app, ui, "Zoom Focused Track", "studio.zoom_focused_track", json!({}));
 }
 
 fn snap_menus(app: &mut SoundApp, ui: &mut Ui) {

@@ -23,10 +23,13 @@ pub enum RollTool {
     Glue,
     Velocity,
     Mute,
+    Brush,
+    TimeRange,
 }
 
 impl RollTool {
-    pub const ALL: [Self; 7] = [Self::Pointer, Self::Pencil, Self::Eraser, Self::Scissors, Self::Glue, Self::Velocity, Self::Mute];
+    pub const ALL: [Self; 9] =
+        [Self::Pointer, Self::Pencil, Self::Brush, Self::Eraser, Self::Scissors, Self::Glue, Self::Velocity, Self::Mute, Self::TimeRange];
 
     pub const fn id(self) -> &'static str {
         match self {
@@ -37,6 +40,8 @@ impl RollTool {
             Self::Glue => "glue",
             Self::Velocity => "velocity",
             Self::Mute => "mute",
+            Self::Brush => "brush",
+            Self::TimeRange => "time_range",
         }
     }
 
@@ -49,6 +54,8 @@ impl RollTool {
             Self::Glue => "Glue Tool",
             Self::Velocity => "Velocity Tool",
             Self::Mute => "Mute Tool",
+            Self::Brush => "Brush Tool",
+            Self::TimeRange => "Time Range Tool",
         }
     }
 
@@ -62,12 +69,41 @@ impl RollTool {
             Self::Glue => egui::Key::G,
             Self::Velocity => egui::Key::V,
             Self::Mute => egui::Key::M,
+            Self::Brush => egui::Key::B,
+            Self::TimeRange => egui::Key::R,
+        }
+    }
+}
+
+/// What the roll does with the other selected MIDI regions.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Others {
+    /// Their notes are edited with this region's, each in its region's colour.
+    #[default]
+    Edit,
+    /// Their notes are shown dimmed.
+    Ghost,
+    Hide,
+}
+
+impl Others {
+    pub const ALL: [Self; 3] = [Self::Edit, Self::Ghost, Self::Hide];
+
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Edit => "edit",
+            Self::Ghost => "ghost",
+            Self::Hide => "hide",
         }
     }
 
-    /// Whether the tool can do anything: notes can't be muted yet.
-    pub const fn available(self) -> bool {
-        !matches!(self, Self::Mute)
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Edit => "Edit Other Selected Regions Too",
+            Self::Ghost => "Show Other Selected Regions Dimmed",
+            Self::Hide => "Hide Other Selected Regions",
+        }
     }
 }
 
@@ -180,16 +216,26 @@ pub struct EditorsState {
     /// Height of a note row, in points.
     pub zoom_y: f32,
     pub lane_open: bool,
+    /// Rows of the chord track's tones are tinted.
+    pub chord_tones: bool,
     pub lane: Lane,
     pub quantize_grid: String,
     pub strength: f32,
     pub swing: f32,
     pub root: u8,
     pub scale: String,
+    /// Named rows, for drums, in place of the keyboard.
+    pub drum_view: bool,
+    pub others: Others,
+    /// How long the notes of step input are, one of [`QUANTIZE_GRIDS`].
+    pub step_length: String,
     pub(super) audio: super::audio_editor::AudioEditor,
     /// The pattern region whose notes were asked for: the others open in the step sequencer.
     #[serde(skip)]
     pub(super) pattern_as_notes: Option<ClipId>,
+    /// The step sequencer writes what is played.
+    #[serde(skip)]
+    pub(super) record_steps: bool,
     #[serde(skip)]
     pub(super) run: piano_roll::Run,
 }
@@ -205,14 +251,19 @@ impl Default for EditorsState {
             zoom_x: 90.0,
             zoom_y: 12.0,
             lane_open: true,
+            chord_tones: false,
             lane: Lane::Velocity,
             quantize_grid: "1/16".to_owned(),
             strength: 100.0,
             swing: 0.0,
             root: 0,
             scale: "major".to_owned(),
+            drum_view: false,
+            others: Others::Edit,
+            step_length: "1/16".to_owned(),
             audio: super::audio_editor::AudioEditor::default(),
             pattern_as_notes: None,
+            record_steps: false,
             run: piano_roll::Run::default(),
         }
     }
@@ -238,15 +289,18 @@ pub(super) fn command(app: &mut SoundApp, p: &Value) -> Result<Value, String> {
     };
     let tool = |key: &str| text(key)?.map(|n| parse(&RollTool::ALL, RollTool::id, n, key)).transpose();
     let (main, command_tool) = (tool("tool")?, tool("command_tool")?);
-    if [main, command_tool].iter().flatten().any(|t| !t.available()) {
-        return Err("notes can't be muted yet".into());
-    }
     let snap = text("snap")?.map(|n| parse(&Snap::ALL, Snap::id, n, "snap")).transpose()?;
     let lane = text("lane")?.map(|n| parse(&Lane::ALL, Lane::id, n, "lane")).transpose()?;
     let grid = text("quantize_grid")?;
     if grid.is_some_and(|g| !QUANTIZE_GRIDS.contains(&g)) {
         return Err(format!("`quantize_grid` must be one of {}", QUANTIZE_GRIDS.join(", ")));
     }
+    let step_length = text("step_length")?;
+    if step_length.is_some_and(|g| !QUANTIZE_GRIDS.contains(&g)) {
+        return Err(format!("`step_length` must be one of {}", QUANTIZE_GRIDS.join(", ")));
+    }
+    let others = text("others")?.map(|n| parse(&Others::ALL, Others::id, n, "others")).transpose()?;
+    let (drum_view, step_input, record_steps) = (flag("drum_view")?, flag("step_input")?, flag("record_steps")?);
     let scale = text("scale")?;
     if scale.is_some_and(|s| !piano_roll::SCALE_NAMES.iter().any(|x| x.0 == s)) {
         return Err("unknown `scale`".into());
@@ -257,6 +311,7 @@ pub(super) fn command(app: &mut SoundApp, p: &Value) -> Result<Value, String> {
     }
     let (zoom_x, zoom_y, strength, swing) = (number("zoom_x")?, number("zoom_y")?, number("strength")?, number("swing")?);
     let (inspector, lane_open) = (flag("inspector")?, flag("lane_open")?);
+    let chord_tones = flag("chord_tones")?;
     let root = number("root")?;
     if root.is_some_and(|r| r.fract() != 0.0 || !(0.0..12.0).contains(&r)) {
         return Err("`root` must be 0-11".into());
@@ -264,6 +319,17 @@ pub(super) fn command(app: &mut SoundApp, p: &Value) -> Result<Value, String> {
     let ed = &mut app.ui.studio.editor;
     if let Some(t) = main {
         ed.tool = t;
+    }
+    if let Some(v) = drum_view.filter(|v| *v != ed.drum_view) {
+        ed.drum_view = v;
+        // Other rows: fit the view to them.
+        ed.run.fitted = None;
+    }
+    if let Some(o) = others {
+        ed.others = o;
+    }
+    if let Some(g) = step_length {
+        ed.step_length = g.to_owned();
     }
     if let Some(t) = command_tool {
         ed.command_tool = t;
@@ -274,6 +340,9 @@ pub(super) fn command(app: &mut SoundApp, p: &Value) -> Result<Value, String> {
     if let Some(l) = lane {
         ed.lane = l;
         ed.lane_open = true;
+    }
+    if let Some(v) = chord_tones {
+        ed.chord_tones = v;
     }
     if let Some(v) = lane_open {
         ed.lane_open = v;
@@ -310,9 +379,17 @@ pub(super) fn command(app: &mut SoundApp, p: &Value) -> Result<Value, String> {
             app.run("midi.editor_view", json!({"view": view}))?;
         }
     }
+    if let Some(on) = step_input {
+        piano_roll::step_input::set(app, on)?;
+    }
+    if let Some(on) = record_steps {
+        super::step_sequencer::live::set(app, on)?;
+    }
     let ed = &app.ui.studio.editor;
     let mut reply = serde_json::to_value(ed).map_err(|e| e.to_string())?;
     reply["tab"] = json!(tab_of(app).id());
+    reply["step_input"] = json!(piano_roll::step_input_on(app));
+    reply["record_steps"] = json!(super::step_sequencer::live::on(app));
     Ok(reply)
 }
 
@@ -435,4 +512,12 @@ fn tab_strip(app: &mut SoundApp, ui: &mut Ui, r: Rect, shown: Tab) {
             };
         }
     }
+}
+
+/// How many ticks one of [`QUANTIZE_GRIDS`] is.
+pub(crate) fn grid_ticks(grid: &str) -> i64 {
+    let (value, triplet) = grid.strip_suffix('t').map_or((grid, false), |v| (v, true));
+    let part: i64 = value.strip_prefix("1/").and_then(|n| n.parse().ok()).filter(|n| (1..=64).contains(n)).unwrap_or(16);
+    let straight = soundcraft_time::TICKS_PER_QUARTER * 4 / part;
+    if triplet { straight * 2 / 3 } else { straight }
 }

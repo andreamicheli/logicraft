@@ -1,20 +1,21 @@
 //! Recording into an empty cell of the Clip Grid. The host records an ordinary pass over the tracks area; when it is over,
-//! the stretch of it between two lines of the grid becomes the cell and the track gets back what the pass covered.
+//! the stretch of it between two lines of the grid becomes the cell and the track gets back what the pass covered. Every
+//! record-enabled track gets a cell of its own, all in one scene.
 
 use crate::edit::{TimeCtx, split_clip};
 use crate::grid::{cell, cell_in, tick_at};
 use crate::{Engine, grid};
 use soundcraft_mix::{Cell, GridAsk, Quantize, has_cells};
-use soundcraft_model::{Clip, ClipId, TrackId};
+use soundcraft_model::{Clip, ClipId, Track, TrackId};
 use soundcraft_time::{Samples, TICKS_PER_QUARTER};
 
 /// Lines a take of any length crosses at most.
 const LINES: usize = 100_000;
 
-/// A cell that is being recorded, or about to be.
+/// The cells of a scene that are being recorded, or about to be.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CellTake {
-    pub track: TrackId,
+    pub tracks: Vec<TrackId>,
     pub scene: u64,
     /// How long, in bars; without them until it is ended.
     bars: Option<i64>,
@@ -27,8 +28,8 @@ pub struct CellTake {
 }
 
 impl CellTake {
-    pub(crate) fn new(track: TrackId, scene: u64, bars: Option<i64>, quantize: Quantize) -> Self {
-        CellTake { track, scene, bars, quantize, ending: false, from: None, to: None }
+    pub(crate) fn new(tracks: Vec<TrackId>, scene: u64, bars: Option<i64>, quantize: Quantize) -> Self {
+        CellTake { tracks, scene, bars, quantize, ending: false, from: None, to: None }
     }
 
     /// The first line after `from` that is at `tick` or later.
@@ -52,16 +53,21 @@ impl Engine {
     /// Asks for `take`, or says what is in the way of it.
     pub(crate) fn begin_cell_take(&mut self, take: CellTake) -> Result<(), String> {
         let s = self.session();
-        let Some(track) = s.track(take.track).filter(|t| has_cells(t.kind)) else { return Err("the track has no cells".into()) };
-        let other = s.tracks.iter().find(|t| t.id != track.id && t.mixer.record_arm && !t.inactive);
+        let armed = |t: &Track| t.mixer.record_arm && !t.inactive;
+        let of_take = || take.tracks.iter().filter_map(|t| s.track(*t));
+        let other = s.tracks.iter().find(|t| armed(t) && !take.tracks.contains(&t.id));
         if !self.grid_feed().attached() {
             Err("nothing records here: it needs the app's audio engine".into())
-        } else if cell_in(track, take.scene).is_some() {
-            Err("the cell isn't empty".into())
-        } else if !track.mixer.record_arm || track.inactive {
-            Err(format!("{} isn't record-enabled: click its R button first", track.name))
+        } else if take.tracks.is_empty() {
+            Err("no track is record-enabled: click the R button of one first".into())
+        } else if let Some(t) = of_take().find(|t| !has_cells(t.kind)) {
+            Err(format!("{} has no cells: turn off its R button", t.name))
+        } else if let Some(t) = of_take().find(|t| !armed(t)) {
+            Err(format!("{} isn't record-enabled: click its R button first", t.name))
+        } else if let Some(t) = of_take().find(|t| cell_in(t, take.scene).is_some()) {
+            Err(format!("the cell of {} isn't empty: record into another scene, or turn off its R button", t.name))
         } else if let Some(other) = other {
-            Err(format!("only one track records into a cell: turn off the R button of {}", other.name))
+            Err(format!("{} would record, too: turn off its R button", other.name))
         } else if s.edit.record_mode == "destructive" {
             Err("turn off Destructive Record first".into())
         } else if self.transport.recording {
@@ -97,9 +103,11 @@ impl Engine {
             let into = from.saturating_sub(doc.tempo.bar_start_tick(first.bar));
             doc.tempo.bar_start_tick(first.bar.saturating_add(bars)).saturating_add(into)
         });
-        let (track, quantize) = (take.track, if at_once { Quantize::Off } else { take.quantize });
-        self.grid.feed.ask(GridAsk::Cells { track, quantize });
-        self.grid.feed.ask(GridAsk::Stop { track, quantize });
+        let quantize = if at_once { Quantize::Off } else { take.quantize };
+        for track in take.tracks.iter().copied() {
+            self.grid.feed.ask(GridAsk::Cells { track, quantize });
+            self.grid.feed.ask(GridAsk::Stop { track, quantize });
+        }
     }
 
     /// The sample the cell ends at, once that is known. The host calls this in every frame with where the pass is.
@@ -115,10 +123,13 @@ impl Engine {
         take.to.map(|to| doc.tempo.tick_to_samples(to, doc.sample_rate))
     }
 
-    /// The pass has ended at the sample `at`, and its take is on the track: moves it into the cell, as part of the step
-    /// that placed it. A pass that ends early leaves the lines it reached. `None` when nothing was recorded.
-    pub fn finish_cell_take(&mut self, at: Samples) -> Option<ClipId> {
-        let take = self.grid.cell.take()?;
+    /// The pass has ended at the sample `at`, and its take is on the track: moves it into its cells, as part of the step
+    /// that placed it. A pass that ends early leaves the lines it reached. Empty when nothing was recorded.
+    pub fn finish_cell_take(&mut self, at: Samples) -> Vec<ClipId> {
+        self.grid.cell.take().and_then(|take| self.finish(&take, at)).unwrap_or_default()
+    }
+
+    fn finish(&mut self, take: &CellTake, at: Samples) -> Option<Vec<ClipId>> {
         let from = take.from?;
         let doc = self.session_arc();
         let before = std::sync::Arc::clone(&self.undo.last()?.doc);
@@ -135,31 +146,41 @@ impl Engine {
         });
         let sample = |tick| doc.tempo.tick_to_samples(tick, doc.sample_rate);
         let (start, end) = (sample(from), sample(to));
-        let old = before.track(take.track)?;
-        let known = |id: ClipId| old.playlists.iter().any(|p| p.clips.iter().any(|c| c.id == id));
-        let made = doc.track(take.track)?.clips().iter().find(|c| !known(c.id) && c.start < end && c.end() > start);
-        let mut clip: Clip = made?.clone();
-        if clip.start < start {
-            clip = split_clip(&clip, start, clip.id, TimeCtx::of(&doc))?.1;
-        }
-        if clip.end() > end {
-            clip = split_clip(&clip, end, clip.id, TimeCtx::of(&doc))?.0;
+        let taken = |t: TrackId| -> Option<(TrackId, &Track, Clip)> {
+            let old = before.track(t)?;
+            let known = |id: ClipId| old.playlists.iter().any(|p| p.clips.iter().any(|c| c.id == id));
+            let mut clip = doc.track(t)?.clips().iter().find(|c| !known(c.id) && c.start < end && c.end() > start)?.clone();
+            if clip.start < start {
+                clip = split_clip(&clip, start, clip.id, TimeCtx::of(&doc))?.1;
+            }
+            if clip.end() > end {
+                clip = split_clip(&clip, end, clip.id, TimeCtx::of(&doc))?.0;
+            }
+            Some((t, old, clip))
+        };
+        let taken: Vec<_> = take.tracks.iter().filter_map(|t| taken(*t)).collect();
+        if taken.is_empty() {
+            return None;
         }
         let s = self.session_mut();
-        if let Some(track) = s.track_mut(take.track) {
-            (track.playlists, track.active_playlist) = (old.playlists.clone(), old.active_playlist);
+        let mut made = Vec::new();
+        for (t, old, clip) in taken {
+            if let Some(track) = s.track_mut(t) {
+                (track.playlists, track.active_playlist) = (old.playlists.clone(), old.active_playlist);
+            }
+            let follow = clip.is_audio().then_some(true);
+            made.push(grid::put(s, t, clip, Cell { follow, ..Cell::new(take.scene, to.saturating_sub(from).max(1)) }));
         }
-        let id = grid::put(s, take.track, clip, Cell::new(take.scene, to.saturating_sub(from).max(1)));
         if let Some(step) = self.undo.last_mut().filter(|step| step.label == "Record") {
             step.label = "Record into Cell".into();
         }
-        // It goes on where the recording left off.
-        if self.transport.playing
-            && let Some((track, clip, _)) = cell(self.session(), id)
-        {
-            soundcraft_mix::prime_clip(self.session(), clip);
-            self.grid.feed.ask(GridAsk::Join { track, cell: id, began: from });
+        // They go on where the recording left off.
+        for id in made.iter().filter(|_| self.transport.playing) {
+            if let Some((track, clip, _)) = cell(self.session(), *id) {
+                soundcraft_mix::prime_clip(self.session(), clip);
+                self.grid.feed.ask(GridAsk::Join { track, cell: *id, began: from });
+            }
         }
-        Some(id)
+        Some(made)
     }
 }

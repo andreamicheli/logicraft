@@ -134,3 +134,49 @@ fn a_scene_is_copied_to_the_tracks_from_its_menu() {
     assert!(!before.contains(&0) && after.contains(&0), "one region at the playhead: {before:?} {after:?}");
     assert_eq!(after.len(), before.len() + 1);
 }
+
+#[test]
+fn a_pad_is_assigned_from_a_scene_s_menu_and_then_plays() {
+    let (mut h, track, cell) = grid();
+    h.state_mut().midi_inputs = Some(soundcraft_playback::midi::MidiInputs::with_port_names(Vec::new(), vec!["Pads".to_owned()]));
+    let hit = |h: &mut Hand| {
+        h.state().midi_inputs.as_ref().unwrap().feed().receive(0, &[0x99, 40, 90]);
+        h.run_steps(2);
+    };
+    h.get_by_label("Start scene 1").click_secondary();
+    h.run_steps(4);
+    h.get_by_label("Assign MIDI Pad...").click();
+    h.run_steps(4);
+    hit(&mut h);
+    let pads = soundcraft_engine::grid::pads(h.state().engine.session());
+    assert_eq!(pads.iter().map(|p| (p.note, p.track, p.scene)).collect::<Vec<_>>(), [(40, None, Some(1))]);
+    let feed = std::sync::Arc::clone(h.state().engine.grid_feed());
+    feed.attach(true);
+    let mut player = soundcraft_mix::MixEngine::new(48_000.0, 512);
+    player.set_grid(std::sync::Arc::clone(&feed));
+    let mut starts = |h: &Hand| {
+        let s = h.state().engine.session();
+        let n = player.grid_ahead(s, 1000, 512, true);
+        player.render(s, 1000, n, &mut vec![vec![0.0; 512]; 2]);
+        feed.track(track).and_then(|t| t.queued.or(t.playing))
+    };
+    assert_eq!(starts(&h), None, "assigning starts nothing");
+    hit(&mut h);
+    assert_eq!(starts(&h), Some(cell));
+}
+
+#[test]
+fn a_new_cell_opens_in_its_editor() {
+    let (mut h, ..) = grid();
+    let place = at(&h, "Empty cell, Keys, scene 2");
+    for _ in 0..2 {
+        button(&mut h, place, true, Modifiers::NONE);
+        button(&mut h, place, false, Modifiers::NONE);
+    }
+    h.run_steps(4);
+    let s = h.state().engine.session();
+    let keys = s.tracks.iter().find(|t| t.name == "Keys").unwrap();
+    let made = cell_in(keys, 2).unwrap().0.id;
+    assert_eq!(s.edit.selected_clips, [made]);
+    h.get_by_label("Piano Roll");
+}

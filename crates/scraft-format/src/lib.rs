@@ -8,6 +8,7 @@
 mod automation;
 pub mod b64;
 pub mod bundle;
+pub mod chords;
 mod clip;
 mod extensions;
 mod freeze;
@@ -17,6 +18,7 @@ mod mixer;
 mod paged_audio;
 mod room_tone;
 mod session;
+mod sidechain;
 pub use paged_audio::{AUDIO_CACHE_PAGES, AUDIO_PAGE_FRAMES, MonoReader, PagedAudio, PoolAudio};
 mod source;
 mod track;
@@ -39,6 +41,7 @@ pub use session::{
     AutoName, BitDepthSetting, EditMode, EditState, FEET_FRAMES_START, MAX_COMMENT_CHARS, MAX_NAME_CHARS, SESSION_EXTENSION, SNAP_SMART, Session,
     SessionError, Tool, TrackView, ZoomState, ZoomToggle, truncate_chars,
 };
+pub use sidechain::{InsertKey, KeySource};
 pub use source::{FileFormat, MediaIdentity, Source, SourceAudio, SourcePool, SourceReference, VideoSource};
 pub use track::{GRID_CELL_KEY, Playlist, TRACK_COLORS, Track, TrackHeight, TrackKind};
 
