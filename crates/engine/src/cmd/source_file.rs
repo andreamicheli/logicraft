@@ -202,16 +202,18 @@ fn process(e: &mut Engine, p: &Value) -> Result<Value> {
     crate::io::refuse_longer(s, PROCESS, &clip.name, "process", frames as i64, crate::io::render_limit(channels.max(1)))?;
     let shortened = check(s, clip, old, op, &at)?;
 
-    let task = warp::Task::Change { audio: Arc::clone(audio), rate: s.sample_rate, change: Change { op, at: at.clone() } };
-    let Some(warp::Made::Audio(changed)) = e.slow(task).map_err(|why| bad(PROCESS, why))? else { return Ok(Value::Null) };
-    let new_frames = changed.frames() as u64;
-    let folder = crate::io::RenderFolder::for_session(e);
     let name = if name.ends_with("-Edited") { name } else { format!("{name}-Edited") };
+    let new_len = if op == Op::Trim { at.len() } else { frames };
+    let samples = (new_len as u64).saturating_mul(u64::from(audio.buffer.num_channels()));
+    let place = crate::io::RenderFolder::for_session(e).and_then(|f| crate::io::RenderPlace::new(s, &f, &name, samples));
+    let task = warp::Task::Change { audio: Arc::clone(audio), rate: s.sample_rate, change: Change { op, at: at.clone() }, place };
+    let Some(warp::Made::Stored(changed)) = e.slow(task).map_err(|why| bad(PROCESS, why))? else { return Ok(Value::Null) };
+    let new_frames = changed.frames() as u64;
     let s = e.session_mut();
     if let Some((start, end)) = shortened {
         crate::edit::trim_clip(s, id, Some(start), Some(end), false);
     }
-    let new = crate::io::add_rendered(s, folder.as_ref(), &name, changed);
+    let new = changed.add(s, &name);
     let cut = if op == Op::Trim { at.start } else { 0 };
     if op != Op::Reverse {
         keep_transients(s, old, new, cut, new_frames as usize);
@@ -259,4 +261,48 @@ fn keep_transients(s: &mut Session, old: SourceId, new: SourceId, cut: usize, fr
     let Some(list) = warp::transients(s, old.0) else { return };
     let list: Vec<usize> = list.into_iter().filter_map(|t| t.checked_sub(cut)).filter(|t| *t < frames).collect();
     warp::set_transients(s, new.0, Some(list));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use soundcraft_dsp::watch::Watch;
+    use soundcraft_model::{ChannelFormat, FileFormat, TrackKind};
+
+    #[test]
+    fn a_long_files_change_is_written_on_the_other_thread_and_leaves_no_file_when_it_is_not_wanted() {
+        let _streams = crate::io::StreamThreshold::set(1_000);
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Session::default();
+        let t = s.add_track(TrackKind::Audio, ChannelFormat::Mono, Some("A"));
+        let x: Vec<f32> = (0..20_000).map(|i| 0.2 * (i as f32 * 0.03).sin()).collect();
+        let src = crate::io::add_source(&mut s, "a", AudioBuffer { sample_rate: 48_000, channels: vec![x] }, None, FileFormat::Wav);
+        let id = s.new_clip_id();
+        s.track_mut(t).unwrap().playlist_mut().unwrap().clips.push(Clip::audio(id, "a", src, 0, 0, 20_000));
+        let mut e = Engine::new(s);
+        e.execute("session.save", &json!({"path": dir.path().join("s.soundcraft")})).unwrap();
+        let edited = || {
+            std::fs::read_dir(dir.path().join("Audio Files"))
+                .unwrap()
+                .flatten()
+                .filter(|f| f.file_name().to_string_lossy().contains("Edited"))
+                .count()
+        };
+        e.defer_renders(true);
+        for wanted in [false, true] {
+            e.execute("file.process", &json!({"clip": id.0, "op": "gain", "db": -6.0})).unwrap();
+            let p = e.pending_render().unwrap();
+            let (serial, work) = (p.serial(), p.work());
+            let done = std::thread::spawn(move || work.run(&Arc::new(Watch::default()))).join().unwrap().unwrap();
+            assert_eq!(edited(), 1, "written before the edit is made");
+            if !wanted {
+                e.cancel_renders();
+            }
+            e.finish_render(serial, done);
+            assert_eq!(edited(), usize::from(wanted));
+        }
+        assert!(e.made_renders().iter().all(|(_, _, made)| made.is_ok()));
+        let playing = e.session().find_clip(id).unwrap().1.source().unwrap();
+        assert!(playing != src && soundcraft_mix::streamed(e.session().pool.get(playing).unwrap()).is_some());
+    }
 }

@@ -39,8 +39,10 @@ pub(crate) fn show(app: &mut SoundApp, ctx: &Context) {
         egui::Frame::window(ui.style()).show(ui, |ui| {
             ui.set_width(280.0);
             ui.label(egui::RichText::new(text("New Track Stack")).strong());
-            ui.radio_value(&mut draft.folder, false, text("Summing Stack")).on_hover_text(text("The tracks play into the stack's fader"));
-            ui.radio_value(&mut draft.folder, true, text("Folder Stack")).on_hover_text(text("Outputs stay; the fader works on each track"));
+            crate::widgets::radio_value(ui, &mut draft.folder, false, text("Summing Stack"))
+                .on_hover_text(text("The tracks play into the stack's fader"));
+            crate::widgets::radio_value(ui, &mut draft.folder, true, text("Folder Stack"))
+                .on_hover_text(text("Outputs stay; the fader works on each track"));
             let label = ui.label(text("Name"));
             let field = ui.text_edit_singleline(&mut draft.name).labelled_by(label.id);
             if draft.fresh {

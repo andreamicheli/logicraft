@@ -27,7 +27,10 @@ pub(crate) fn sampler_track(app: &mut SoundApp, paths: &[String]) {
         [one] => json!({"path": one}),
         many => json!({"paths": many}),
     };
-    if let Err(e) = app.run("sampler.create_track", params) {
+    if let Err(e) = app.run("sampler.create_track", params).and_then(|_| {
+        // The new track is what is worked on: a region still selected elsewhere would take the next key.
+        app.run("arrange.select", json!({"what": "none"}))
+    }) {
         app.ui.say(e);
     }
 }

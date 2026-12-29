@@ -1,4 +1,4 @@
-# A 32-bar electronic track made from nothing, with commands alone. In an empty folder:
+# A 34-bar electronic track made from nothing, with commands alone. In an empty folder:
 #
 #   soundcraft-cli script electronic-track.txt --save track.scraft
 #
@@ -39,11 +39,17 @@ arrange.loop {"clip": "Low", "until": "33|1|000"}
 arrange.loop {"clip": "Chop", "until": "25|1|000"}
 
 # --- The break as audio on a track with Warp: one hit comes later, and it keeps to the bars
-loops.insert {"path": "break.wav", "bar": 25}
-clip.rename {"clip": "break", "name": "Fill"}
-track.rename {"track": "break", "name": "Fill"}
+fill = loops.insert {"path": "break.wav", "bar": 25}
+clip.rename {"clip": "$fill.clip", "name": "Fill"}
+track.rename {"track": "$fill.track", "name": "Fill"}
 warp.track {"tracks": ["Fill"], "algorithm": "slicing"}
 warp.marker_move {"clip": "Fill", "from": "25|3|000", "to": "25|3|240", "neighbours": true}
+
+# --- Two bass lines for the last bars as takes: the second plays, but for its first bar
+one = midi.new_clip {"track": "Bass", "name": "Steady", "start": "33|1|000", "end": "35|1|000", "notes": [{"pitch": 33, "start_ticks": 0}, {"pitch": 33, "start_ticks": 3840}]}
+two = midi.new_clip {"track": "Bass", "name": "Climb", "start": "35|1|000", "end": "37|1|000", "notes": [{"pitch": 33, "start_ticks": 0}, {"pitch": 36, "start_ticks": 1920}, {"pitch": 40, "start_ticks": 3840}, {"pitch": 45, "start_ticks": 5760}]}
+bass = take.add {"takes": [{"clip": "$one.clip", "name": "Steady"}, {"clip": "$two.clip", "name": "Climb"}]}
+comp.set {"clip": "$bass.clips.0", "take": "Steady", "from": "33|1|000", "to": "34|1|000"}
 
 # --- Automation: the filter opens over bars 5 to 17, and the chords fade at the end
 arrange.automation {"track": "Chords", "param": "plugin:instrument:cutoff", "start": "5|1|000", "end": "33|1|000", "points": [["5|1|000", 400], ["17|1|000", 6000], ["33|1|000", 1200]]}
@@ -65,7 +71,19 @@ grid.cell_from_region {"clips": ["Beat", "Harmony", "Low"], "scene": 1}
 grid.cell_set {"cells": ["Beat", "Low"], "then": "again", "after": 4}
 grid.render {"path": "grid.wav", "start": "1|1|000", "end": "9|1|000", "launches": [{"scene": 1}], "replace": true}
 
+# --- What the parts are called
+markers.add {"name": "Beat", "at": "1|1|000"}
+markers.add {"name": "Chords", "at": "5|1|000"}
+markers.add {"name": "Bass", "at": "9|1|000"}
+markers.add {"name": "Slices", "at": "17|1|000"}
+markers.add {"name": "Break", "at": "25|1|000"}
+markers.add {"name": "End", "at": "33|1|000"}
+
 # --- The song
 track.new {"name": "Main Fader", "kind": "master", "format": "stereo"}
 mix.insert {"track": "Main Fader", "slot": "a", "plugin": "maximizer", "params": {"threshold": -7}}
-file.bounce_mix {"path": "track.wav", "start": "1|1|000", "end": "33|1|000", "target_lufs": -17, "replace": true}
+file.bounce_mix {"path": "track.wav", "start": "1|1|000", "end": "35|1|000", "target_lufs": -17, "replace": true}
+
+# --- How it came out: levels, the balance of the spectrum, and what is likely wrong
+audio.analyze {"path": "track.wav"}
+session.describe {}

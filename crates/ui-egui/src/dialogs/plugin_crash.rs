@@ -14,6 +14,7 @@ pub fn show(app: &mut SoundApp, ctx: &egui::Context, esc_taken: bool) {
     };
     let mut open = true;
     // Taken, so the question a waiting session may ask in this pass doesn't get the same Escape.
+    let mut again = false;
     let mut seen = !esc_taken && crate::framework::take_escape(ctx);
     egui::Window::new(egui::RichText::new(crate::localization::text("SoundCraft Closed Unexpectedly")).font(bold(13.0)))
         .id(egui::Id::unique("SoundCraft Closed Unexpectedly"))
@@ -25,8 +26,19 @@ pub fn show(app: &mut SoundApp, ctx: &egui::Context, esc_taken: bool) {
         .show(ctx, |ui| {
             ui.label(what_happened(&note));
             ui.label(crate::localization::text("The plugin may be the cause. If it happens again, check for an update to the plugin."));
+            let held = soundcraft_dsp::plugin_hold::list().iter().any(|h| h.plugin == note.plugin && h.format == note.format);
+            if held {
+                ui.label(crate::localization::text(
+                    "It is kept off until you quit, so your sessions open without it. Its inserts and their settings stay in the session.",
+                ));
+            }
             ui.separator();
-            let ok = ui.button(crate::localization::text("OK"));
+            let buttons = ui.horizontal(|ui| {
+                let ok = ui.button(crate::localization::text("OK"));
+                again = held && ui.button(crate::localization::text("Use It Again")).clicked();
+                ok
+            });
+            let ok = buttons.inner;
             // Once per notice, so the keyboard and a screen reader land on it and can leave again.
             let left = app.plugin_crash_notices.len();
             if ui.data_mut(|d| std::mem::replace(d.get_temp_mut_or_default::<usize>(ok.id), left)) != left {
@@ -34,6 +46,13 @@ pub fn show(app: &mut SoundApp, ctx: &egui::Context, esc_taken: bool) {
             }
             seen |= ok.clicked();
         });
+    if again {
+        seen = true;
+        // Refused only for a caller held to folders, who is told so.
+        if let Err(e) = app.run("plugins.hold_back", serde_json::json!({"plugin": note.plugin, "format": note.format, "value": false})) {
+            app.ui.say(crate::localization::error_text(&e));
+        }
+    }
     if !open || seen {
         app.plugin_crash_notices.retain(|n| *n != note);
         if app.plugin_crash_notices.is_empty() {

@@ -8,19 +8,21 @@ use serde_json::{Value, json};
 use soundcraft_model::{Clip, ClipContent, ClipId, TrackId};
 use soundcraft_time::{Range, Samples};
 
+mod add;
+
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        cmd!(query "take.get", "Get Take Folders", [], None, "{clip? / track?} → {folders: [{track, clip, folder, name, start, end, takes, comp, comps}]}", always, get),
+        cmd!(query "take.get", "Get Take Folders", [], None, "{clip? | track?} → {folders: [{track, clip, folder, name, start, end, takes, comp, comps}]}", always, get),
         cmd!(
             "comp.set",
             "Comp a Take Range",
             [],
             None,
-            "{clip, take, from?, to?}: that stretch plays the take (the whole folder without `from`/`to`)",
+            "{clip, take: its number or name, from?, to?}: that stretch plays the take (the whole folder without `from`/`to`)",
             always,
             set
         ),
-        cmd!("comp.use", "Use Take", [], None, "{clip, take}: the whole of the take plays", always, use_take),
+        cmd!("comp.use", "Use Take", [], None, "{clip, take: its number or name}: the whole of the take plays", always, use_take),
         cmd!("comp.move_edge", "Move Comp Edge", [], None, "{clip, at, to}: moves the join or end of the comp nearest `at`", always, move_edge),
         cmd!("comp.save", "Save Comp", [], None, "{clip, name?}: keeps the comp under a name", always, save),
         cmd!("comp.select", "Choose Comp", [], None, "{clip, name}", always, select),
@@ -44,6 +46,15 @@ pub fn specs() -> Vec<CommandSpec> {
             flatten_merge
         ),
         cmd!("take.unpack", "Unpack Takes to New Tracks", [], None, "{clip} → {tracks}", always, unpack),
+        cmd!(
+            "take.add",
+            "Add Takes",
+            [],
+            None,
+            "{takes: [{clip?: a region's id or name | path?: an audio or MIDI file, name?}], track?: default the first region's, at?: position, default the first region's, keep?: false (true leaves the regions where they are too)} — each becomes a take that starts at `at`: in the take folder there, or in a new one with what the track has there as its first take. The last plays until comp.set chooses → the folder as in take.get",
+            always,
+            add::add
+        ),
         cmd!(
             "take.pack",
             "Pack Into Take Folder",
@@ -75,6 +86,14 @@ fn target(e: &Engine, cmd: &str, p: &Value) -> Result<(Instance, Folder)> {
 }
 
 fn take_id(cmd: &str, p: &Value, folder: &Folder) -> Result<u32> {
+    if let Some(name) = str_param(p, "take") {
+        let mut named = folder.takes.iter().filter(|t| t.name == name).map(|t| t.id);
+        return match (named.next(), named.next()) {
+            (Some(id), None) => Ok(id),
+            (None, _) => Err(bad(cmd, format!("the folder has no take named `{name}`"))),
+            _ => Err(bad(cmd, format!("several takes are named `{name}`: give the number"))),
+        };
+    }
     let id = p.get("take").and_then(Value::as_u64).and_then(|v| u32::try_from(v).ok()).ok_or_else(|| bad(cmd, "`take` required"))?;
     folder.take(id).map(|t| t.id).ok_or_else(|| bad(cmd, format!("the folder has no take {id}")))
 }

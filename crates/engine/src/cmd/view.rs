@@ -11,7 +11,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         cmd!(view "view.zoom_in", "Zoom In", [], Some("Cmd+]"), "{width_px?: timeline width; the insertion point goes to its middle, unless a selection that starts left of the view ends there}", always, |e, p| zoom(e, 0.5, None, p)),
         cmd!(view "view.zoom_out", "Zoom Out", [], Some("Cmd+["), "{width_px?: timeline width; the insertion point goes to its middle, unless a selection that starts left of the view ends there}", always, |e, p| zoom(e, 2.0, None, p)),
-        cmd!(view "view.zoom_by", "Zoom By", [], None, "{factor: >1 zooms in, x?: px into the timeline to hold (else as view.zoom_in, with width_px?)}", always, |e, p| {
+        cmd!(view "view.zoom_by", "Zoom By", [], None, "{factor: >1 zooms in, x?: px into the timeline to hold (else as view.zoom_in), width_px?}", always, |e, p| {
             let f = p.get("factor").and_then(Value::as_f64).filter(|f| *f > 0.0).ok_or_else(|| bad("view.zoom_by", "factor must be a positive number"))?;
             zoom(e, 1.0 / f, p.get("x").and_then(Value::as_f64), p)
         }),
@@ -57,7 +57,7 @@ pub fn specs() -> Vec<CommandSpec> {
             z.scroll = to.unwrap_or(z.scroll.saturating_add(by)).clamp(0, MAX_POSITION);
             Ok(json!({"scroll": z.scroll}))
         }),
-        cmd!(view "view.waveform_zoom", "Waveform Zoom", [], Some("Cmd+Alt+[ / ]"), "{factor?: 2 | value}", always, |e, p| {
+        cmd!(view "view.waveform_zoom", "Waveform Zoom", [], Some("Cmd+Alt+[ / ]"), "{factor?: 2 | value?}", always, |e, p| {
             let z = e.zoom_mut();
             let w = if let Some(v) = p.get("value").and_then(Value::as_f64) { v as f32 } else { z.waveform_zoom * f32_or(p, "factor", 2.0) };
             z.waveform_zoom = if w.is_finite() { w.clamp(MIN_WAVEFORM_ZOOM, MAX_WAVEFORM_ZOOM) } else { 1.0 };
@@ -129,7 +129,7 @@ pub fn specs() -> Vec<CommandSpec> {
             s.edit.grid_lines = p.get("value").and_then(Value::as_bool).unwrap_or(!s.edit.grid_lines);
             Ok(json!({"value": s.edit.grid_lines}))
         }),
-        cmd!(noundo "view.nudge", "Nudge Value", [], Some("Alt+Shift+=/-"), "{value?, step?, format?: bars_beats|min_secs|timecode|feet_frames|samples, follow_main?: bool}", always, |e, p| {
+        cmd!(noundo "view.nudge", "Nudge Value", [], Some("Alt+Shift+=/-"), "{value?, step?, format?: bars_beats|min_secs|timecode|feet_frames|samples, follow_main?: bool, lines?: bool}", always, |e, p| {
             let current = e.session().edit.nudge;
             if str_param(p, "format").and_then(GridScale::from_id) == Some(GridScale::ClipsMarkers) {
                 return Err(bad("view.nudge", "Clips/Markers is available only for Grid"));

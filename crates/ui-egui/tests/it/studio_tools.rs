@@ -142,6 +142,104 @@ fn a_dragged_region_lands_on_the_smart_grid_and_control_goes_finer() {
     assert_ne!(h.state().engine.session().snap_to_grid(clip(&h).start), clip(&h).start, "between the Smart lines");
 }
 
+fn with(h: &mut H, m: Modifiers, act: impl FnOnce(&mut H)) {
+    h.event(Event::ModifiersChanged(m));
+    act(h);
+    h.event(Event::ModifiersChanged(Modifiers::NONE));
+    h.run_steps(1);
+}
+
+/// Where the point at `at` is drawn: the place where a hand shows on the line.
+fn on_point(h: &mut H, track: TrackId, at: i64) -> Pos2 {
+    let places: Vec<Pos2> = (10..100).map(|k| spot(h, track, at, k as f32 / 100.0)).collect();
+    let on: Vec<Pos2> = places
+        .into_iter()
+        .filter(|p| {
+            h.hover_at(*p);
+            h.run_steps(1);
+            h.output().platform_output.cursor_icon == egui::CursorIcon::PointingHand
+        })
+        .collect();
+    on[on.len() / 2]
+}
+
+fn double_click(h: &mut H, at: Pos2) {
+    h.hover_at(at);
+    h.run_steps(60);
+    for pressed in [true, false, true, false] {
+        button(h, at, pressed);
+    }
+    h.run_steps(60);
+}
+
+#[test]
+fn the_pointer_picks_points_with_shift_and_drags_them_together() {
+    let (mut h, kick) = set_up();
+    let before = points(&h, kick);
+    let (second, third) = (before[1].0, before[2].0);
+    let (from, to) = (spot(&h, kick, second - 12_000, 0.3), spot(&h, kick, third + 12_000, 0.99));
+    with(&mut h, Modifiers::SHIFT, |h| drag(h, from, to));
+    assert_eq!(points(&h, kick), before, "picking changes nothing");
+    let steps = h.state().engine.undo_history().len();
+    let p = on_point(&mut h, kick, second);
+    drag(&mut h, p, p + vec2(20.0, 0.0));
+    let moved = points(&h, kick);
+    assert_eq!(h.state().engine.undo_history().len(), steps + 1);
+    assert_eq!((moved[0], moved[3]), (before[0], before[3]));
+    assert!(moved[1].0 > second && moved[2].0 - third == moved[1].0 - second);
+    // They stay picked where they are now.
+    h.key_press(Key::Delete);
+    h.run_steps(3);
+    assert_eq!(points(&h, kick), vec![before[0], before[3]]);
+}
+
+#[test]
+fn a_double_click_or_the_eraser_deletes_points_and_the_line_keeps_the_one_a_double_click_makes() {
+    let (mut h, kick) = set_up();
+    let before = points(&h, kick);
+    let p = on_point(&mut h, kick, before[1].0);
+    double_click(&mut h, p);
+    assert_eq!(points(&h, kick), vec![before[0], before[2], before[3]]);
+    run(&mut h, "edit.undo", json!({}));
+    // Right of the last point the line is level.
+    let line = on_point(&mut h, kick, before[3].0) + vec2(60.0, 0.0);
+    double_click(&mut h, line);
+    assert_eq!(points(&h, kick).len(), 5);
+    run(&mut h, "edit.undo", json!({}));
+    run(&mut h, "studio.tool", json!({"tool": "pointer"}));
+    let (from, to) = (on_point(&mut h, kick, before[1].0), on_point(&mut h, kick, before[2].0));
+    run(&mut h, "studio.tool", json!({"tool": ArrangeTool::Eraser.id()}));
+    let regions = h.state().engine.session().track(kick).unwrap().clips().len();
+    drag(&mut h, from - vec2(8.0, 0.0), to);
+    assert_eq!(points(&h, kick), vec![before[0], before[3]]);
+    assert_eq!(h.state().engine.session().track(kick).unwrap().clips().len(), regions, "the region under the line stays");
+}
+
+#[test]
+fn the_header_trims_a_line_in_one_step_and_option_opens_every_automated_lane() {
+    use egui_kittest::kittest::Queryable;
+    let (mut h, kick) = set_up();
+    let before = points(&h, kick);
+    let steps = h.state().engine.undo_history().len();
+    let trim = h.get_by_label("Trim: moves all of the volume automation of Kick").rect().center();
+    drag(&mut h, trim, trim - vec2(30.0, 0.0));
+    let after = points(&h, kick);
+    let by = after[0].1 - before[0].1;
+    assert!(by < 0.0 && after.iter().zip(&before).all(|(a, b)| a.0 == b.0 && (a.1 - b.1 - by).abs() < 1e-3));
+    assert_eq!(h.state().engine.undo_history().len(), steps + 1);
+    for param in ["pan", "mute"] {
+        run(&mut h, "automation.set_point", json!({"track": kick.0, "param": param, "at": 0, "value": 0.0}));
+    }
+    let at = h.get_by_label("Automation lanes of Kick").rect().center();
+    with(&mut h, Modifiers::ALT, |h| {
+        h.hover_at(at);
+        button(h, at, true);
+        button(h, at, false);
+        h.run_steps(2);
+    });
+    assert_eq!(soundcraft_engine::arrange::open_lanes(h.state().engine.session(), kick), ["mute", "pan"]);
+}
+
 #[test]
 fn command_v_pastes_at_the_playhead_and_leaves_it_after_the_paste() {
     let (mut h, kick) = set_up();
@@ -244,7 +342,7 @@ fn a_bracket_trims_to_the_playhead_and_repeat_multiple_is_answered_by_key() {
     let c = clips(&h)[0].clone();
     run(&mut h, "edit.select", json!({"tracks": [kick.0], "clips": [c.id.0]}));
     run(&mut h, "transport.locate", json!({"at": c.start + 96_000}));
-    h.key_press(Key::CloseBracket);
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::ArrowRight);
     h.run_steps(3);
     assert_eq!(clips(&h)[0].range().end, c.start + 96_000, "{:?}", h.state().ui.status);
     h.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::R);
@@ -346,4 +444,121 @@ fn trim_loop_split_playhead_and_cycle_all_land_on_the_smart_grid() {
     drag(&mut h, a, b);
     let cycle = h.state().engine.session().edit.timeline_selection;
     assert!(!cycle.is_empty() && on_grid(&h, cycle.start) && on_grid(&h, cycle.end), "cycle {cycle:?}");
+}
+
+#[test]
+fn global_tracks_add_and_move_sections_and_points_by_pointer_and_hide_by_row() {
+    let (mut h, _) = set_up();
+    run(&mut h, "studio.global_tracks", json!({}));
+    run(&mut h, "edit.mode", json!({"mode": "slip"}));
+    run(&mut h, "view.scroll", json!({"to": 0}));
+    let rate = h.state().engine.session().sample_rate.as_f64();
+    run(&mut h, "view.zoom_set", json!({"samples_per_px": rate / 25.0}));
+    run(&mut h, "arrangement.add", json!({"at": 0, "name": "Intro"}));
+    run(&mut h, "arrangement.add", json!({"name": "Verse"}));
+    let names = |h: &H| {
+        let parts = soundcraft_engine::cmd::arrangement::parts(h.state().engine.session());
+        parts.into_iter().map(|p| (p.name, p.start)).collect::<Vec<_>>()
+    };
+    let tl = rect(h.state().edit_layout.timeline);
+    let at = |h: &H, sample: i64, y: f32| pos2(x_of(h.state().engine.session(), tl, sample), y);
+    // The rows end where the lanes begin: arrangement, markers, tempo, signature, key.
+    let row = |h: &H, label: &str| {
+        use egui_kittest::kittest::Queryable;
+        h.get_by_label(label).rect().center().y
+    };
+    let (sections, tempo) = (row(&h, "Arrangement track"), row(&h, "Tempo track"));
+    let starts: Vec<i64> = names(&h).iter().map(|n| n.1).collect();
+    let bar = starts[1] / 8;
+    // Drag the second section onto the first half of the first.
+    let (from, to) = (at(&h, starts[1] + 2 * bar, sections), at(&h, bar, sections));
+    drag(&mut h, from, to);
+    assert_eq!(names(&h)[0].0, "Verse", "{:?} {:?}", names(&h), h.state().ui.status);
+    // A double-click adds a tempo point, and dragging it up raises its tempo.
+    let p = at(&h, 4 * bar, tempo);
+    h.hover_at(p);
+    h.run_steps(2);
+    for _ in 0..2 {
+        button(&mut h, p, true);
+        button(&mut h, p, false);
+    }
+    h.run_steps(3);
+    let tempos = |h: &H| h.state().engine.session().tempo.tempos().to_vec();
+    assert_eq!(tempos(&h).len(), 2, "a double-click adds a point: {:?}", h.state().ui.status);
+    let point = {
+        use egui_kittest::kittest::Queryable;
+        h.get_by_label("Tempo 104 at bar 5").rect().center()
+    };
+    drag(&mut h, point, point - vec2(0.0, 20.0));
+    assert!(tempos(&h).last().unwrap().bpm > 110.0, "{:?} {:?}", tempos(&h), h.state().ui.status);
+    run(&mut h, "studio.global_row", json!({"row": "tempo", "visible": false}));
+    use egui_kittest::kittest::Queryable;
+    assert!(h.query_by_label("Tempo track").is_none());
+    let markers = h.state().engine.session().markers.len();
+    h.key_press_modifiers(Modifiers::ALT, Key::Quote);
+    h.run_steps(3);
+    assert_eq!(h.state().engine.session().markers.len(), markers + 1, "{:?}", h.state().ui.status);
+}
+
+#[test]
+fn new_tracks_and_bounce_in_place_are_answered_by_key() {
+    let (mut h, kick) = set_up();
+    let tracks = |h: &H| h.state().engine.session().tracks.len();
+    let was = tracks(&h);
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::N);
+    h.run_steps(3);
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    assert_eq!(tracks(&h), was + 1, "{:?}", h.state().ui.status);
+    let c = h.state().engine.session().track(kick).unwrap().clips()[0].id;
+    run(&mut h, "edit.select", json!({"tracks": [kick.0], "clips": [c.0]}));
+    h.key_press_modifiers(Modifiers::CTRL, Key::B);
+    h.run_steps(3);
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    assert_eq!(tracks(&h), was + 2, "{:?}", h.state().ui.status);
+    assert!(h.state().engine.session().find_clip(c).unwrap().1.muted, "the source is muted");
+}
+
+#[test]
+fn new_from_template_starts_the_chosen_project() {
+    use egui_kittest::kittest::Queryable;
+    let mut app = SoundApp::new(soundcraft_engine::Engine::default(), None, Services::default());
+    app.ui.layout = LayoutStyle::Studio;
+    let mut h = Harness::builder().with_context_setup(soundcraft_ui_egui::framework::install_headless).with_size(vec2(1500.0, 950.0)).build_ui_state(
+        |ui, app: &mut SoundApp| {
+            app.logic(&ui.ctx().clone());
+            app.ui(ui);
+        },
+        app,
+    );
+    h.run_steps(4);
+    run(&mut h, "studio.new_from_template", json!({}));
+    h.run_steps(3);
+    h.get_by_label("Songwriter").click();
+    h.run_steps(3);
+    let s = h.state().engine.session();
+    assert!(s.track_by_name("Vocal").is_some(), "{:?}", h.state().ui.status);
+}
+
+#[test]
+fn new_from_template_asks_before_dropping_unsaved_changes() {
+    use egui_kittest::kittest::Queryable;
+    let (mut h, _) = set_up();
+    let was = h.state().engine.session().tracks.len();
+    run(&mut h, "studio.new_from_template", json!({}));
+    h.run_steps(3);
+    h.get_by_label("Songwriter").click();
+    h.run_steps(5);
+    assert_eq!(h.state().engine.session().tracks.len(), was, "nothing is dropped yet");
+    assert!(h.query_by_label("Cancel").is_some(), "{:?}", h.state().ui.status);
+}
+
+#[test]
+fn record_arms_the_selected_track_when_none_is_armed() {
+    let (mut h, kick) = set_up();
+    run(&mut h, "edit.select", json!({"tracks": [kick.0]}));
+    h.key_press(Key::R);
+    h.run_steps(3);
+    assert!(h.state().engine.session().track(kick).unwrap().mixer.record_arm, "{:?}", h.state().ui.status);
 }

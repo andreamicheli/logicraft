@@ -436,6 +436,16 @@ impl SoundApp {
         Ok(())
     }
 
+    /// A gesture belongs to the tool it began with: it is dropped when a command changed the tool from `before`, also when
+    /// two changes land before the editor draws again.
+    fn drop_other_tools_gesture(&mut self, before: Option<soundcraft_engine::cmd::MidiEditorTool>) {
+        if before.is_some_and(|t| t != soundcraft_engine::cmd::MidiEditorTool::current(self.engine.session())) {
+            self.midi.erasing = None;
+            self.midi.drag = None;
+            self.midi.band = None;
+        }
+    }
+
     fn run_following(&mut self, id: &str, mut params: Value, follow_notes: bool) -> Result<Value, String> {
         let _language = crate::localization::enter(self.ui.language);
         // Every direct control command takes this path. Do not let one adopt media or open
@@ -446,6 +456,7 @@ impl SoundApp {
         if !releasing_audition && let Some(result) = bounce::publication_command(self, id) {
             return result;
         }
+        crate::control::check_window_params(id, &params)?;
         self.add_timeline_width(id, &mut params);
         if matches!(id, "session.new" | "session.open" | "session.close" | "session.revert" | "session.recovery.open")
             && bounce::refuses_session_switch(self)
@@ -528,7 +539,10 @@ impl SoundApp {
         let tool_before = (id == "midi.editor_tool").then(|| soundcraft_engine::cmd::MidiEditorTool::current(self.engine.session()));
         #[cfg(any(unix, windows))]
         let sources_before = self.engine.session().sources.len();
+        let waited = crate::rendering::newest(self);
         match self.engine.execute(id, &params) {
+            // What there is to say about it is said when it is made ([`Self::report_rendered`]).
+            Ok(v) if v.is_null() && crate::rendering::newest(self) > waited => Ok(v),
             Ok(mut v) => {
                 self.hand_off_audition(id, &mut v);
                 self.dialogs.session_changed(self.engine.session());
@@ -564,13 +578,7 @@ impl SoundApp {
                     self.document_replaced();
                     self.announce_opened(&v, take_note);
                 }
-                if tool_before.is_some_and(|t| t != soundcraft_engine::cmd::MidiEditorTool::current(self.engine.session())) {
-                    // A gesture belongs to the tool it began with: drop it when the tool changes,
-                    // also when two changes land before the editor draws again.
-                    self.midi.erasing = None;
-                    self.midi.drag = None;
-                    self.midi.band = None;
-                }
+                self.drop_other_tools_gesture(tool_before);
                 if let Some((clip, before)) = notes_before {
                     if by_value {
                         midi_editor::follow_notes_by_value(self, clip, before.as_deref());
@@ -750,6 +758,16 @@ impl SoundApp {
             n => crate::localized_format!("{n} tracks in Record Safe were not record-enabled", n = n),
         };
         self.ui.announce_status();
+    }
+
+    /// Says what is to be said of an edit that was rendered on another thread.
+    pub(crate) fn report_rendered(&mut self, id: &str, v: &Value) {
+        bounce::explain_what_is_missing(self, v);
+        match id {
+            "track.merge_to_stereo" => self.report_merge(v),
+            "track.split_into_mono" => self.report_split(v),
+            _ => {}
+        }
     }
 
     /// Says that Split into Mono left the track's plug-ins out of the new tracks, which can change how they sound.

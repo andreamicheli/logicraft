@@ -160,7 +160,14 @@ pub(crate) fn content(app: &mut SoundApp, ui: &mut egui::Ui) {
             }
         }
     });
-    ui.label(egui::RichText::new(crate::localization::text("Notation view of the MIDI clip; edit notes in the MIDI Editor or Event List.")).small());
+    // Each layout names its editors its own way.
+    let studio = app.ui.layout == crate::studio::LayoutStyle::Studio;
+    let hint = if studio {
+        "Notation view of the MIDI clip; edit notes in the Piano Roll or List Editors."
+    } else {
+        "Notation view of the MIDI clip; edit notes in the MIDI Editor or Event List."
+    };
+    ui.label(egui::RichText::new(crate::localization::text(hint)).small());
 }
 
 #[cfg(test)]

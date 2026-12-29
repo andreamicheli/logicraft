@@ -165,17 +165,22 @@ fn lane_menu_and_drops(app: &mut SoundApp, ui: &mut Ui, track: &Track, lane: Rec
         {
             let _ = app.run("edit.select", json!({"clips": [c.0]}));
         }
+        // On an automation line of the Studio layout the menu is the line's.
+        let line = resp.interact_pointer_pos().and_then(|p| crate::studio::gestures::menu_on_line(app, track, lane, tl, p));
         let at = resp.interact_pointer_pos().map_or(0, |p| sample_at(app.engine.session(), tl, p.x).max(0));
         ui.ctx().data_mut(|d| {
             d.insert_temp(menu_clip_id, clip);
+            d.insert_temp(menu_clip_id, line);
             d.insert_temp(menu_clip_id.with("at"), (track.id, at));
         });
     }
     // The clip may have been removed or moved since the right-click; only use it if it still exists.
     let menu_clip = ui.ctx().data(|d| d.get_temp::<Option<ClipId>>(menu_clip_id)).flatten().filter(|c| track.clips().iter().any(|x| x.id == *c));
+    let line = ui.ctx().data(|d| d.get_temp::<Option<crate::studio::automation::MenuAt>>(menu_clip_id)).flatten();
     let place = ui.ctx().data(|d| d.get_temp::<(TrackId, Samples)>(menu_clip_id.with("at")));
-    resp.context_menu(|ui| match place {
-        Some((track, at)) if menu_clip.is_none() && crate::studio::on(app) => crate::studio::lane_menu::empty(app, ui, track, at),
+    resp.context_menu(|ui| match (&line, place) {
+        (Some(on), _) => crate::studio::automation::menu(app, ui, on),
+        (None, Some((track, at))) if menu_clip.is_none() && crate::studio::on(app) => crate::studio::lane_menu::empty(app, ui, track, at),
         _ => clip_context_menu(app, ui, menu_clip),
     });
     // Audio files dropped from the Clip List.

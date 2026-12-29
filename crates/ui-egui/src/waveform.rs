@@ -6,10 +6,10 @@ use soundcraft_model::{Clip, Session, SourceAudio};
 use soundcraft_time::Samples;
 use std::sync::Arc;
 
+mod cache;
 mod detail;
 mod outline;
 
-pub(crate) use detail::sweep;
 pub(crate) use outline::outline;
 
 /// Where to draw: the painter, the session and the timeline rect that maps samples to x.
@@ -20,15 +20,35 @@ pub struct Canvas<'a> {
     pub tl: Rect,
 }
 
+/// Once a frame: lets go of the detail of files no longer in use, and of waveforms no longer on the screen.
+pub(crate) fn sweep(ctx: &egui::Context) {
+    detail::sweep(ctx);
+    cache::sweep(ctx);
+}
+
 /// Draw a clip's audio across `body`, one band per channel, `channels` of them at most.
-pub fn draw(canvas: Canvas<'_>, clip: &Clip, audio: &SourceAudio, channels: usize, body: Rect, wave: Color32) {
+pub fn draw(canvas: Canvas<'_>, clip: &Clip, audio: &Arc<SourceAudio>, channels: usize, body: Rect, wave: Color32) {
     if let Some(st) = soundcraft_mix::streamed(audio) {
         streamed(canvas, clip, &st, channels, body, wave);
         return;
     }
     for (ch, band) in bands(body, channels.min(audio.peaks.len()).max(1)).enumerate() {
-        channel(canvas, clip, audio, ch, band, wave);
+        let key = key(canvas, clip, band, wave).of((ch, Arc::as_ptr(audio) as usize));
+        let source: cache::Source = Arc::downgrade(audio) as _;
+        cache::paint(canvas.painter, key, vec![source], || channel(canvas, clip, audio, ch, band, wave));
     }
+}
+
+/// What a channel's drawing depends on, but for its audio.
+fn key(canvas: Canvas<'_>, clip: &Clip, band: Rect, wave: Color32) -> cache::Key {
+    let Canvas { painter, s, tl } = canvas;
+    let zoom = &s.edit.zoom;
+    let flags = ["waveform.power", "waveform.rectified", "waveform.outlines"].map(|f| s.edit.flag(f));
+    let key = cache::Key::default().rect(painter.clip_rect()).rect(band).pos(tl.min).of(painter.pixels_per_point().to_bits());
+    let key = key.num(zoom.samples_per_px).of(zoom.scroll).of(zoom.waveform_zoom.to_bits()).of((wave.to_array(), flags));
+    let key = key.of((clip.start, clip.source_offset(), clip.length)).num(clip.stretch).of(clip.gain_db.to_bits());
+    let key = clip.gain_env.iter().fold(key, |key, p| key.of((p.0, p.1.to_bits())));
+    key.fade(clip.fade_in).fade(clip.fade_out)
 }
 
 /// How many channel bands [`draw`] splits `audio` into.
@@ -153,11 +173,15 @@ fn streamed(canvas: Canvas<'_>, clip: &Clip, st: &Arc<soundcraft_mix::StreamedAu
     for (ch, ((ranges, power), band)) in overviews.zip(bands(body, channels.min(st.channels()).max(1))).enumerate() {
         let Some(g) = Grid::new(painter, s, tl, band) else { continue };
         let runs = Runs { ranges, power, len: soundcraft_mix::OVERVIEW_FRAMES, frames: st.frames() };
-        streamed_channel(canvas, clip, &g, ch, runs, &detail, wave);
+        let key = key(canvas, clip, band, wave).of((ch, Arc::as_ptr(st) as usize)).of(detail.identity());
+        let mut sources = detail.sources();
+        sources.push(Arc::downgrade(st) as _);
+        cache::paint(painter, key, sources, || streamed_channel(canvas, clip, &g, ch, runs, &detail, wave));
     }
 }
 
-fn streamed_channel(canvas: Canvas<'_>, clip: &Clip, g: &Grid, ch: usize, overview: Runs<'_>, detail: &detail::Detail, wave: Color32) {
+fn streamed_channel(canvas: Canvas<'_>, clip: &Clip, g: &Grid, ch: usize, overview: Runs<'_>, detail: &detail::Detail, wave: Color32) -> Vec<Shape> {
+    let mut out = Vec::new();
     let show_power = canvas.s.edit.flag("waveform.power");
     let timing = Timing::of(clip);
     let (start, all) = (timing.frame(g.start()), timing.columns(g));
@@ -179,7 +203,7 @@ fn streamed_channel(canvas: Canvas<'_>, clip: &Clip, g: &Grid, ch: usize, overvi
         }
     }
     if spans.iter().any(Option::is_some) {
-        paint_spans(canvas, clip, g, &spans, wave);
+        out.push(paint_spans(canvas, clip, g, &spans, wave));
     }
     if line {
         let (first, last) = timing.on_screen(g);
@@ -191,11 +215,12 @@ fn streamed_channel(canvas: Canvas<'_>, clip: &Clip, g: &Grid, ch: usize, overvi
                     let (a, b) = (first.max(from) - start, (last.min(from + detail::BLOCK as usize) - start).min(samples.len()));
                     points.extend(samples.get(a..b).unwrap_or_default().iter().zip(start + a..).map(|(&v, i)| (i, v)));
                 }
-                None => sample_line(canvas, clip, g, std::mem::take(&mut points), wave),
+                None => out.extend(sample_line(canvas, clip, g, std::mem::take(&mut points), wave)),
             }
         }
-        sample_line(canvas, clip, g, points, wave);
+        out.extend(sample_line(canvas, clip, g, points, wave));
     }
+    out
 }
 
 /// The gain drawn at timeline position `pos`: the clip's, times the waveform zoom.
@@ -204,7 +229,7 @@ fn gain(s: &Session, clip: &Clip, pos: f64) -> f32 {
 }
 
 /// Draw `points`, (sample, value) pairs in order, as a line.
-fn sample_line(canvas: Canvas<'_>, clip: &Clip, g: &Grid, points: impl IntoIterator<Item = (usize, f32)>, wave: Color32) {
+fn sample_line(canvas: Canvas<'_>, clip: &Clip, g: &Grid, points: impl IntoIterator<Item = (usize, f32)>, wave: Color32) -> Option<Shape> {
     let timing = Timing::of(clip);
     let points: Vec<_> = points
         .into_iter()
@@ -213,14 +238,12 @@ fn sample_line(canvas: Canvas<'_>, clip: &Clip, g: &Grid, points: impl IntoItera
             pos2(g.x_at(pos), g.cy - level(v * gain(canvas.s, clip, pos)) * g.half)
         })
         .collect();
-    if !points.is_empty() {
-        canvas.painter.add(Shape::line(points, Stroke::new(g.weight, wave)));
-    }
+    (!points.is_empty()).then(|| Shape::line(points, Stroke::new(g.weight, wave)))
 }
 
 /// Draw the (low, high) of each of the grid's columns.
-fn paint_spans(canvas: Canvas<'_>, clip: &Clip, g: &Grid, spans: &[Option<(f32, f32)>], wave: Color32) {
-    let Canvas { painter, s, .. } = canvas;
+fn paint_spans(canvas: Canvas<'_>, clip: &Clip, g: &Grid, spans: &[Option<(f32, f32)>], wave: Color32) -> Shape {
+    let s = canvas.s;
     let (rectified, outlines) = (s.edit.flag("waveform.rectified"), s.edit.flag("waveform.outlines"));
     let base = g.cy + g.half;
     let ys: Vec<Option<(f32, f32)>> = spans
@@ -236,7 +259,7 @@ fn paint_spans(canvas: Canvas<'_>, clip: &Clip, g: &Grid, spans: &[Option<(f32, 
             })
         })
         .collect();
-    g.paint(painter, &ys, wave, outlines, rectified);
+    g.shape(&ys, wave, outlines, rectified)
 }
 
 fn bands(body: Rect, n: usize) -> impl Iterator<Item = Rect> {
@@ -244,18 +267,19 @@ fn bands(body: Rect, n: usize) -> impl Iterator<Item = Rect> {
     (0..n).map(move |k| Rect::from_min_size(pos2(body.min.x, body.min.y + h * k as f32), vec2(body.width(), h)))
 }
 
-fn channel(canvas: Canvas<'_>, clip: &Clip, audio: &SourceAudio, ch: usize, band: Rect, wave: Color32) {
+fn channel(canvas: Canvas<'_>, clip: &Clip, audio: &SourceAudio, ch: usize, band: Rect, wave: Color32) -> Vec<Shape> {
     let Canvas { painter, s, tl } = canvas;
-    let (Some(samples), Some(peaks)) = (audio.channel(ch), audio.peaks.get(ch)) else { return };
-    let Some(g) = Grid::new(painter, s, tl, band) else { return };
+    let (Some(samples), Some(peaks)) = (audio.channel(ch), audio.peaks.get(ch)) else { return Vec::new() };
+    let Some(g) = Grid::new(painter, s, tl, band) else { return Vec::new() };
     let timing = Timing::of(clip);
     let cols = timing.columns(&g);
     if cols.step <= 1.0 {
         let (from, to) = timing.on_screen(&g);
-        sample_line(canvas, clip, &g, samples.get(from..samples.len().min(to)).unwrap_or_default().iter().zip(from..).map(|(&v, i)| (i, v)), wave);
-        return;
+        let points = samples.get(from..samples.len().min(to)).unwrap_or_default().iter().zip(from..).map(|(&v, i)| (i, v));
+        return sample_line(canvas, clip, &g, points, wave).into_iter().collect();
     }
-    paint_spans(canvas, clip, &g, &sample_spans(samples, peaks, timing.frame(g.start()), cols, s.edit.flag("waveform.power")), wave);
+    let spans = sample_spans(samples, peaks, timing.frame(g.start()), cols, s.edit.flag("waveform.power"));
+    vec![paint_spans(canvas, clip, &g, &spans, wave)]
 }
 
 /// Draw a take while it records across `body`, one band per channel: `blocks` holds each channel's
@@ -275,7 +299,7 @@ pub fn draw_live(canvas: Canvas<'_>, origin: f64, block_len: f64, blocks: &[Vec<
                 (lo <= hi).then(|| (g.cy - level(hi * zoom) * g.half, g.cy - level(lo * zoom) * g.half))
             })
             .collect();
-        g.paint(painter, &ys, wave, false, false);
+        painter.add(g.shape(&ys, wave, false, false));
     }
 }
 
@@ -348,7 +372,7 @@ impl Grid {
 
     /// Fill the columns' (top, bottom) spans; with `outlines`, edge them in `wave` around a lighter
     /// fill, along the top only when `rectified`.
-    fn paint(&self, painter: &Painter, ys: &[Option<(f32, f32)>], wave: Color32, outlines: bool, rectified: bool) {
+    fn shape(&self, ys: &[Option<(f32, f32)>], wave: Color32, outlines: bool, rectified: bool) -> Shape {
         let mut mesh = Mesh::default();
         self.strip(&mut mesh, ys, if outlines { wave.gamma_multiply(0.55) } else { wave });
         let edges: &[fn((f32, f32)) -> f32] = match (outlines, rectified) {
@@ -359,7 +383,7 @@ impl Grid {
         for edge in edges {
             self.strip(&mut mesh, &self.outline(ys, *edge), wave);
         }
-        painter.add(Shape::mesh(mesh));
+        Shape::mesh(mesh)
     }
 
     /// Each column's outline span along one `edge`, reaching halfway to its neighbours' edges.

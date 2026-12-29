@@ -22,7 +22,15 @@ enum Item {
 use Item::{Classic, Own, Rest, Sub};
 
 const PLAN: &[(&str, &[Item])] = &[
-    ("File", &[Rest("File"), Sub("Project Settings", &[Rest("Setup")])]),
+    (
+        "File",
+        &[
+            Own("New from Template...", "studio.new_from_template"),
+            Own("Backups...", "studio.backups"),
+            Rest("File"),
+            Sub("Project Settings", &[Rest("Setup")]),
+        ],
+    ),
     (
         "Edit",
         &[
@@ -70,6 +78,7 @@ const PLAN: &[(&str, &[Item])] = &[
             Own("Rename Track", "studio.rename_track"),
             Own("New Track Stack...", "studio.new_stack"),
             Own("Unpack Track Stack", "track.unpack_stack"),
+            Own("Search and Add Plug-in...", "studio.add_plugin"),
             Classic("Track > Delete"),
             Own("Delete Unused Tracks", "studio.delete_unused_tracks"),
             Rest("Track"),
@@ -130,6 +139,15 @@ const PLAN: &[(&str, &[Item])] = &[
             Own("Show Automation", "studio.automation_view"),
             Own("Show Warp", "studio.warp_view"),
             Classic("Options > Automation Follows Edit"),
+            Sub(
+                "Delete Automation",
+                &[
+                    Own("Visible, on the Selected Tracks", "automation.delete_visible"),
+                    Own("All, on the Selected Tracks", "automation.delete_lanes"),
+                    Own("Visible, on All Tracks", "automation.delete_visible_everywhere"),
+                    Own("All, on All Tracks", "automation.delete_everywhere"),
+                ],
+            ),
             Classic("Edit > Automation"),
             Classic("Window > Automation"),
             Classic("View > Automation"),

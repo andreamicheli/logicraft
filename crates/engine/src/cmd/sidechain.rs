@@ -67,8 +67,6 @@ pub fn key_support(ins: &Insert) -> std::result::Result<(), &'static str> {
     let state = ins.state_bytes();
     let answer = match soundcraft_mix::create_instance(&ins.plugin, state.as_deref(), 48_000.0, 64, 2) {
         Some(made) if made.plugin.accepts_key() => Ok(()),
-        // The host never feeds a side chain to these, whatever the plugin has.
-        Some(_) if ins.plugin.starts_with("au:") => Err("SoundCraft's Audio Unit host does not feed side chains yet"),
         Some(_) => Err("This plugin has no side chain input"),
         None => return Err("This plugin could not be loaded"),
     };

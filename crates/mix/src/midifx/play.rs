@@ -3,7 +3,7 @@
 //! pitch one of them still holds is not released for the other.
 
 use super::ChainConfig;
-use super::chain::{Chain, Ev};
+use super::chain::{Chain, Chords, Ev};
 use super::program::Program;
 use crate::grid::play::CellBlock;
 use crate::live_midi::LiveNotes;
@@ -289,7 +289,7 @@ impl StripFx {
         if clips {
             clip_notes(program, &Clock { s: b.s, pos: from, free: None }, b.frames, strike, edited, &mut st.block);
         }
-        live_notes(st, cfg, b, restart);
+        live_notes(st, cfg, &program.chords, b, restart);
 
         // One order for both sources: what ends a note depends on who else holds its pitch just then.
         let notes = &mut st.block.notes;
@@ -357,7 +357,7 @@ fn clip_notes(program: &Program, clock: &Clock<'_>, frames: usize, strike: bool,
 }
 
 /// The live notes of a block, through the chain.
-fn live_notes(st: &mut State, cfg: &ChainConfig, b: &PlayBlock<'_>, restart: bool) {
+fn live_notes(st: &mut State, cfg: &ChainConfig, spans: &[super::chain::ChordSpan], b: &PlayBlock<'_>, restart: bool) {
     let State { chain, live, block, ticks, now, .. } = st;
     let last = b.frames.saturating_sub(1);
     let mut free = None;
@@ -374,13 +374,14 @@ fn live_notes(st: &mut State, cfg: &ChainConfig, b: &PlayBlock<'_>, restart: boo
         *ticks += b.frames as f64 / per_tick;
     }
     let clock = Clock { s: b.s, pos: b.pos, free };
+    let chords = Chords { spans, fixed: b.live.monitor_only.then(|| b.s.tempo.samples_to_ticks(b.pos, b.s.sample_rate)) };
     if restart {
         block.release_all(LIVE);
         let keys = chain.keys();
         chain.set_up(cfg);
         *now = clock.tick(0);
         for ev in keys {
-            chain.input(*now, ev, &mut |ev| block.add(LIVE, 0, ev));
+            chain.input(*now, ev, chords, &mut |ev| block.add(LIVE, 0, ev));
         }
     }
     let place = |tick: i64, latest: usize| usize::try_from(clock.sample(tick)).unwrap_or(0).min(latest);
@@ -388,9 +389,9 @@ fn live_notes(st: &mut State, cfg: &ChainConfig, b: &PlayBlock<'_>, restart: boo
     for (sample, ev) in live.iter() {
         at = (*sample).clamp(at, last.max(at));
         *now = clock.tick(at as i64).max(*now);
-        chain.advance(*now, &mut |tick, ev| block.add(LIVE, place(tick, at), ev));
-        chain.input(*now, *ev, &mut |ev| block.add(LIVE, at, ev));
+        chain.advance(*now, chords, &mut |tick, ev| block.add(LIVE, place(tick, at), ev));
+        chain.input(*now, *ev, chords, &mut |ev| block.add(LIVE, at, ev));
     }
     *now = clock.tick(b.frames as i64).max(*now);
-    chain.advance(*now, &mut |tick, ev| block.add(LIVE, place(tick, last).max(at), ev));
+    chain.advance(*now, chords, &mut |tick, ev| block.add(LIVE, place(tick, last).max(at), ev));
 }

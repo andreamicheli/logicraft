@@ -36,7 +36,7 @@ brackets is reached like this:
 | Shift-Space | Play the selection | `transport.play_selection` |
 | R | Record | `transport.record` |
 | Shift-R | Keep what was just played | `event.retrospective_record` |
-| Return | To the start | `transport.rtz` |
+| Return | To the start; on a cell of the [Clip Grid](clip-grid.md), the selected cells | `transport.rtz`, `grid.trigger` |
 | `,` / `.` | Back / forward one bar | `studio.bar_back`, `studio.bar_forward` |
 | Shift-`,` / Shift-`.` | Back / forward eight bars | `studio.bars_back`, `studio.bars_forward` |
 | C | Cycle on or off | `studio.cycle` |
@@ -53,10 +53,12 @@ brackets is reached like this:
 | X, E, P | Mixer, Editors, Piano Roll | `studio.mixer`, `studio.editors`, `studio.piano_roll` |
 | O, F, D | Loop Browser, File Browser, List Editors | `studio.loop_browser`, `studio.file_browser`, `studio.list_editors` |
 | G, A, W | Global Tracks, automation, Warp | `studio.global_tracks`, `studio.automation_view`, `studio.warp_view` |
+| Option-', Option-, / . | New marker at the playhead; previous and next marker | `studio.new_marker`, `markers.previous`, `markers.next` |
 | Option-B, Option-N | [Clip Grid](clip-grid.md), tracks area | `studio.clip_grid`, `studio.tracks_area` |
 | Command-Left / Right | Zoom out / in along the time | `view.zoom_out`, `view.zoom_in` |
 | Command-Up / Down | Tracks lower / taller | `studio.tracks_lower`, `studio.tracks_taller` |
 | Z | Fit the selection, or everything; again: back | `studio.zoom_fit` |
+| Control-Z | The selected tracks tall; again: as they were | `studio.zoom_focused_track` |
 | Command-G | Snap on or off | `studio.snap` |
 | Q | Quantize the selected MIDI regions with the grid last used | `region.quantize` |
 | T | Tool menu at the pointer; its letters choose, T again is the Pointer | `studio.tool_menu` |
@@ -89,7 +91,10 @@ Curve, R Marquee, N Gain.
 | L | Loop up to the next region, or stop looping | `studio.loop_regions` |
 | Command-L | Loop a number of times | `clip.loop` |
 | Command-R | Repeat once | `studio.repeat` |
+| Command-Option-R | Repeat Multiple: copies or aliases; auto, bar or beat spacing | `studio.repeat_dialog` |
+| Command-Option-Left / Right | Start / end of the selected regions to the playhead | `region.set_edge` |
 | Command-T, Command-J | Split at the playhead, join | `studio.split`, `arrange.join` |
+| Control-B | Bounce in place: the selected regions or tracks to audio | `studio.bounce_in_place` |
 | Control-M, Shift-N | Mute, rename | `edit.mute_clips`, `clip.rename` |
 | Delete | Delete | `edit.clear` |
 
@@ -98,11 +103,12 @@ Curve, R Marquee, N Gain.
 | Key | What it does | Command |
 |---|---|---|
 | M, S, Control-R, Control-I | Mute, solo, record enable, input monitoring | `mix.mute`, `mix.solo`, `mix.record_arm`, `mix.input_monitor` |
-| Option-Command-N | New tracks, with a dialog | `track.new` |
+| Option-Command-N | New tracks, with a dialog: audio, software instrument, sampler or drum pattern, with input, output and a library patch | `studio.new_tracks_dialog` |
 | Option-Command-A / S / X | New audio / software instrument / MIDI track | `studio.new_audio_track`, `studio.new_instrument_track`, `studio.new_midi_track` |
 | Command-D, Option-Shift-Command-D | A track set up like this one, empty / with its content | `studio.duplicate_track`, `studio.duplicate_track_content` |
 | Shift-Return | Rename the track | `studio.rename_track` |
 | Option-Command-T | Find a track | `track.scroll_to` |
+| Control-Command-P | Search for a plug-in for the first free insert | `studio.add_plugin` |
 | Command-Delete, Shift-Command-Delete | Delete the track, every track without regions | `track.delete`, `studio.delete_unused_tracks` |
 
 ## Commands without a key
@@ -110,8 +116,39 @@ Curve, R Marquee, N Gain.
 *Keyboard Shortcuts* also lists these, to be given one: the single tools (`studio.tool_pencil` and the like), nudging by
 a beat or a bar (`studio.nudge_beat_left` and the like), `studio.toolbar`, `studio.notes` and `studio.step_sequencer`.
 
-| Key | What it does | Command |
+## Mouse gestures
+
+These are the gestures of the Studio layout; the Classic layout keeps its own.
+
+| Where | Gesture | What it does |
 |---|---|---|
-| [ | Start of the selected regions to the playhead | `region.set_edge` |
-| ] | End of the selected regions to the playhead | `region.set_edge` |
-| Command-Option-R | Repeat Multiple (copies or aliases; auto, bar or beat spacing) | `studio.repeat_dialog` |
+| Solo button that is off | Option-click | Solo that track alone |
+| Mute, Solo, Record buttons | Drag across them | Set them all as the first one |
+| Fader, pan, knob, plug-in slider | Shift-drag (or Command-drag) | Fine adjustment |
+| Fader, pan | Option-click | Back to 0 dB, to the centre |
+| Pan knob | Double-click | Type a value, -100 to 100 |
+| Peak read-out | Click | Reset the peak |
+| Mixer | Select a track | The mixer scrolls to its strip |
+| Insert slot | Click, Option-click, Command-Option-click | Open, bypass, remove |
+| Send slot | Option-click, Command-Option-click | Mute, remove |
+
+In the Studio layout the two Option gestures on an insert take the place of the Option bypass gestures on several
+tracks that the Classic layout has.
+
+## Channel setting and plug-in window
+
+A strip's *Setting* menu copies and pastes the whole channel (`strip.copy`, `strip.paste`), and removes all plug-ins,
+all sends, or resets the strip (`strip.clear`). A plug-in window has previous and next preset, Undo and Redo (the
+session's), Copy and Paste of the parameters between windows of the same plug-in, and *Compare* with the parameters the
+window opened with.
+
+## Hardware controls
+
+A Quick Control knob's menu has *Learn Hardware Control*, with or without soft takeover: the next controller message
+(MIDI control change) is assigned to the knob and saved with the session (`controls.midi_learn`,
+`controls.midi_forget`, `controls.midi_map`; `controls.midi` plays one without hardware). With soft takeover the
+controller moves the knob only once it has passed the knob's value. Note pads are not controller messages, so they stay
+free for other uses. An assigned controller no longer reaches the instruments or a take, and nor does any controller
+while one is being learned.
+
+The same menu opens the plug-in window of what the knob drives and renames the knob (`controls.rename`).

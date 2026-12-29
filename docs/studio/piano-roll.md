@@ -9,11 +9,14 @@ T opens the tool menu; the second tool is the one a press with Command uses.
 
 | Tool | What a press does |
 |---|---|
-| Pointer | Select, move, copy (Option), change the length at an edge |
+| Pointer | Select, move, copy (Option), change the start or the length at an edge |
 | Pencil, Eraser, Scissors, Glue, Velocity | As named |
 | Mute | Mutes the note pressed, or lets it sound again |
 | Brush | A drag writes repeated notes of the grid's length |
 | Time Range | Selects a stretch of time over all pitches: move, copy or delete it as a whole |
+
+With any tool, Control-Command-drag on a note changes its velocity (Mac). The right-click menu has *Note Properties…* for
+exact pitch, position, length and velocity; a double-click with the Pointer on a note deletes it.
 
 Dragging over empty space with the Pointer selects the notes under the rectangle. Pressing a key of the piano at the left
 selects every note of its pitch; Shift adds to the selection.
@@ -63,7 +66,8 @@ sustain?}`).
 | 3 to 8 | Modulation from none to full |
 
 A key counts by **where it is**, not by what is printed on it. On an Italian keyboard the last two notes are `ò` and `à`,
-and the window shows those names once they were pressed. Keys with Command, Control or Option go on to their commands, and
+and the window calls them that: it asks the system for the keyboard layout when it opens (macOS, and Linux with X11), knows
+what the common layouts print, and goes by what a key was seen to type. A key it knows nothing about has its US name. Keys with Command, Control or Option go on to their commands, and
 a text field keeps its letters.
 
 What is typed enters like the notes of a MIDI device, by a port named *Computer Keyboard*: a track that is record-enabled

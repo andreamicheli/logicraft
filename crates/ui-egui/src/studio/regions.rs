@@ -46,17 +46,17 @@ pub(crate) fn draw_range_ends(painter: &Painter, lane: Rect, (from, to): (f32, f
 }
 
 /// The name strip, over the region's body, with the marks it carries at its right, and the outline of a selected region.
-pub(crate) fn draw_name(app: &SoundApp, painter: &Painter, r: Rect, visible: Rect, clip: &Clip, selected: bool, marks: &str) {
+pub(crate) fn draw_name(app: &SoundApp, p: &Painter, r: Rect, clip: &Clip, track_color: [u8; 3], selected: bool, marks: &str) {
+    let visible = p.clip_rect().intersect(r);
     if !visible.is_positive() {
         return;
     }
     let t = Tokens::current();
     let s = super::gestures::shown(app);
     let outlined = selected && s.edit.selected_clips.contains(&clip.id);
-    let color = clip.color.or_else(|| s.find_clip(clip.id).and_then(|(id, _)| s.track(id)).map(|x| x.color)).unwrap_or([128; 3]);
+    let color = clip.color.unwrap_or(track_color);
     let c = RegionColours::of(color, selected && !clip.muted);
     let strip = name_height(r.height());
-    let p = painter.with_clip_rect(painter.clip_rect().intersect(visible));
     let bar = r.with_max_y(r.min.y + if strip > 0.0 { strip } else { r.height().min(14.0) });
     if strip > 0.0 {
         let fill = if clip.muted { t.button } else { c.name };
@@ -68,7 +68,7 @@ pub(crate) fn draw_name(app: &SoundApp, painter: &Painter, r: Rect, visible: Rec
     let left = r.min.x.max(visible.min.x) + 6.0 + super::takes::name_indent(&s, clip);
     let mut right = r.max.x.min(visible.max.x) - 5.0;
     if clip.loop_id.is_some() && right - left > 30.0 {
-        super::icons::draw(&p, Rect::from_center_size(pos2(right - 6.0, bar.center().y), vec2(13.0, 13.0)), super::icons::Icon::Loops, ink);
+        super::icons::draw(p, Rect::from_center_size(pos2(right - 6.0, bar.center().y), vec2(13.0, 13.0)), super::icons::Icon::Loops, ink);
         right -= 16.0;
     }
     if !marks.is_empty() && right - left > 40.0 {
@@ -77,7 +77,7 @@ pub(crate) fn draw_name(app: &SoundApp, painter: &Painter, r: Rect, visible: Rec
     if right - left > 12.0 {
         let font = crate::theme::bold(10.5);
         let name = if clip.muted { crate::localized_format!("{name} (muted)", name = clip.name) } else { clip.name.clone() };
-        let name = crate::name_fit::fit_to(&p, &name, &font, right - left);
+        let name = crate::name_fit::fit_to(p, &name, &font, right - left);
         p.text(pos2(left, bar.center().y), Align2::LEFT_CENTER, name, font, ink);
     }
     if outlined {

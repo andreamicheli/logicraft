@@ -283,6 +283,11 @@ fn turn(app: &mut SoundApp, track: TrackId, index: usize, at: f32) {
             return;
         }
     };
+    tell_editors(app, track, &reply);
+}
+
+/// Shows what a knob changed in the plugins' own editors.
+pub(super) fn tell_editors(app: &mut SoundApp, track: TrackId, reply: &Value) {
     for x in reply.get("applied").and_then(Value::as_array).into_iter().flatten() {
         let (param, value) = (str_of(x, "param"), num_of(x, "value").unwrap_or(0.0));
         match x.get("slot").and_then(Value::as_u64) {
@@ -307,6 +312,22 @@ fn reset_to_default(app: &mut SoundApp, track: &Track, d: &Dial) {
     app.engine.end_merge();
 }
 
+/// The knob's name, edited where it stands in the menu; Enter keeps it.
+fn rename_row(app: &mut SoundApp, ui: &mut Ui, track: TrackId, d: &Dial) {
+    let id = ui.scope_id().with(("rename", track.0, d.index));
+    let mut name = ui.data(|m| m.get_temp::<String>(id)).unwrap_or_else(|| d.name.clone());
+    let label = ui.label(crate::localization::text("Name"));
+    let field = ui.add(egui::TextEdit::singleline(&mut name).desired_width(180.0)).labelled_by(label.id);
+    if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && name != d.name {
+        run(app, "controls.rename", json!({"track": track.0, "knob": d.index, "name": name}));
+        ui.data_mut(|m| m.remove::<String>(id));
+    } else if field.has_focus() {
+        ui.data_mut(|m| m.insert_temp(id, name));
+    } else {
+        ui.data_mut(|m| m.remove::<String>(id));
+    }
+}
+
 /// What a knob drives: choose a parameter, add another, set each one's range and direction, or remove the knob.
 fn knob_menu(app: &mut SoundApp, ui: &mut Ui, track: &Track, d: &Dial) {
     let text = crate::localization::text;
@@ -315,6 +336,15 @@ fn knob_menu(app: &mut SoundApp, ui: &mut Ui, track: &Track, d: &Dial) {
     let assign = |app: &mut SoundApp, slot: Value, param: &str, replace: bool| {
         run(app, "controls.map", json!({"track": track.id.0, "knob": d.index, "slot": slot, "param": param, "replace": replace}));
     };
+    if let Some(x) = d.targets.iter().find(|x| x.available)
+        && ui.button(text("Open Plug-in Window")).clicked()
+    {
+        run(app, "window.plugin", json!({"track": track.id.0, "slot": x.slot}));
+        ui.close();
+    }
+    rename_row(app, ui, track.id, d);
+    super::hardware::items(app, ui, track.id, d.index);
+    ui.separator();
     ui.menu_button(text("Assign Parameter"), |ui| plugin_menu(ui, track, |slot, param| assign(app, slot, param, true)));
     ui.menu_button(text("Add Another Parameter"), |ui| plugin_menu(ui, track, |slot, param| assign(app, slot, param, false)));
     for (i, x) in d.targets.iter().enumerate() {

@@ -242,6 +242,8 @@ impl SoundApp {
             rendering: Default::default(),
             #[cfg(any(unix, windows))]
             media: Default::default(),
+            #[cfg(any(unix, windows))]
+            missing_audio: Default::default(),
             #[cfg(test)]
             _palette_lock: theme::lock_test_palette(),
             #[cfg(test)]
@@ -428,6 +430,8 @@ impl SoundApp {
             import::step(self, ctx);
             #[cfg(any(unix, windows))]
             crate::media_catalog::step(self, ctx);
+            #[cfg(any(unix, windows))]
+            crate::missing_audio::step(self);
             updates_ui::tick(self, ctx);
             crate::studio::loop_browser::tick(self, ctx);
         }
@@ -636,7 +640,15 @@ impl SoundApp {
         shortcuts::clipboard_keys(&ctx, &self.scripted_key_press_indices());
         crate::studio::solo::frame(self, &ctx);
         crate::studio::repeat::show(self, ui);
+        crate::studio::new_tracks::show(self, ui);
+        crate::studio::bounce::show(self, ui);
+        crate::studio::project::show(self, ui);
         crate::studio::stack_dialog::show(self, &ctx);
+        crate::studio::pointer::mark(self, &ctx);
+        crate::studio::hardware::poll(self, &ctx);
+        if let Some((track, slot)) = self.ui.studio.add_plugin.take() {
+            crate::plugin_slot::SlotPanel::open_for_here(self, &ctx, track, slot);
+        }
         crate::studio::auto_select::keys(self, &ctx);
         shortcuts::handle(self, &ctx);
         self.sample_drop_targets.clear();

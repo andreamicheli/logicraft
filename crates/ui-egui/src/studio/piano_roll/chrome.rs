@@ -24,7 +24,7 @@ fn run(app: &mut SoundApp, id: &str, params: serde_json::Value) {
 }
 
 /// An item of a local menu, with its key.
-fn item(ui: &mut Ui, enabled: bool, label: &'static str, key: &str) -> bool {
+pub(super) fn item(ui: &mut Ui, enabled: bool, label: &'static str, key: &str) -> bool {
     let clicked = ui.add_enabled(enabled, egui::Button::new(text(label)).shortcut_text(key)).clicked();
     if clicked {
         ui.close();
@@ -44,7 +44,7 @@ fn paste_tick(app: &SoundApp, clip: &Edited) -> i64 {
     (tick(app.position()) - tick(c.start)).max(0)
 }
 
-fn edit_menu(app: &mut SoundApp, ui: &mut Ui, clip: Option<&Edited>) {
+pub(super) fn edit_menu(app: &mut SoundApp, ui: &mut Ui, clip: Option<&Edited>) {
     let some = !app.midi.selected.is_empty() && clip.is_some();
     if item(ui, true, "Undo", &chord(ui, "⌘Z", "Ctrl+Z")) {
         run(app, "edit.undo", json!({}));
@@ -70,7 +70,7 @@ fn edit_menu(app: &mut SoundApp, ui: &mut Ui, clip: Option<&Edited>) {
         note_command(app, "midi.notes_duplicate", chosen.clone());
     }
     let any = regions::any_selected(app);
-    if item(ui, any, "Delete Notes", "⌫") {
+    if item(ui, any, "Delete Notes", &chord(ui, "⌫", "Backspace")) {
         super::delete_selected(app);
     }
     if item(ui, any, "Mute Notes On/Off", "M") {
@@ -85,7 +85,7 @@ fn edit_menu(app: &mut SoundApp, ui: &mut Ui, clip: Option<&Edited>) {
     }
 }
 
-fn functions_menu(app: &mut SoundApp, ui: &mut Ui, clip: Option<&Edited>) {
+pub(super) fn functions_menu(app: &mut SoundApp, ui: &mut Ui, clip: Option<&Edited>) {
     let Some(clip) = clip else { return };
     let any = !clip.notes.is_empty();
     let some = regions::any_selected(app);
@@ -96,13 +96,14 @@ fn functions_menu(app: &mut SoundApp, ui: &mut Ui, clip: Option<&Edited>) {
         super::scale_quantize(app);
     }
     ui.separator();
-    for (label, by, key) in [
-        ("Transpose Up a Semitone", 1, "⌥↑"),
-        ("Transpose Down a Semitone", -1, "⌥↓"),
-        ("Transpose Up an Octave", 12, "⇧⌥↑"),
-        ("Transpose Down an Octave", -12, "⇧⌥↓"),
+    // The arrows and the option mark are only in Apple's fonts, so other systems spell the keys out.
+    for (label, by, mac, other) in [
+        ("Transpose Up a Semitone", 1, "⌥↑", "Alt+Up"),
+        ("Transpose Down a Semitone", -1, "⌥↓", "Alt+Down"),
+        ("Transpose Up an Octave", 12, "⇧⌥↑", "Shift+Alt+Up"),
+        ("Transpose Down an Octave", -12, "⇧⌥↓", "Shift+Alt+Down"),
     ] {
-        if item(ui, some, label, key) {
+        if item(ui, some, label, &chord(ui, mac, other)) {
             transpose(app, by);
         }
     }

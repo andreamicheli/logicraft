@@ -2,6 +2,7 @@
 
 mod auto_pan;
 mod cleanq;
+mod electronic;
 mod fuzz;
 mod offline_meters;
 mod offline_normalize;

@@ -8,8 +8,10 @@ pub(crate) mod actions;
 pub(crate) mod arrange;
 pub(crate) mod audio_editor;
 pub(crate) mod auto_select;
-mod automation;
+pub(crate) mod automation;
+mod automation_fields;
 mod bottom;
+pub(crate) mod bounce;
 mod chord_track;
 pub(crate) mod clip_grid;
 pub(crate) mod commands;
@@ -19,6 +21,8 @@ pub(crate) mod cycle;
 pub(crate) mod drop_choice;
 mod editors;
 pub(crate) mod gestures;
+pub(crate) mod global;
+pub(crate) mod hardware;
 mod icons;
 mod inspector;
 pub mod keys;
@@ -29,19 +33,26 @@ pub(crate) mod loop_browser;
 pub(crate) mod menus;
 mod midifx_ui;
 mod mixer;
-mod multi;
+pub(crate) mod multi;
+pub(crate) mod new_tracks;
 mod piano_roll;
+pub(crate) mod plugin_bar;
+pub(crate) mod pointer;
+pub(crate) mod project;
 mod quick_controls;
 mod region_inspector;
 pub(crate) mod regions;
 pub(crate) mod repeat;
 mod right;
+mod setting_menu;
+pub(crate) mod slot_clicks;
 pub(crate) mod solo;
 pub(crate) mod stack_dialog;
 mod state;
 mod step_sequencer;
 pub(crate) mod tools;
 pub(crate) mod track_header;
+pub(crate) mod track_menu;
 pub(crate) use piano_roll::take_key as piano_roll_take_key;
 mod strip;
 pub(crate) mod takes;
@@ -51,6 +62,7 @@ mod transport_extras;
 pub(crate) mod typing;
 mod value;
 pub(crate) mod warp;
+pub(crate) mod wheel;
 pub(crate) use step_sequencer::has_keyboard as step_sequencer_has_keyboard;
 
 pub use clip_grid::GridState;
@@ -72,6 +84,14 @@ const CONTROL_BAR_H: f32 = 54.0;
 const TOOLBAR_H: f32 = 42.0;
 /// The tracks never get less than this, whatever the panes around them ask for.
 const ARRANGE_MIN: egui::Vec2 = vec2(420.0, 200.0);
+
+/// Record-enables the selected audio or instrument track, when there is exactly one. Whether it did.
+pub(crate) fn arm_selected(app: &mut crate::SoundApp) -> bool {
+    let session = app.engine.session();
+    let [id] = session.edit.selected_tracks[..] else { return false };
+    let records = session.track(id).is_some_and(|t| !t.inactive && (t.kind.is_midi() || t.kind == soundcraft_model::TrackKind::Audio));
+    records && app.run("mix.record_arm", serde_json::json!({"tracks": [id.0], "value": true})).is_ok()
+}
 
 /// Whether the main window draws the Studio layout.
 pub(crate) fn on(app: &SoundApp) -> bool {

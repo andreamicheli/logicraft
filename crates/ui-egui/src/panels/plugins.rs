@@ -127,6 +127,8 @@ pub(super) fn plugin_windows(app: &mut SoundApp, ctx: &egui::Context) {
                 collapsing.store(ctx);
             }
         }
+        // In the Studio layout, what is turned here is turned on the other selected strips' same plug-in too.
+        let unturned = crate::studio::on(app).then(|| app.engine.session_arc());
         let shown = window.show(ctx, |ui| {
             ui.horizontal(|ui| {
                 let mut kept = role == Role::Kept;
@@ -206,6 +208,9 @@ pub(super) fn plugin_windows(app: &mut SoundApp, ctx: &egui::Context) {
             });
             if !instrument && crate::sidechain_menu::row(app, ui, tid, slot, &ins) {
                 popups.push((ui.layer_id(), at));
+            }
+            if crate::studio::on(app) {
+                crate::studio::plugin_bar::show(app, ui, tid, &slot_value(slot), info, &ins);
             }
             if instrument && soundcraft_mix::is_third_party(&ins.plugin) {
                 // A hosted instrument keeps its sounds and settings in its own editor.
@@ -331,13 +336,19 @@ pub(super) fn plugin_windows(app: &mut SoundApp, ctx: &egui::Context) {
                             if p.choices.is_empty() {
                                 crate::widgets::say_value(&resp, || shown.clone());
                             }
-                            ui.label(egui::RichText::new(shown).font(mono(11.0)));
+                            // A built-in choice already reads in its list.
+                            if p.choices.is_empty() || instrument || !localize_params {
+                                ui.label(egui::RichText::new(shown).font(mono(11.0)));
+                            }
                         }
                         ui.end_row();
                     }
                 });
             });
         });
+        if let Some(before) = unturned {
+            crate::studio::multi::follow(app, &before, tid);
+        }
         super::escape::window(ctx, &shown, &mut open);
         // Focus moved only if the window's body was drawn; otherwise the next frame tries again.
         let body_drawn = shown.as_ref().is_some_and(|w| w.inner.is_some());

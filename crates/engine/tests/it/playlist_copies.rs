@@ -92,7 +92,11 @@ fn copied(e: &mut Engine, how: &str, start: i64, end: i64) -> (usize, i64) {
         }
         "duplicate" | "repeat" => {
             let tracks = [e.session().tracks[0].id];
-            e.execute(&format!("edit.{how}"), &json!({"tracks": tracks, "start": start, "end": end, "count": 2})).unwrap();
+            let mut params = json!({"tracks": tracks, "start": start, "end": end});
+            if how == "repeat" {
+                params["count"] = json!(2);
+            }
+            e.execute(&format!("edit.{how}"), &params).unwrap();
             // The first copy of Duplicate, the second of Repeat.
             (0, (end - start) * if how == "repeat" { 2 } else { 1 })
         }
@@ -168,7 +172,10 @@ fn what_stays_on_the_track_after_duplicate_and_repeat_sounds_as_before() {
                 (clips[0].fade_out.shape, clips[1].fade_in.shape) = (shape, shape);
                 let total = Range::new(0, 6000);
                 let before = soundcraft_mix::render_clips(e.session(), t, total).remove(0);
-                let params = json!({"tracks": [t], "start": start, "end": end, "count": 1});
+                let mut params = json!({"tracks": [t], "start": start, "end": end});
+                if how == "repeat" {
+                    params["count"] = json!(1);
+                }
                 e.execute(&format!("edit.{how}"), &params).unwrap();
                 let after = soundcraft_mix::render_clips(e.session(), t, total).remove(0);
                 // The selection itself, and what lies after the copy.

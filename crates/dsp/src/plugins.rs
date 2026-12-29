@@ -1,5 +1,6 @@
 //! The built-in plugins and their registry.
 
+pub mod auto_filter;
 pub mod auto_pan;
 pub mod cleanq;
 pub mod convolution;
@@ -29,6 +30,7 @@ pub(crate) static REGISTRY: &[&PluginInfo] = &[
     &dynamics::DEESS_INFO,
     &dynamics::MAX_INFO,
     &strip::STRIP_INFO,
+    &auto_filter::INFO,
     &reverb::ROOM_INFO,
     &reverb::PLATE_INFO,
     &convolution::INFO,
@@ -71,6 +73,7 @@ pub(crate) fn instantiate(id: &str) -> Option<Box<dyn Plugin>> {
         "plate_reverb" => Box::new(reverb::Reverb::plate()),
         "ir_reverb" => Box::new(convolution::ConvolutionReverb::new()),
         "mod_delay" => Box::new(modulation::ModDelay::new()),
+        "auto_filter" => Box::new(auto_filter::AutoFilter::new()),
         "auto_pan" => Box::new(auto_pan::AutoPan::new()),
         "chorus" => Box::new(modulation::ModFx::chorus()),
         "flanger" => Box::new(modulation::ModFx::flanger()),

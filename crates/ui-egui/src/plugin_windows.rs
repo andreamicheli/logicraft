@@ -323,11 +323,12 @@ impl SoundApp {
 /// shows it in the reusable window, or closes that window when it already shows this slot. A
 /// kept window comes to the front. `opener` is the slot's widget, which focus returns to.
 pub(crate) fn slot_click(app: &mut SoundApp, at: Slot, keep: bool, opener: egui::Id) {
-    let p = json!({"track": at.0.0, "slot": slot_value(at.1), "keep": keep});
+    let mut p = json!({"track": at.0.0, "slot": slot_value(at.1)});
     let r = if !keep && app.plugin_window_role(at) == Some(Role::Reusable) {
         app.run("window.plugin_close", p)
     } else {
         app.ui.plugin_window_focus.menu_slot = Some((at, opener));
+        p["keep"] = json!(keep);
         app.run("window.plugin", p)
     };
     if let Err(e) = r {

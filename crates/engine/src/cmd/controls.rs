@@ -7,7 +7,7 @@
 
 use super::extension::{self, Scope};
 use super::mix::{PluginSlot, lookup_param};
-use super::{CommandSpec, bad, has_selection, param_id, tracks_required};
+use super::{CommandSpec, always, bad, has_selection, param_id, str_param, tracks_required};
 use crate::{Engine, Result, cmd};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -58,15 +58,17 @@ struct Stored {
     knobs: Vec<Knob>,
 }
 
+mod midi;
+
 pub fn specs() -> Vec<CommandSpec> {
-    vec![
+    let mut all = vec![
         cmd!(
             query "controls.get",
             "Get Quick Controls",
             [],
             None,
-            "{track?, at?: samples (show what the track's automation plays there)} — {track, custom, knobs: [{index, name, group, value: 0..1 or null, text, available, targets: [{slot, plugin, param, name, min, max, invert, available}]}]}",
-            has_selection,
+            "{track? | plugin?: a plugin's id | patch?: its name, for the knobs either gets without placing it on a track, at?: samples (show what the track's automation plays there)} — {track, custom, knobs: [{index, name, group, value: 0..1 or null, text, available, targets: [{slot, plugin, param, name, min, max, invert, available}]}]}",
+            always,
             get
         ),
         cmd!(
@@ -105,7 +107,30 @@ pub fn specs() -> Vec<CommandSpec> {
             has_selection,
             reset
         ),
-    ]
+        cmd!(
+            "controls.rename",
+            "Rename Quick Control",
+            [],
+            None,
+            "{track?, knob: index, name} — an empty name shows the parameter's own",
+            has_selection,
+            rename
+        ),
+    ];
+    all.extend(midi::specs());
+    all
+}
+
+fn rename(e: &mut Engine, p: &Value) -> Result<Value> {
+    const CMD: &str = "controls.rename";
+    let t = track_of(e, CMD, p)?;
+    let (mut knobs, _) = knobs_of(e, t)?;
+    let index = knob_index(CMD, p, knobs.len())?;
+    let name = p.get("name").and_then(Value::as_str).ok_or_else(|| bad(CMD, "`name` required"))?;
+    let knob = knobs.get_mut(index).ok_or_else(|| bad(CMD, "no such knob"))?;
+    knob.name = name.trim().chars().take(64).collect();
+    store(e, t, knobs)?;
+    Ok(json!({"track": t, "knob": index}))
 }
 
 /// The hand-picked knobs of a built-in plugin: (group, parameter ids). An empty group means the
@@ -139,6 +164,7 @@ fn picked(plugin: &str) -> Option<&'static [(&'static str, &'static [&'static st
         "phaser" => &[("", &["rate", "depth", "feedback", "mix"])],
         "saturator" => &[("", &["drive", "tone", "mix"])],
         "lofi" => &[("", &["bits", "sample_rate", "mix"])],
+        "auto_filter" => &[("", &["cutoff", "resonance", "env_amount", "lfo_amount", "mix"])],
         "pitch_shifter" => &[("", &["semitones", "mix"])],
         "gain" | "trim" => &[("", &["gain"])],
         _ => return None,
@@ -289,7 +315,19 @@ fn describe(t: &Track, index: usize, knob: &Knob, at: Option<i64>) -> Value {
 }
 
 fn get(e: &mut Engine, p: &Value) -> Result<Value> {
-    let t = track_of(e, "controls.get", p)?;
+    const CMD: &str = "controls.get";
+    let alone = match (str_param(p, "plugin"), str_param(p, "patch")) {
+        (Some(plugin), None) => Some(super::patch::try_plugin(CMD, plugin)?),
+        (None, Some(name)) => Some(super::patch::try_patch(e, CMD, name)?.0),
+        (Some(_), Some(_)) => return Err(bad(CMD, "give a `plugin` or a `patch`, not both")),
+        _ => None,
+    };
+    if let Some((mut e, track)) = alone {
+        let mut knobs = get(&mut e, &json!({"track": track}))?;
+        knobs["track"] = Value::Null;
+        return Ok(knobs);
+    }
+    let t = track_of(e, CMD, p)?;
     let (knobs, custom) = knobs_of(e, t)?;
     let track = e.session().track(t).ok_or_else(|| bad("controls.get", "no track"))?;
     let knobs: Vec<Value> = knobs.iter().enumerate().map(|(i, k)| describe(track, i, k, p.get("at").and_then(Value::as_i64))).collect();
@@ -388,6 +426,7 @@ fn unmap(e: &mut Engine, p: &Value) -> Result<Value> {
     let index = knob_index(CMD, p, knobs.len())?;
     if p.get("slot").is_none() && p.get("param").is_none() {
         knobs.remove(index);
+        midi::knob_removed(e, t, index)?;
     } else {
         let slot = match p.get("slot") {
             Some(Value::String(s)) if s.eq_ignore_ascii_case("instrument") => None,

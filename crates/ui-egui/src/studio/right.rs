@@ -110,7 +110,12 @@ fn notes(app: &mut SoundApp, ui: &mut Ui, area: Rect) {
     };
     body.label(egui::RichText::new(crate::localized_format!("Notes on {track}", track = name)).font(crate::theme::bold(12.0)));
     let mut now = before.clone();
-    let field = egui::TextEdit::multiline(&mut now).id_salt(("studio_notes", id.0)).char_limit(4096).desired_width(f32::INFINITY).desired_rows(14);
+    let field = egui::TextEdit::multiline(&mut now)
+        .id_salt(("studio_notes", id.0))
+        .char_limit(4096)
+        .desired_width(f32::INFINITY)
+        .desired_rows(14)
+        .hint_text(text("Anything to remember about this track"));
     let resp = crate::widgets::named_text_field(body.add(field), text("Track notes"));
     let step = "studio_notes";
     if resp.changed() && now != before {

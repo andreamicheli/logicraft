@@ -2218,7 +2218,8 @@ fn a_copy_and_an_export_say_when_an_imports_original_is_gone() {
     let tracks: Vec<u64> = e.session().tracks.iter().map(|t| t.id.0).collect();
     for (command, name) in [("session.save_copy", "Copy"), ("file.export_selected_tracks_as_session", "Export"), ("session.save", "Song")] {
         let path = dir.join(name).join("Song.scraft").to_string_lossy().into_owned();
-        let saved = e.execute(command, &json!({"path": path, "tracks": tracks})).unwrap();
+        let params = if command.starts_with("file.") { json!({"path": path, "tracks": tracks}) } else { json!({"path": path}) };
+        let saved = e.execute(command, &params).unwrap();
         let why = saved["warning"].as_str().unwrap_or_default();
         assert_eq!(why.matches("long.wav").count(), 1, "{command}: {saved}");
         assert_eq!(files_in(&dir.join(name).join("Audio Files")), 1, "{command}: the short take is copied");
@@ -2244,7 +2245,8 @@ fn a_save_names_every_lost_import() {
     for (command, folder) in [("file.export_selected_tracks_as_session", "Export"), ("session.save", "Song")] {
         let tracks: Vec<u64> = e.session().tracks.iter().map(|t| t.id.0).collect();
         let path = dir.join(folder).join("Song.scraft").to_string_lossy().into_owned();
-        let saved = e.execute(command, &json!({"path": path, "tracks": tracks})).unwrap();
+        let params = if command.starts_with("file.") { json!({"path": path, "tracks": tracks}) } else { json!({"path": path}) };
+        let saved = e.execute(command, &params).unwrap();
         let why = saved["warning"].as_str().unwrap_or_default();
         let missing: Vec<_> = names.iter().filter(|n| !why.contains(n.as_str())).collect();
         assert!(missing.is_empty(), "{command} says nothing of {missing:?}");

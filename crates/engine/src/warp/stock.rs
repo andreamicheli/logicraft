@@ -3,6 +3,7 @@
 
 use super::render::{Job, detect};
 use crate::cmd::Change;
+use crate::io::{RenderPlace, Rendered};
 use craft_audio::AudioBuffer;
 use soundcraft_dsp::watch;
 use soundcraft_model::SourceAudio;
@@ -18,12 +19,15 @@ pub(crate) enum Task {
         sensitivity: f32,
     },
     Render(Job),
-    /// `file.process`.
+    /// `file.process`, and writing the file when it is long.
     Change {
         audio: Arc<SourceAudio>,
         rate: SampleRate,
         change: Change,
+        place: Option<RenderPlace>,
     },
+    /// A whole command.
+    Whole(Box<crate::whole::Whole>),
 }
 
 impl PartialEq for Task {
@@ -33,7 +37,10 @@ impl PartialEq for Task {
                 Arc::ptr_eq(a, b) && r == q && s == t
             }
             (Task::Render(a), Task::Render(b)) => a == b,
-            (Task::Change { audio: a, rate: r, change: c }, Task::Change { audio: b, rate: q, change: d }) => Arc::ptr_eq(a, b) && r == q && c == d,
+            (Task::Change { audio: a, rate: r, change: c, place: p }, Task::Change { audio: b, rate: q, change: d, place: o }) => {
+                Arc::ptr_eq(a, b) && r == q && c == d && p == o
+            }
+            (Task::Whole(a), Task::Whole(b)) => a == b,
             _ => false,
         }
     }
@@ -42,6 +49,8 @@ impl PartialEq for Task {
 pub(crate) enum Made {
     Transients(Vec<usize>),
     Audio(AudioBuffer),
+    Stored(Rendered),
+    Whole(Box<crate::whole::Done>),
 }
 
 impl Task {
@@ -50,7 +59,8 @@ impl Task {
         let made = match self {
             Task::Transients { audio, rate, sensitivity } => detect(audio, *rate, *sensitivity).map(Made::Transients)?,
             Task::Render(job) => Made::Audio(job.run()?),
-            Task::Change { audio, rate, change } => Made::Audio(change.make(audio, *rate)?),
+            Task::Change { audio, rate, change, place } => Made::Stored(Rendered::store(place.as_ref(), change.make(audio, *rate)?)),
+            Task::Whole(whole) => Made::Whole(Box::new(whole.run())),
         };
         if watch::stopped() { Err("it was stopped".into()) } else { Ok(made) }
     }

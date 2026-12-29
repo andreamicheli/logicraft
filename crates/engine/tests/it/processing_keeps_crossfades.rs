@@ -57,7 +57,7 @@ fn run(e: &mut Engine, cmd: &str, clip: ClipId, mut params: Value) {
 #[test]
 fn processing_either_clip_of_a_crossfade_keeps_the_crossfade() {
     let unchanged = vec![(0, 1200, 0, 200), (1000, 3000, 200, 0)];
-    for (cmd, params) in [("audiosuite.process", json!({"plugin": "reverse"})), ("audiosuite.process", json!({"plugin": "invert"}))] {
+    for (cmd, params) in [("audiosuite.process", json!({"process": "reverse"})), ("audiosuite.process", json!({"process": "invert"}))] {
         for later in [false, true] {
             let (mut e, t, a, b) = crossfade();
             run(&mut e, cmd, if later { b } else { a }, params.clone());
@@ -112,7 +112,7 @@ fn a_clip_inside_or_around_the_processed_clip_is_still_overwritten() {
     // edges (900..3200). What replaces B still overwrites them where it lands.
     let cases = [
         ((1500, 500), "edit.tce_to_timeline", json!({"start": 900, "end": 3100})),
-        ((900, 2300), "audiosuite.process", json!({"plugin": "reverse"})),
+        ((900, 2300), "audiosuite.process", json!({"process": "reverse"})),
     ];
     for ((start, len), cmd, params) in cases {
         let (mut e, t, _, b) = crossfade();

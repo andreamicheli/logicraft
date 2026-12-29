@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use soundcraft_engine::catalog;
 use soundcraft_engine::cmd::INSERT_SECTIONS;
 use soundcraft_model::{Session, TrackId};
+use std::sync::LazyLock;
 
 pub mod dynamic;
 
@@ -32,6 +33,13 @@ pub const UI_COMMANDS: &[(&str, &str, &str, Option<&str>)] = &[
     ("studio.cycle", "Cycle Range", "", None),
     ("studio.cycle_selection", "Set the Cycle to the Selection", "", None),
     ("studio.tool", "Studio Tool", "", None),
+    ("studio.new_from_template", "New from Template...", "", None),
+    ("studio.backups", "Backups...", "", None),
+    ("studio.bounce_in_place", "Bounce in Place...", "", None),
+    ("studio.export_loop", "Export as Loop...", "", None),
+    ("studio.new_tracks_dialog", "New Tracks...", "", None),
+    ("studio.global_row", "Show or Size a Global Track", "", None),
+    ("studio.new_marker", "New Marker at Playhead", "", None),
     ("studio.zoom_focused_track", "Zoom Focused Track", "", None),
     ("studio.repeat_dialog", "Repeat Multiple...", "", None),
     ("studio.tool_menu", "Studio Tool Menu", "", None),
@@ -46,6 +54,7 @@ pub const UI_COMMANDS: &[(&str, &str, &str, Option<&str>)] = &[
     ("studio.control_bar", "Customize Control Bar", "", None),
     ("studio.new_stack", "New Track Stack...", "", None),
     ("studio.solos", "Clear or Restore Solos", "", None),
+    ("studio.add_plugin", "Search and Add Plug-in...", "", None),
     ("studio.track_zoom", "Height of Every Track", "", None),
     ("studio.editor", "Open a Studio Editor", "", None),
     ("studio.cycle_move", "Move the Cycle by Its Length", "", None),
@@ -150,6 +159,8 @@ pub const UI_COMMANDS: &[(&str, &str, &str, Option<&str>)] = &[
     ("render.cancel", "Cancel Rendering", "", None),
     ("window.session_info", "Session Info", "", None),
     ("window.audio_health", "Session Audio Health", "", None),
+    #[cfg(any(unix, windows))]
+    ("window.missing_audio", "Missing Audio...", "", None),
     ("window.about", "About SoundCraft", "", None),
     ("window.close", "Close Window", "Window > Close Window", Some("Cmd+W")),
     ("window.hide_floating", "Hide All Floating Windows", "Window > Hide All Floating Windows", Some("Cmd+Ctrl+W")),
@@ -394,8 +405,11 @@ fn display_menu_label(path: &str, fallback: &str) -> String {
 }
 
 /// The menus of the layout that is up.
-pub fn tree_of(app: &SoundApp) -> Vec<MenuNode> {
-    if crate::studio::on(app) { crate::studio::menus::tree(tree()) } else { tree() }
+pub fn tree_of(app: &SoundApp) -> &'static [MenuNode] {
+    // They are the same in every frame, and slow to make out of the catalog.
+    static CLASSIC: LazyLock<Vec<MenuNode>> = LazyLock::new(tree);
+    static STUDIO: LazyLock<Vec<MenuNode>> = LazyLock::new(|| crate::studio::menus::tree(tree()));
+    if crate::studio::on(app) { &STUDIO } else { &CLASSIC }
 }
 
 pub fn tree() -> Vec<MenuNode> {
@@ -524,6 +538,10 @@ pub fn menu_bar(app: &mut SoundApp, ui: &mut egui::Ui) {
                         }
                         if ui.button(crate::localization::text("Session Audio Health")).clicked() {
                             let _ = app.run("window.audio_health", json!({"value": true}));
+                        }
+                        #[cfg(any(unix, windows))]
+                        if ui.button(crate::localization::text("Missing Audio...")).clicked() {
+                            let _ = app.run("window.missing_audio", json!({"value": true}));
                         }
                         ui.separator();
                         if ui.button(crate::localization::text("Quit")).clicked() {
@@ -1381,6 +1399,8 @@ pub fn run_ui_command(app: &mut SoundApp, id: &str, p: &Value) -> Option<Result<
             app.audio_health_report = None;
             toggle(&mut app.ui.show_audio_health)
         }
+        #[cfg(any(unix, windows))]
+        "window.missing_audio" => toggle(&mut app.missing_audio.open),
         "window.about" => toggle(&mut app.ui.show_about),
         "window.midi_editor" => toggle(&mut app.ui.show_midi_editor),
         "window.midi_front" => {
@@ -1499,6 +1519,10 @@ pub fn run_ui_command(app: &mut SoundApp, id: &str, p: &Value) -> Option<Result<
             app.ui.show_plugin_slot = false;
             app.ui.show_session_info = false;
             app.ui.show_audio_health = false;
+            #[cfg(any(unix, windows))]
+            {
+                app.missing_audio.open = false;
+            }
             app.ui.show_preferences = false;
             crate::preferences::discard_drafts(app);
             app.ui.show_automation = false;

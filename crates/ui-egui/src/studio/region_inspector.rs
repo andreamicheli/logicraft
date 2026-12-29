@@ -354,10 +354,7 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, s: &Session) {
             });
             let back = common(audio.iter().map(|c| soundcraft_engine::cmd::reverse::reversed(c)));
             field(ui, text("Reverse"), |ui| {
-                let mut on = back == Some(true);
-                let resp = ui.add(egui::Checkbox::without_text(&mut on).indeterminate(back.is_none()));
-                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, text("Reverse")));
-                if resp.clicked()
+                if let Some(on) = value::tri_check(ui, egui::Id::unique("region_reverse"), text("Reverse"), "", back)
                     && let Err(e) = app.run("clip.reverse", json!({"clips": ids, "on": on}))
                 {
                     app.ui.say(e);

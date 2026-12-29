@@ -9,7 +9,7 @@ pub fn ask_to_save(app: &mut SoundApp, id: &str, params: &Value) -> bool {
 /// [`ask_to_save`], also asking about a session without unsaved changes when a plugin holds an
 /// edit the session couldn't take (`unread`).
 pub(crate) fn ask_before_replacing(app: &mut SoundApp, id: &str, params: &Value, unread: bool) -> bool {
-    if !matches!(id, "session.new" | "session.open" | "session.close" | "session.revert" | "app.quit" | OPEN_PENDING)
+    if !matches!(id, "session.new" | "session.open" | "session.close" | "session.revert" | "project.new" | "app.quit" | OPEN_PENDING)
         || soundcraft_engine::find_command(id).is_some_and(|c| (c.enabled)(&app.engine).is_err())
     {
         return false;

@@ -60,27 +60,23 @@ pub(super) fn new_cell(app: &mut SoundApp, track: &Track, scene: u64, kind: &str
 
 /// Cut, Copy, Paste and Clear on a place.
 pub(super) fn edit(app: &mut SoundApp, id: &str, track: TrackId, scene: u64, here: Option<ClipId>) {
+    let place = json!({"track": track.0, "scene": scene});
     if id == "edit.paste" {
-        if let Some(from) = app.ui.studio.grid.copied {
-            let copy = !app.ui.studio.grid.cut;
-            if run(app, "grid.cell_move", json!({"cell": from.0, "track": track.0, "scene": scene, "copy": copy})).is_some() {
-                app.ui.studio.grid.cut = false;
-            }
-        }
+        run(app, "grid.paste", place);
         return;
     }
     let Some(cell) = here else { return };
     match id {
         "edit.copy" => {
-            (app.ui.studio.grid.copied, app.ui.studio.grid.cut) = (Some(cell), false);
-            app.ui.say(text("Cell copied").to_owned());
+            if run(app, "grid.copy", place).is_some() {
+                app.ui.say(text("Cell copied").to_owned());
+            }
         }
         "edit.cut" => {
-            (app.ui.studio.grid.copied, app.ui.studio.grid.cut) = (Some(cell), true);
-            app.ui.say(text("Paste moves the cell to its new place").to_owned());
+            run(app, "grid.cut", place);
         }
         _ => {
-            run(app, "grid.cell_clear", json!({"cell": cell.0}));
+            run(app, "grid.cell_clear", json!({"cells": super::cell::chosen(app, cell)}));
         }
     }
 }
@@ -113,8 +109,8 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, here: &Here<'_>, found: Opti
 }
 
 fn paste(app: &mut SoundApp, ui: &mut Ui, here: &Here<'_>) {
-    let from = app.ui.studio.grid.copied.and_then(|c| here.s.find_clip(c));
-    let fits = from.is_some_and(|(_, c)| refusal(here.s, c, here.track.id).is_none());
+    let from = app.engine.clipboard.tracks.iter().flatten().next();
+    let fits = from.is_some_and(|c| refusal(here.s, c, here.track.id).is_none());
     if ui.add_enabled(fits, egui::Button::new(text("Paste"))).clicked() {
         edit(app, "edit.paste", here.track.id, here.scene, None);
         ui.close();

@@ -21,7 +21,7 @@ fn paint(samples_per_px: f64, f: impl Fn(&egui::Painter, &Session, Rect)) -> Vec
 
 fn draw(samples: Vec<f32>, samples_per_px: f64) -> Vec<Shape> {
     let clip = Clip::audio(ClipId(1), "c", SourceId(1), 0, 0, samples.len() as i64);
-    let audio = SourceAudio::new(AudioBuffer { sample_rate: 48_000, channels: vec![samples] });
+    let audio = std::sync::Arc::new(SourceAudio::new(AudioBuffer { sample_rate: 48_000, channels: vec![samples] }));
     paint(samples_per_px, |p, s, band| waveform::draw(waveform::Canvas { painter: p, s, tl: band }, &clip, &audio, 1, band, WAVE))
 }
 
@@ -140,7 +140,7 @@ fn write_wav(path: &std::path::Path, frames: usize) -> Vec<Vec<f32>> {
 }
 
 /// What one pass draws of `clip`, which plays `audio`, over a 400×100 band scrolled to `scroll`.
-fn frame(ctx: &egui::Context, audio: &SourceAudio, clip: &Clip, (zoom, scroll, flag): (f64, i64, Option<&str>)) -> Vec<Shape> {
+fn frame(ctx: &egui::Context, audio: &std::sync::Arc<SourceAudio>, clip: &Clip, (zoom, scroll, flag): (f64, i64, Option<&str>)) -> Vec<Shape> {
     let mut s = Session::new("t", SampleRate::HZ_48000);
     s.edit.zoom.samples_per_px = zoom;
     s.edit.zoom.scroll = scroll;
@@ -161,7 +161,7 @@ fn frame(ctx: &egui::Context, audio: &SourceAudio, clip: &Clip, (zoom, scroll, f
 /// the caller to find wrong.
 fn drawn_until(
     ctx: &egui::Context,
-    audio: &SourceAudio,
+    audio: &std::sync::Arc<SourceAudio>,
     clip: &Clip,
     view: (f64, i64, Option<&str>),
     done: impl Fn(&[Shape]) -> bool,
@@ -217,7 +217,7 @@ fn a_take_played_from_disk_draws_like_one_in_memory_when_zoomed_in() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("take.wav");
     let frames = 400_000;
-    let memory = SourceAudio::new(AudioBuffer { sample_rate: 48_000, channels: write_wav(&path, frames) });
+    let memory = std::sync::Arc::new(SourceAudio::new(AudioBuffer { sample_rate: 48_000, channels: write_wav(&path, frames) }));
     let disk = soundcraft_mix::open_streamed(&path, 48_000, 0).unwrap().expect("a WAV plays from disk");
     let clip = Clip::audio(ClipId(1), "c", SourceId(1), 0, 0, frames as i64);
     let ctx = egui::Context::default();
@@ -244,7 +244,7 @@ fn a_take_played_from_disk_keeps_its_shape_at_middle_zooms() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("take.wav");
     let frames = 400_000;
-    let memory = SourceAudio::new(AudioBuffer { sample_rate: 48_000, channels: write_wav(&path, frames) });
+    let memory = std::sync::Arc::new(SourceAudio::new(AudioBuffer { sample_rate: 48_000, channels: write_wav(&path, frames) }));
     let disk = soundcraft_mix::open_streamed(&path, 48_000, 0).unwrap().expect("a WAV plays from disk");
     let clip = Clip::audio(ClipId(1), "c", SourceId(1), 0, 0, frames as i64);
     let ctx = egui::Context::default();
@@ -282,7 +282,10 @@ fn a_stretched_clip_draws_what_it_plays() {
         let source = soundcraft_engine::io::add_source(&mut s, "take", audio.clone(), None, soundcraft_model::FileFormat::Wav);
         let clip = Clip { stretch, ..Clip::audio(ClipId(90), "c", source, 41_000, start, length) };
         s.track_mut(track).unwrap().playlist_mut().unwrap().clips.push(clip.clone());
-        let heard = SourceAudio::new(AudioBuffer { sample_rate: 48_000, channels: soundcraft_mix::render_clips(&s, track, clip.range()) });
+        let heard = std::sync::Arc::new(SourceAudio::new(AudioBuffer {
+            sample_rate: 48_000,
+            channels: soundcraft_mix::render_clips(&s, track, clip.range()),
+        }));
         let played = Clip::audio(ClipId(91), "c", source, 0, start, length);
         for (zoom, flag) in [(0.25, None), (1.5, None), (8.0, None), (8.0, Some("waveform.power")), (40.0, Some("waveform.rectified"))] {
             for scroll in [start, 90_000, 170_000] {

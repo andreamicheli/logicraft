@@ -1,6 +1,6 @@
 //! Delay and modulation effects: Mod Delay, Chorus, Flanger, Phaser, Ring Modulator.
 
-use crate::params::{Params, choice, lin, log, param_plumbing};
+use crate::params::{Params, choice, lin, log, param_plumbing, toggle};
 use crate::util::{DelayLine, Lfo, Rng, Smoother, Switch, flush, frames_in, ms_to_samples, sane_channels, sane_sr, time_coef};
 use crate::{Category, ParamInfo, Plugin, PluginInfo, Unit};
 
@@ -16,13 +16,15 @@ fn channel_phase(phase: f32, c: usize, spread: f32) -> f32 {
 const MAX_DELAY_MS: f32 = 2000.0;
 const MOD_DELAY_DEPTH_MS: f32 = 5.0;
 
-static DELAY_PARAMS: [ParamInfo; 6] = [
+static DELAY_PARAMS: [ParamInfo; 8] = [
     log("time", "Time", 1.0, MAX_DELAY_MS, 250.0, Unit::Ms),
     lin("feedback", "Feedback", -99.0, 99.0, 30.0, Unit::Percent),
     lin("mix", "Mix", 0.0, 100.0, 30.0, Unit::Percent),
     log("mod_rate", "Mod Rate", 0.01, 10.0, 0.5, Unit::Hz),
     lin("mod_depth", "Mod Depth", 0.0, 100.0, 0.0, Unit::Percent),
     log("lpf", "LPF", 500.0, 20000.0, 12000.0, Unit::Hz),
+    toggle("pingpong", "Ping-Pong", false),
+    lin("duck", "Duck", 0.0, 100.0, 0.0, Unit::Percent),
 ];
 
 pub static DELAY_INFO: PluginInfo = PluginInfo {
@@ -35,7 +37,16 @@ pub static DELAY_INFO: PluginInfo = PluginInfo {
     audiosuite: true,
 };
 
-/// Feedback delay with modulation and a low-pass in the feedback path.
+/// The sum of the first two channels at frame `n`.
+fn stereo_sum(io: &[Vec<f32>], n: usize) -> f32 {
+    io.iter().take(2).filter_map(|c| c.get(n)).filter(|x| x.is_finite()).sum()
+}
+
+/// The level of the input, in linear gain, at which ducking is fully in (-18 dBFS).
+const DUCK_FULL: f32 = 0.125;
+
+/// Feedback delay with modulation and a low-pass in the feedback path. In stereo it can bounce the repeats from side to
+/// side, and it can step them back while the input plays.
 pub struct ModDelay {
     p: Params,
     sr: f32,
@@ -46,6 +57,9 @@ pub struct ModDelay {
     fb: Smoother,
     mix: Smoother,
     depth: Smoother,
+    duck: Smoother,
+    /// The input's level, followed for ducking.
+    env: f32,
     lp_coef: f32,
 }
 
@@ -67,6 +81,8 @@ impl ModDelay {
             fb: Smoother::new(0.0),
             mix: Smoother::new(0.0),
             depth: Smoother::new(0.0),
+            duck: Smoother::new(0.0),
+            env: 0.0,
             lp_coef: 0.0,
         };
         d.update();
@@ -78,6 +94,7 @@ impl ModDelay {
         self.fb.set(self.p.v(1) / 100.0);
         self.mix.set(self.p.v(2) / 100.0);
         self.depth.set(self.p.v(4) / 100.0 * MOD_DELAY_DEPTH_MS);
+        self.duck.set(self.p.v(7) / 100.0);
         self.lp_coef = (-std::f32::consts::TAU * self.p.v(5) / self.sr).exp();
     }
 }
@@ -97,7 +114,7 @@ impl Plugin for ModDelay {
             .collect();
         self.lp = vec![0.0; self.lines.len()];
         self.time.set_time(120.0, self.sr);
-        for s in [&mut self.fb, &mut self.mix, &mut self.depth] {
+        for s in [&mut self.fb, &mut self.mix, &mut self.depth, &mut self.duck] {
             s.set_time(20.0, self.sr);
         }
         self.update();
@@ -108,7 +125,8 @@ impl Plugin for ModDelay {
         self.lines.iter_mut().for_each(DelayLine::clear);
         self.lp.iter_mut().for_each(|v| *v = 0.0);
         self.lfo.reset();
-        for s in [&mut self.time, &mut self.fb, &mut self.mix, &mut self.depth] {
+        self.env = 0.0;
+        for s in [&mut self.time, &mut self.fb, &mut self.mix, &mut self.depth, &mut self.duck] {
             s.snap();
         }
     }
@@ -118,22 +136,40 @@ impl Plugin for ModDelay {
         let frames = frames_in(io, frames, ch);
         let inc = self.p.v(3) / self.sr;
         let a = self.lp_coef;
+        let pingpong = self.p.on(6) && ch >= 2;
+        let (attack, release) = (time_coef(5.0, self.sr), time_coef(250.0, self.sr));
         for n in 0..frames {
             let phase = self.lfo.tick(inc);
             let t = self.time.next();
             let fb = self.fb.next();
             let m = self.mix.next();
             let depth = self.depth.next();
+            let level = io.iter().take(ch).filter_map(|c| c.get(n)).fold(0.0f32, |a, x| if x.is_finite() { a.max(x.abs()) } else { a });
+            self.env = flush(level + (self.env - level) * if level > self.env { attack } else { release });
+            let wet = 1.0 - self.duck.next() * (self.env / DUCK_FULL).min(1.0);
+            // Read every line before writing any: in ping-pong each is fed by the other.
+            let mut out = [0.0f32; 2];
+            for (c, (line, lp)) in self.lines.iter_mut().zip(self.lp.iter_mut()).take(ch).enumerate() {
+                let modv = depth * 0.5 * (1.0 + Lfo::sin_at(channel_phase(phase, c, 0.25)));
+                let y = line.read_cubic(ms_to_samples(t + modv, self.sr));
+                *lp = flush(y + (*lp - y) * a);
+                if let Some(o) = out.get_mut(c) {
+                    *o = *lp;
+                }
+            }
+            // The first side takes the whole input, and the repeats cross over.
+            let mono = 0.5 * stereo_sum(io, n);
             for c in 0..ch {
-                let (Some(buf), Some(line), Some(lp)) = (io.get_mut(c), self.lines.get_mut(c), self.lp.get_mut(c)) else { continue };
+                let (Some(buf), Some(line), Some(lp)) = (io.get_mut(c), self.lines.get_mut(c), self.lp.get(c)) else { continue };
                 let Some(x) = buf.get_mut(n) else { continue };
                 let dry = if x.is_finite() { *x } else { 0.0 };
-                let modv = depth * 0.5 * (1.0 + Lfo::sin_at(channel_phase(phase, c, 0.25)));
-                let d = ms_to_samples(t + modv, self.sr);
-                let y = line.read_cubic(d);
-                *lp = flush(y + (*lp - y) * a);
-                line.push(flush(dry + fb * *lp));
-                *x = dry * (1.0 - m) + *lp * m;
+                let [first, second] = out;
+                line.push(flush(match (pingpong, c) {
+                    (true, 0) => mono + fb * second,
+                    (true, 1) => fb * first,
+                    _ => dry + fb * *lp,
+                }));
+                *x = dry * (1.0 - m) + *lp * m * wet;
             }
         }
     }

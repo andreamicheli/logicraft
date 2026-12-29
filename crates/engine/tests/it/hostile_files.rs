@@ -127,6 +127,7 @@ fn keys_engine() -> Engine {
 fn read_audio(e: &mut Engine, command: &str, path: &Path) -> Result<Value, EngineError> {
     match command {
         "file.import_audio" => e.execute(command, &json!({"path": path})),
+        "mix.sampler_load" => e.execute(command, &json!({"path": path, "track": "Keys"})),
         _ => e.execute(command, &json!({"path": path, "track": "Keys", "slot": "a"})),
     }
 }

@@ -6,7 +6,7 @@ use super::{Pos2, Rect, Samples, Sense, SoundApp, Tokens, Track, TrackId, Ui, js
 /// The tracks the Edit window shows, each with its top in the content and the gutter below it,
 /// and the content's height: the layout the next frame will draw, worked out from the session
 /// rather than from the rows the last frame drew.
-fn content_rows(e: &soundcraft_engine::Engine) -> (Vec<(&Track, f32, f32)>, f32) {
+pub(crate) fn content_rows(e: &soundcraft_engine::Engine) -> (Vec<(&Track, f32, f32)>, f32) {
     let s = e.session();
     let shown: Vec<&Track> = s.tracks.iter().filter(|t| in_edit_window(s, t)).collect();
     let (above, below) = gutters(s, &shown);
@@ -216,6 +216,15 @@ pub(super) fn scroll_and_zoom(app: &mut SoundApp, ui: &Ui, area: Rect, tl: Rect)
     // The view stands still in the frame of a press, so what was seen under the pointer is what gets pressed.
     let still = ui.input(|i| i.pointer.any_pressed());
     let Some(p) = pointer.filter(|_| !still && tl.is_positive() && ui.rect_contains_pointer(area)) else { return };
+    let (zoom, delta) = if crate::studio::on(app) && !crate::studio::clip_grid::has_wheel(app, p) {
+        let wheel = crate::studio::wheel::take(ui);
+        if wheel.zoom.y != 1.0 {
+            crate::studio::wheel::zoom_tracks(app, ui, tl, p.y.clamp(tl.min.y, tl.max.y) - tl.min.y, wheel.zoom.y);
+        }
+        (wheel.zoom.x, wheel.scroll)
+    } else {
+        (zoom, delta)
+    };
     if zoom != 1.0 {
         let _ = app.engine.execute("view.zoom_by", &json!({"factor": zoom, "x": p.x.clamp(tl.min.x, tl.max.x) - tl.min.x}));
     }

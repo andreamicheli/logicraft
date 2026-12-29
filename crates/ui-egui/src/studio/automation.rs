@@ -1,14 +1,15 @@
 //! Automation in the tracks area: what the pointer grabs on a track's line and what a drag makes of it. A drag ends in
-//! one `arrange.automation`; clicks set or remove one point.
+//! one `arrange.automation`; a click on the line adds a point, a double-click on a point removes it.
 
 use super::tools::ArrangeTool;
 use crate::SoundApp;
 use crate::edit_window::{auto_value, auto_y, automation_id, lane_range, sample_at, snap_to, value_at, x_of};
 use crate::theme::Tokens;
-use egui::{Pos2, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Modifiers, Pos2, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
 use serde_json::{Value, json};
 use soundcraft_model::{AutoParam, AutomationPoint, Session, Track, TrackId};
 use soundcraft_time::{MAX_POSITION, Range, Samples};
+use std::collections::BTreeSet;
 
 /// How near the pointer has to be to a point or the line, in points.
 const REACH: f32 = 6.0;
@@ -29,7 +30,7 @@ pub(super) enum Grab {
 
 /// Where one parameter's line is drawn.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct Line {
+pub(crate) struct Line {
     pub track: TrackId,
     pub param: AutoParam,
 }
@@ -75,11 +76,17 @@ pub(super) enum Edit {
     Band {
         kept: Vec<Samples>,
     },
-    /// The picked points move together; `grabbed` is the one under the pointer.
+    /// The picked points move together, to the times `to`; `grabbed` is the one under the pointer.
     Picked {
         from: Vec<Samples>,
+        to: Vec<Samples>,
         grabbed: Samples,
         slid: bool,
+    },
+    /// The Eraser crossing points; `last` is where the pointer was.
+    Erase {
+        marked: BTreeSet<Samples>,
+        last: Pos2,
     },
 }
 
@@ -129,11 +136,19 @@ impl Edit {
         let ends = (next.checked_sub(1).and_then(|i| points.get(i)), points.get(next));
         match self {
             Edit::Band { .. } => None,
-            Edit::Picked { from, grabbed, slid } => {
+            Edit::Erase { marked, .. } => {
+                let (start, end) = (*marked.first()?, *marked.last()?);
+                let stay = points.iter().filter(|q| (start..=end).contains(&q.at) && !marked.contains(&q.at));
+                Some(Change { start, end, points: stay.map(|q| (q.at, q.value)).collect() })
+            }
+            Edit::Picked { from, to: landed, grabbed, slid } => {
                 *slid |= (pull.p.x - pull.origin.x).abs() >= 3.0;
                 let to = grabbed.saturating_add(pull.at.saturating_sub(pull.pressed));
                 let dt = if *slid { snap_to(s, to, pull.fine).saturating_sub(*grabbed) } else { 0 };
-                super::auto_select::moved(track, line, from, dt, by).map(|(change, _)| change)
+                super::auto_select::moved(track, line, from, dt, by).map(|(change, now)| {
+                    *landed = now;
+                    change
+                })
             }
             Edit::Point { from, value, slid } => {
                 let i = points.iter().position(|q| q.at == *from)?;
@@ -184,8 +199,12 @@ impl Edit {
 }
 
 /// The drag a press on `grab` starts with `tool`; `None` where it does nothing.
-pub(super) fn begin(s: &Session, line: &Line, grab: &Grab, tool: ArrangeTool) -> Option<Edit> {
+pub(super) fn begin(s: &Session, line: &Line, grab: &Grab, tool: ArrangeTool, p: Pos2) -> Option<Edit> {
     Some(match (tool, grab) {
+        (ArrangeTool::Eraser, grab) => {
+            let first = if let Grab::Point(at) = grab { Some(*at) } else { None };
+            Edit::Erase { marked: first.into_iter().collect(), last: p }
+        }
         (ArrangeTool::Pencil, _) => Edit::Draw(Vec::new()),
         (ArrangeTool::AutomationCurve, _) => Edit::Curve,
         (_, Grab::Point(at)) => {
@@ -198,19 +217,34 @@ pub(super) fn begin(s: &Session, line: &Line, grab: &Grab, tool: ArrangeTool) ->
     })
 }
 
+/// Mark the points the Eraser crosses on its way to `p`.
+pub(super) fn erase(s: &Session, line: &Line, (tl, area): (Rect, Rect), p: Pos2, marked: &mut BTreeSet<Samples>, last: &mut Pos2) {
+    let Some(track) = s.track(line.track) else { return };
+    let steps = (last.distance(p) / REACH).ceil().clamp(1.0, 2000.0) as usize;
+    for k in 0..=steps {
+        if let Grab::Point(at) = hit(s, track, &line.param, tl, area, last.lerp(p, k as f32 / steps as f32)) {
+            marked.insert(at);
+        }
+    }
+    *last = p;
+}
+
 /// Where a click fell and what was held with it.
 pub(super) struct Click {
     pub at: Samples,
     pub p: Pos2,
     pub tool: ArrangeTool,
     pub double: bool,
-    pub alt: bool,
+    pub m: Modifiers,
 }
 
-/// A click: on the line it adds a point, on a point Option deletes it and a double-click asks for its value, and beside
-/// the line a double-click (or the Pencil) adds one.
+/// A click: on the line it adds a point. On a point it picks it with the Pointer (Shift adds it or takes it away), a
+/// double-click, Option or the Eraser deletes it, and Control asks for its value. Beside the line a double-click (or the
+/// Pencil) adds one. A double-click whose first click added the point leaves it there.
 pub(super) fn click(app: &mut SoundApp, line: &Line, grab: &Grab, area: Rect, click: &Click) {
-    let Click { at, p, tool, double, alt } = *click;
+    let Click { at, p, tool, double, m } = *click;
+    let alt = m.alt;
+    let added = std::mem::take(&mut app.ui.studio.point_added);
     let s = app.engine.session_arc();
     let Some(track) = s.track(line.track) else { return };
     let param = automation_id(&line.param);
@@ -220,24 +254,97 @@ pub(super) fn click(app: &mut SoundApp, line: &Line, grab: &Grab, area: Rect, cl
         }
     };
     match grab {
-        Grab::Point(at) if alt => {
-            let _ = app.run("automation.remove_point", json!({"track": line.track.0, "param": param, "at": at}));
-        }
-        Grab::Point(at) if double => {
-            let text = format!("{:.2}", value_at(track, &line.param, *at));
-            app.ui.studio.entry = Some(Entry { track: line.track, param, at: *at, text, place: [p.x, p.y], fresh: true });
-        }
+        // Off a Mac, Control is Command, and that is the other tool.
+        Grab::Point(at) if m.ctrl && !m.command => ask_value(app, line, *at, p),
+        Grab::Point(at) if alt || tool == ArrangeTool::Eraser || double && !added && !m.shift => remove(app, line, *at),
+        Grab::Point(_) if double => {}
+        Grab::Point(_) if tool == ArrangeTool::Pointer => super::auto_select::click(app, line, grab, m.shift, false),
         Grab::Point(_) => {}
+        _ if tool == ArrangeTool::Eraser || m.shift => {}
         Grab::Line | Grab::Selected(_) if !double && !alt => {
             // The first point of a line without any goes where the song starts.
             let empty = track.lane(&line.param).is_none_or(|l| l.points.is_empty());
             let to = if empty { 0 } else { snap_to(&s, at, false).max(0) };
             set(app, to, value_at(track, &line.param, to));
+            app.ui.studio.point_added = true;
         }
         Grab::Area if !alt && (double || tool == ArrangeTool::Pencil) => {
             set(app, snap_to(&s, at, false).max(0), auto_value(area, lane_range(track, &line.param), p.y));
+            app.ui.studio.point_added = true;
         }
         _ => {}
+    }
+}
+
+fn remove(app: &mut SoundApp, line: &Line, at: Samples) {
+    let params = json!({"track": line.track.0, "param": automation_id(&line.param), "at": at});
+    if let Err(e) = app.run("automation.remove_point", params) {
+        app.ui.say(crate::localization::error_text(&e));
+    }
+}
+
+/// Open the field for the value of the point at `at`, beside `p`.
+fn ask_value(app: &mut SoundApp, line: &Line, at: Samples, p: Pos2) {
+    let Some(track) = app.engine.session().track(line.track) else { return };
+    let text = format!("{:.2}", value_at(track, &line.param, at));
+    app.ui.studio.entry = Some(Entry { track: line.track, param: automation_id(&line.param), at, text, place: [p.x, p.y], fresh: true });
+}
+
+/// What the menu of an automation line was opened on.
+#[derive(Clone, Debug)]
+pub(crate) struct MenuAt {
+    line: Line,
+    point: Option<Samples>,
+    /// Where a new point goes.
+    at: Samples,
+    p: Pos2,
+}
+
+/// The menu for a right-click at `p` on the line of `param` in `area`; `None` beside the line, unless the area is all its own.
+pub(crate) fn menu_at(s: &Session, track: &Track, line: Line, (tl, area): (Rect, Rect), p: Pos2, own: bool) -> Option<MenuAt> {
+    let grab = hit(s, track, &line.param, tl, area, p);
+    if grab == Grab::Area && !own {
+        return None;
+    }
+    let point = if let Grab::Point(at) = grab { Some(at) } else { None };
+    Some(MenuAt { line, point, at: snap_to(s, sample_at(s, tl, p.x), false).max(0), p })
+}
+
+/// The menu of an automation line or of one of its points.
+pub(crate) fn menu(app: &mut SoundApp, ui: &mut Ui, on: &MenuAt) {
+    let text = crate::localization::text;
+    let line = &on.line;
+    let params = json!({"track": line.track.0, "param": automation_id(&line.param)});
+    let run = |app: &mut SoundApp, id: &str, p: Value| {
+        if let Err(e) = app.run(id, p) {
+            app.ui.say(crate::localization::error_text(&e));
+        }
+    };
+    if let Some(at) = on.point {
+        if ui.button(text("Set Value…")).clicked() {
+            ask_value(app, line, at, on.p);
+        }
+        if ui.button(text("Delete Point")).clicked() {
+            remove(app, line, at);
+        }
+    } else if ui.button(text("Add Point")).clicked()
+        && let Some(track) = app.engine.session().track(line.track)
+    {
+        let mut p = params.clone();
+        (p["at"], p["value"]) = (json!(on.at), json!(value_at(track, &line.param, on.at)));
+        run(app, "automation.set_point", p);
+    }
+    if super::auto_select::any_on(app, line) && ui.button(text("Delete Selected Points")).clicked() {
+        super::auto_select::delete(app);
+    }
+    if ui.button(text("Select All Points")).clicked() {
+        super::auto_select::click(app, line, &Grab::Line, false, true);
+    }
+    ui.separator();
+    if ui.button(text("Delete This Automation")).clicked() {
+        let mut p = params;
+        (p["start"], p["end"]) = (json!(0), json!(MAX_POSITION));
+        run(app, "automation.clear", p);
     }
 }
 

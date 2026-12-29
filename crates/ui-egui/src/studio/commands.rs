@@ -29,6 +29,13 @@ pub(crate) fn params_doc(id: &str) -> Option<&'static str> {
         ),
         "studio.repeat_dialog" => "{} — asks how often to repeat the selected regions, as copies or aliases, and how far apart",
         "studio.zoom_focused_track" => "{} — the selected tracks tall, or back to the height they had",
+        "studio.global_row" => "{row: arrangement|markers|tempo|meter|key, visible?: bool, height?: points} — one global track",
+        "studio.new_marker" => "{name?} — a marker at the playhead",
+        "studio.new_tracks_dialog" => "{} — asks what new tracks to make: kind, number, input, output and a patch",
+        "studio.bounce_in_place" => "{tracks?} — asks how to bounce those tracks, or the selected regions, to audio",
+        "studio.export_loop" => "{} — asks for the name, tags and folder of a loop made of the selected regions",
+        "studio.new_from_template" => "{} — lists the project templates to start from",
+        "studio.backups" => "{} — lists the backups of the saved session",
         "studio.tool" => {
             "{tool: \"pointer\"|\"pencil\"|\"eraser\"|\"text\"|\"scissors\"|\"glue\"|\"mute\"|\"zoom\"|\"fade\"|\"automation_curve\"|\"marquee\"|\"gain\", alternate?: bool} — `alternate` sets the Command-click tool"
         }
@@ -36,6 +43,7 @@ pub(crate) fn params_doc(id: &str) -> Option<&'static str> {
         "studio.warp_view" => "{value?: bool} — the tracks show the Warp switch, transients and markers; toggles without `value`. Reply: {value}",
         "studio.control_bar" => "{capture?: bool} — whether the control bar has a Capture Recording key; `{}` reads it. Reply: {capture}",
         "studio.new_stack" => "{kind?: summing|folder} — the dialog that makes a stack of the selected tracks",
+        "studio.add_plugin" => "{track?} — the plug-in search for the first free insert of the track, else of the selected one",
         "studio.solos" => "{} — clears every solo, or brings the cleared ones back. Reply: {soloed}",
         "studio.track_zoom" => "{height: points} — of every track shown",
         "studio.editor" => "{view?: \"piano_roll\"|\"step_grid\"|\"fretboard\"} — opens the editors on that view, or closes them when they show it",
@@ -68,6 +76,17 @@ pub(crate) fn run(app: &mut SoundApp, id: &str, p: &Value) -> Option<Result<Valu
         "studio.musical_typing" => super::typing::command(app, p),
         "studio.cycle_selection" => cycle::from_selection(app),
         "studio.tool" => tool(app, p),
+        "studio.new_from_template" => super::project::templates(app),
+        "studio.backups" => super::project::backups(app),
+        "studio.bounce_in_place" => super::bounce::open(app, p),
+        "studio.export_loop" => super::bounce::open_loop(app),
+        "studio.new_tracks_dialog" => super::new_tracks::open(app),
+        "studio.global_row" => super::global::set_row(app, p),
+        "studio.new_marker" => {
+            let mut params = p.clone();
+            params["at"] = json!(app.position());
+            app.run("markers.add", params)
+        }
         "studio.zoom_focused_track" => super::lane_menu::zoom_focused(app),
         "studio.repeat_dialog" => super::repeat::open(app),
         "studio.tool_menu" => {
@@ -84,6 +103,7 @@ pub(crate) fn run(app: &mut SoundApp, id: &str, p: &Value) -> Option<Result<Valu
         }
         "studio.new_stack" => super::stack_dialog::open(app, p),
         "studio.solos" => solos(app),
+        "studio.add_plugin" => add_plugin(app, p),
         "studio.track_zoom" => track_zoom(app, p),
         "studio.midifx_window" => midifx_window(app, p),
         "studio.mixer_filter" => mixer_filter(app, p),
@@ -297,4 +317,15 @@ fn solos(app: &mut SoundApp) -> Result<Value, String> {
     app.run("mix.clear_solos", json!({}))?;
     app.ui.studio.solos_before = soloed;
     Ok(json!({"soloed": 0}))
+}
+
+/// Asks for the plug-in search, aimed at the first free insert slot; the next frame opens it.
+fn add_plugin(app: &mut SoundApp, p: &Value) -> Result<Value, String> {
+    let s = app.engine.session();
+    let id = p.get("track").and_then(Value::as_u64).map(soundcraft_model::TrackId).or_else(|| s.edit.selected_tracks.first().copied());
+    let track = id.and_then(|id| s.track(id)).ok_or("select a track first")?;
+    let free = track.mixer.inserts.iter().position(Option::is_none).ok_or("the track has no free insert")?;
+    let (track, slot) = (track.id, free);
+    app.ui.studio.add_plugin = Some((track, slot));
+    Ok(json!({"track": track.0, "slot": slot}))
 }

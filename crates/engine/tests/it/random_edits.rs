@@ -131,7 +131,7 @@ proptest! {
             let id = CMDS[i % CMDS.len()];
             // Make a selection first so range commands have something to act on.
             let _ = e.execute("edit.select", &json!({"tracks": [track], "start": a.min(b).max(0), "end": a.max(b).max(0)}));
-            if let Err(soundcraft_engine::EngineError::Internal(id, msg)) = e.execute(id, &params(i % CMDS.len(), a, b, track)) {
+            if let Err(soundcraft_engine::EngineError::Internal(id, msg)) = e.execute(id, &crate::hostile_params::taken(id, &params(i % CMDS.len(), a, b, track))) {
                 prop_assert!(false, "{id} panicked: {msg}");
             }
             applied += 1;

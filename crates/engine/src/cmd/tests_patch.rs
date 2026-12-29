@@ -143,6 +143,10 @@ fn a_summing_stack_is_saved_and_loaded_with_its_tracks() {
 
     let mut other = Engine::default();
     other.set_settings_dir(&dir);
+    let told = other.execute("patch.params", &json!({"name": "Band"})).unwrap();
+    let names: Vec<_> = told["tracks"].as_array().unwrap().iter().map(|t| (t["name"].as_str(), t["instrument"].is_null())).collect();
+    assert_eq!(names, [(Some("Kick"), true), (Some("Keys"), false)]);
+    assert!(other.session().tracks.is_empty(), "nothing is loaded");
     let loaded = TrackId(other.execute("patch.load", &json!({"name": "Band"})).unwrap()["track"].as_u64().unwrap());
     let s = other.session();
     let members: Vec<_> = s.tracks.iter().filter(|t| t.folder == Some(loaded)).collect();

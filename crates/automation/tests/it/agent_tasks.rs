@@ -209,6 +209,24 @@ fn batch_keep_going_still_sets_is_error_on_partial_failure() {
 }
 
 #[test]
+fn batch_calls_use_earlier_replies_and_can_be_one_undo_step() {
+    let mut s = Server::new(Headless::new(Engine::default()));
+    let calls = json!([
+        {"command": "track.new", "params": {"kind": "instrument", "name": "Bass"}, "as": "bass"},
+        {"command": "midi.new_clip", "params": {"track": "$bass.tracks.0", "start": 0, "length": 96_000}},
+        {"command": "clip.rename", "params": {"clip": "$last.clip", "name": "Line"}},
+    ]);
+    let one_by_one = tool(&mut s, "batch", json!({"calls": calls}));
+    tool(&mut s, "execute", json!({"command": "edit.undo"}));
+    assert_eq!(session(&mut s)["tracks"].as_array().map(Vec::len), Some(1), "each call has a step of its own");
+    let mut s = Server::new(Headless::new(Engine::default()));
+    let at_once = tool(&mut s, "batch", json!({"calls": calls, "one_undo_step": true}));
+    assert_eq!(at_once, one_by_one, "both answer alike");
+    tool(&mut s, "execute", json!({"command": "edit.undo"}));
+    assert_eq!(session(&mut s)["tracks"], json!([]));
+}
+
+#[test]
 fn batch_rejects_non_array_calls() {
     let mut s = Server::new(Headless::new(Engine::default()));
     let r = rpc(&mut s, 1, "tools/call", json!({"name": "batch", "arguments": {"calls": {"command": "track.new"}}}));

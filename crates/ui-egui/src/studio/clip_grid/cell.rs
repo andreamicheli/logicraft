@@ -72,7 +72,12 @@ fn step(app: &mut SoundApp, s: &Session, columns: i64, rows: i64) {
         let left = column as f32 * super::CELL_W;
         grid.scroll = grid.scroll.clamp((left + super::CELL_W - r.width()).max(0.0), left.max(0.0));
     }
-    app.edit_scroll_into_view = Some(*track);
+    // Bringing a track into view puts it at the top, so one that shows whole stays where it is.
+    let row = app.edit_layout.rows.iter().find(|(id, _)| *id == track.0).map(|(_, r)| (r[1], r[3]));
+    let shows = app.ui.studio.grid.cells.zip(row).is_some_and(|(all, (top, bottom))| top >= all.min.y && bottom <= all.max.y);
+    if !shows {
+        app.edit_scroll_into_view = Some(*track);
+    }
 }
 
 pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, here: &Here<'_>) {
@@ -106,12 +111,22 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, here: &Here<'_>) {
         if resp.clicked() && ui.input(|i| i.pointer.any_released()) {
             resp.request_focus();
         }
-        if let Some((clip, _)) = found.as_ref().filter(|_| !selected) {
-            run(app, "edit.select", json!({"clips": [clip.id.0]}));
+        let several = ui.input(|i| i.modifiers.command || i.modifiers.shift) && resp.clicked();
+        if let Some((clip, _)) = found.as_ref().filter(|_| several) {
+            toggle(app, clip.id);
+        } else if let Some((clip, _)) = found.as_ref().filter(|_| !selected || resp.clicked()) {
+            if here.s.edit.selected_clips != [clip.id] {
+                run(app, "edit.select", json!({"clips": [clip.id.0]}));
+            }
         } else if found.is_none() && !resp.secondary_clicked() {
             // Its menu can copy the region that is selected.
             let at = here.s.edit.selection.start;
             run(app, "edit.select", json!({"tracks": [here.track.id.0], "clips": [], "start": at, "end": at}));
+            // Nothing is what the track plays next.
+            let on = here.state.queued.is_some() || here.state.playing.is_some() && !here.state.stopping;
+            if on && resp.clicked() {
+                run(app, "grid.stop", json!({"track": here.track.id.0}));
+            }
         }
     }
     if resp.double_clicked() {
@@ -281,7 +296,10 @@ fn trigger_button(app: &mut SoundApp, ui: &mut Ui, shown: &Shown<'_>, zone: Rect
     let ink = if lit { t.ink_on(t.studio.play_on) } else { t.text };
     icons::draw(ui.painter(), Rect::from_center_size(zone.center(), egui::Vec2::splat(radius * if stops { 0.9 } else { 1.2 })), icon, ink);
     if resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed()) {
-        press(app, clip.id, cell.mode);
+        match ui.input(|i| i.modifiers.command || i.modifiers.shift) {
+            true => toggle(app, clip.id),
+            false => press(app, &[clip.id]),
+        }
     } else if resp.clicked() && !ui.input(|i| i.pointer.any_released()) {
         // Pressed by a screen reader, which can't hold it.
         let down = cell.mode != PlayMode::Momentary || doing == Doing::Rests;
@@ -290,23 +308,46 @@ fn trigger_button(app: &mut SoundApp, ui: &mut Ui, shown: &Shown<'_>, zone: Rect
     resp.on_hover_text(name);
 }
 
-fn press(app: &mut SoundApp, cell: ClipId, mode: PlayMode) {
-    if run(app, "grid.trigger", json!({"cell": cell.0})).is_some() && mode == PlayMode::Momentary {
-        app.ui.studio.grid.held = Some(cell);
+/// The selected cells if `id` is one of them, else that one.
+pub(super) fn chosen(app: &SoundApp, id: ClipId) -> Vec<ClipId> {
+    let s = app.engine.session();
+    let all = &s.edit.selected_clips;
+    if !all.contains(&id) {
+        return vec![id];
+    }
+    all.iter().copied().filter(|c| soundcraft_engine::grid::cell(s, *c).is_some()).collect()
+}
+
+/// Selects a cell along with those that are, or no longer.
+fn toggle(app: &mut SoundApp, id: ClipId) {
+    let s = app.engine.session();
+    let cell = |c: &ClipId| soundcraft_engine::grid::cell(s, *c).is_some();
+    let mut all: Vec<ClipId> = s.edit.selected_clips.iter().copied().filter(cell).collect();
+    match all.iter().position(|c| *c == id) {
+        Some(at) => drop(all.remove(at)),
+        None => all.push(id),
+    }
+    run(app, "edit.select", json!({"clips": all}));
+}
+
+fn press(app: &mut SoundApp, cells: &[ClipId]) {
+    let s = app.engine.session();
+    let held = cells.iter().any(|c| soundcraft_engine::grid::cell(s, *c).is_some_and(|(_, _, cell)| cell.mode == PlayMode::Momentary));
+    if run(app, "grid.trigger", json!({"cells": cells})).is_some() && held {
+        app.ui.studio.grid.held = cells.to_vec();
     }
 }
 
-/// Lets go of the cell that plays while it is held.
+/// Lets go of the cells that were pressed.
 pub(super) fn release(app: &mut SoundApp, ui: &Ui) {
-    if app.ui.studio.grid.held.is_some()
-        && !ui.input(|i| i.focused && (i.pointer.primary_down() || i.key_down(Key::Enter)))
-        && let Some(cell) = app.ui.studio.grid.held.take()
-    {
-        run(app, "grid.trigger", json!({"cell": cell.0, "down": false}));
+    if !app.ui.studio.grid.held.is_empty() && !ui.input(|i| i.focused && (i.pointer.primary_down() || i.key_down(Key::Enter))) {
+        let cells = std::mem::take(&mut app.ui.studio.grid.held);
+        run(app, "grid.trigger", json!({"cells": cells, "down": false}));
     }
 }
 
-/// The keys of the place that has the keyboard: the arrows go to the next, Enter starts and stops, Delete empties it.
+/// The keys of the place that has the keyboard: the arrows go to the next, with Shift
+/// they select it, too, Enter starts and stops the selected cells, Delete takes them away.
 fn keys(app: &mut SoundApp, ui: &mut Ui, here: &Here<'_>, found: Option<&(&Clip, Cell)>, id: Id) {
     let filter = egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() };
     ui.memory_mut(|m| m.set_focus_lock_filter(id, filter));
@@ -319,11 +360,18 @@ fn keys(app: &mut SoundApp, ui: &mut Ui, here: &Here<'_>, found: Option<&(&Clip,
         })
     };
     for (key, x, y) in [(Key::ArrowLeft, -1, 0), (Key::ArrowRight, 1, 0), (Key::ArrowUp, 0, -1), (Key::ArrowDown, 0, 1)] {
+        let along = ui.input(|i| i.modifiers.shift);
         if pressed(key) {
             step(app, here.s, x, y);
+            if along {
+                let to = app.ui.studio.grid.cursor.and_then(|(t, scene)| cell_in(here.s.track(t)?, scene)).map(|(c, _)| c.id);
+                let mut all = found.map(|(c, _)| chosen(app, c.id)).unwrap_or_default();
+                all.extend(to.filter(|to| !all.contains(to)));
+                run(app, "edit.select", json!({"clips": all}));
+            }
         }
     }
-    let Some((clip, cell)) = found else {
+    let Some((clip, _)) = found else {
         if pressed(Key::Enter) {
             let id = json!({"track": here.track.id.0, "scene": here.scene});
             match here.track.mixer.record_arm || app.engine.cell_take().is_some() {
@@ -334,9 +382,9 @@ fn keys(app: &mut SoundApp, ui: &mut Ui, here: &Here<'_>, found: Option<&(&Clip,
         return;
     };
     if pressed(Key::Enter) {
-        press(app, clip.id, cell.mode);
+        press(app, &chosen(app, clip.id));
     }
     if pressed(Key::Delete) || pressed(Key::Backspace) {
-        run(app, "grid.cell_clear", json!({"cell": clip.id.0}));
+        run(app, "grid.cell_clear", json!({"cells": chosen(app, clip.id)}));
     }
 }

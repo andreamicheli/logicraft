@@ -43,3 +43,26 @@ fn a_plugin_that_ends_the_process_is_named_by_the_next_one() {
     assert_eq!(run("second_activate"), (false, note(Action::SetUp)), "set up for the session, not only when it is made");
     assert_eq!(run("never"), (true, Vec::new()), "a normal run leaves nothing to report");
 }
+
+const HOLD: &str = "SOUNDCRAFT_TEST_HOLD_BACK";
+
+/// In a process of its own, as what is kept off is kept off for all of it: this test binary again with `HOLD` set.
+#[test]
+fn a_plugin_kept_off_is_not_loaded_until_it_is_let_back() {
+    use soundcraft_dsp::plugin_hold;
+    if std::env::var_os(HOLD).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "crash_note::a_plugin_kept_off_is_not_loaded_until_it_is_let_back"])
+            .env(HOLD, "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    let gain = soundcraft_vst3_host::scan_paths(&[fixture_dir().to_path_buf()]).into_iter().find(|d| d.name == "Fixture Gain").unwrap().id;
+    plugin_hold::after_crash(&Note { plugin: "Fixture Gain".into(), format: "VST3".into(), action: Action::RestoreState });
+    assert!(soundcraft_vst3_host::instantiate(&gain).is_err() && soundcraft_vst3_host::plugin_info(&gain).is_none());
+    assert_eq!(plugin_hold::name_of(&gain).as_deref(), Some("Fixture Gain"), "a slot can say what it is");
+    assert_eq!(plugin_hold::release("Fixture Gain", "VST3").map(|h| h.ids), Some(vec![gain.clone()]));
+    assert!(soundcraft_vst3_host::instantiate(&gain).is_ok(), "being kept off isn't remembered as a failure");
+}

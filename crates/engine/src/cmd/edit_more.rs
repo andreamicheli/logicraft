@@ -139,7 +139,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Duplicate and Extend Edit",
             ["Edit", "Selection"],
             None,
-            "{tracks?, start?, end?, timebase?: samples|ticks} — duplicates the selection and extends the selection over the copy",
+            "{clips?, tracks?, start?, end?, timebase?: samples|ticks} — duplicates the selection and extends the selection over the copy",
             has_range,
             duplicate_extend
         ),
@@ -226,7 +226,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "TCE Edit to Timeline Selection",
             ["Edit"],
             None,
-            "{clip?, start?, end?} — time-stretches the clip to fill the timeline selection (pitch preserved)",
+            "{clip? | clips?, start?, end?} — time-stretches the clip to fill the timeline selection (pitch preserved)",
             has_selection,
             tce
         ),

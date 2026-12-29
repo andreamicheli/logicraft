@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub(crate) mod bounce;
 mod bundle;
 mod import;
 #[cfg(any(unix, windows))]
@@ -28,13 +29,14 @@ mod overviews;
 pub(crate) use overviews::MediaFolders;
 pub use overviews::finish_overviews;
 mod record;
+#[cfg(any(unix, windows))]
+pub mod relink;
 mod render;
 mod session;
 mod strip;
 
 use bundle::BundleLimits;
 pub use bundle::{BUNDLE_EXTENSION, open_session_bytes, session_bundle};
-pub(crate) use import::RenderFolder;
 use import::soundtrack_name;
 /// Adds audio that is at the session's rate to the session, as a source a save writes.
 pub(crate) fn add_audio(s: &mut Session, name: &str, buf: AudioBuffer) -> SourceId {
@@ -48,6 +50,7 @@ pub use import::{
 #[cfg(test)]
 pub(crate) use import::{ImportLimit, WHOLE_READS};
 pub(crate) use import::{MAX_IMPORT_SAMPLES, Placed, at_rate, new_track_format, place_buffer, place_decoded, stamp_at_rate};
+pub(crate) use import::{RenderFolder, RenderPlace, Rendered};
 #[cfg(any(unix, windows))]
 pub use import::{decode_into, decode_link};
 pub use midi::{export_midi, import_midi_bytes};
@@ -71,9 +74,10 @@ pub use render::{
     render_clip_gain, render_limit, sanitize_name,
 };
 pub(crate) use render::{
-    add_rendered, begin_rendered, end_rendered, missing_audio, note_failed_plugins, refuse_missing_clip, render_track_checked, report_failed_plugins,
-    report_missing_audio, with_ending,
+    Strays, add_rendered, begin_rendered, end_rendered, missing_audio, note_failed_plugins, refuse_missing_clip, render_track_checked,
+    report_failed_plugins, report_missing_audio, with_ending,
 };
+pub(crate) use session::STREAM_MIN_SAMPLES;
 #[cfg(test)]
 pub(crate) use session::StreamThreshold;
 pub(crate) use session::save_session_copy_to;
@@ -2215,7 +2219,7 @@ fn file_id(path: &Path) -> Option<PathBuf> {
 }
 
 /// The session a stem of track `id` over `r` is rendered from: `id` soloed, with the auxes and folders it goes through.
-fn stem_session(s: &Session, id: TrackId, r: Range) -> Session {
+pub(crate) fn stem_session(s: &Session, id: TrackId, r: Range) -> Session {
     let mut solo = s.clone();
     let behind = soundcraft_mix::returns_behind(s, id, r);
     for t in &mut solo.tracks {
@@ -2530,6 +2534,58 @@ pub fn export_clips(e: &Engine, ids: &[soundcraft_model::ClipId], dir: &str, opt
         written += 1;
     }
     Ok((written, clipped))
+}
+
+/// How many backups a session file keeps.
+#[cfg(not(target_arch = "wasm32"))]
+const BACKUPS: usize = 10;
+
+/// The start of the names of `file`'s backups. They lie beside it, so its audio is found from them.
+fn backup_prefix(file: &Path) -> String {
+    format!("{}.backup-", file.file_stem().map_or_else(Default::default, |s| s.to_string_lossy()))
+}
+
+/// The backups of the session file `file`, newest first: each with the second it was made.
+pub(crate) fn backups(file: &Path) -> Result<Vec<(PathBuf, u64)>> {
+    let dir = file.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    crate::file_access::check_read(dir).map_err(EngineError::Io)?;
+    let prefix = backup_prefix(file);
+    let entries = std::fs::read_dir(dir).map_err(|err| EngineError::Io(format!("{}: {err}", dir.display())))?;
+    let mut found: Vec<(PathBuf, u64)> = entries
+        .filter_map(|entry| {
+            let path = entry.ok()?.path();
+            let name = path.file_name()?.to_str()?;
+            let stamp = name.strip_prefix(&prefix)?.strip_suffix(soundcraft_model::SESSION_EXTENSION)?.strip_suffix('.')?;
+            let stamp = stamp.parse().ok()?;
+            Some((path, stamp))
+        })
+        .collect();
+    found.sort_by_key(|b| std::cmp::Reverse(b.1));
+    Ok(found)
+}
+
+/// Keeps a copy of the session file at `file` before it is written over. A copy that can't be made
+/// doesn't stop the save; `Err` says why.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn keep_backup(file: &Path) -> std::result::Result<(), String> {
+    if !file.is_file() {
+        return Ok(());
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let dir = file.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    let copy = dir.join(format!("{}{now}.{}", backup_prefix(file), soundcraft_model::SESSION_EXTENSION));
+    crate::file_access::check_read(file)?;
+    crate::file_access::check_write(&copy)?;
+    std::fs::copy(file, &copy).map_err(|err| format!("no backup was made: {err}"))?;
+    for (old, _) in backups(file).map_err(|err| err.to_string())?.into_iter().skip(BACKUPS) {
+        remove_written(&old);
+    }
+    Ok(())
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn keep_backup(_: &Path) -> std::result::Result<(), String> {
+    Ok(())
 }
 
 /// The files an export has named so far, and for each first choice of a file the suffix to try next, so a run of

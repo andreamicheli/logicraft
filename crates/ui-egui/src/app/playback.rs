@@ -375,7 +375,11 @@ impl SoundApp {
             self.ui.status = format!("{why} {how}");
             return;
         }
-        let armed = self.engine.session().tracks.iter().any(|t| t.mixer.record_arm);
+        let mut armed = self.engine.session().tracks.iter().any(|t| t.mixer.record_arm);
+        // The Studio layout records on the selected track when none is armed.
+        if !armed && crate::studio::on(self) {
+            armed = crate::studio::arm_selected(self);
+        }
         if !armed {
             let why = if self.engine.session().tracks.is_empty() {
                 crate::localization::text("Nothing to record on yet: add a track with Track › New…, then click its R button.")
@@ -5319,7 +5323,7 @@ mod tests {
         for (id, left) in [("edit.undo", 0), ("track.delete", 1)] {
             let (mut app, track, dir) = app_in_a_packet_tail("tail-edit");
             feed_packet(&app);
-            app.run(id, json!({"tracks": [track.0]})).unwrap();
+            app.run(id, if id == "track.delete" { json!({"tracks": [track.0]}) } else { json!({}) }).unwrap();
             finish_tail(&mut app);
             if id == "track.delete" {
                 app.run("edit.undo", json!({})).unwrap();

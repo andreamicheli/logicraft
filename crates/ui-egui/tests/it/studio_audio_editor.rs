@@ -150,3 +150,31 @@ fn a_part_of_the_file_is_selected_and_silenced() {
     let peak = |a: usize, b: usize| x[a..b].iter().fold(0.0f32, |m, v| m.max(v.abs()));
     assert!(peak(42_000, 54_000) == 0.0 && peak(10_000, 30_000) > 0.05 && peak(66_000, 90_000) > 0.05);
 }
+
+#[test]
+fn a_trim_follows_snap_and_a_fade_bends_and_goes_with_option() {
+    let mut h = app("region");
+    run(&mut h, "edit.mode", json!({"mode": "grid"}));
+    run(&mut h, "view.grid", json!({"value": "1/8"}));
+    let r = h.get_by_label_contains("Waveform of Voice").rect();
+    let (left, y) = (r.min.x + 14.0, r.center().y);
+    drag(&mut h, egui::pos2(left, y), egui::pos2(left + 170.0, y));
+    let start = clip(&h).start;
+    assert!(start > 0 && h.state().engine.session().snap_to_grid(start) == start, "{start}");
+    run(&mut h, "edit.undo", json!({}));
+    let id = clip(&h).id.0;
+    run(&mut h, "arrange.fade", json!({"clips": [id], "side": "in", "length": 48_000}));
+    let inside = egui::pos2(r.min.x + r.width() * 0.25, y);
+    drag(&mut h, inside, inside - vec2(0.0, 30.0));
+    let bent = clip(&h).fade_in;
+    assert!(bent.curvature > 0.0 && bent.len == 48_000, "{bent:?}");
+    h.event(egui::Event::ModifiersChanged(Modifiers::ALT));
+    h.hover_at(inside);
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton { pos: inside, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::ALT });
+        h.run_steps(1);
+    }
+    h.event(egui::Event::ModifiersChanged(Modifiers::NONE));
+    settle(&mut h);
+    assert_eq!(clip(&h).fade_in.len, 0);
+}

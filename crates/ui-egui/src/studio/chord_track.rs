@@ -6,6 +6,7 @@ use crate::edit_window::{sample_at, x_of};
 use crate::theme::Tokens;
 use egui::{Align2, Key, Rect, Sense, Stroke, StrokeKind, Ui, pos2};
 use serde_json::{Value, json};
+use soundcraft_engine::cmd::chord_parts::following;
 use soundcraft_engine::cmd::chords::{PROGRESSIONS, diatonic, list};
 use soundcraft_mix::tonality_at;
 use soundcraft_model::chords::{Chord, ChordEvent};
@@ -116,7 +117,12 @@ pub(super) fn lane(app: &mut SoundApp, ui: &mut Ui, area: Rect, tl: Rect, row: R
 
     let mut drag = ui.data(|d| d.get_temp::<Drag>(drag_id()));
     let view = View { s: &s, painter: painter.clone(), tl, row };
-    for c in list(&s) {
+    let chords = list(&s);
+    if chords.is_empty() {
+        let hint = crate::localization::text("Double-click to add a chord, or right-click for progressions");
+        painter.text(pos2(tl.min.x + 10.0, row.center().y), Align2::LEFT_CENTER, hint, crate::theme::regular(11.0), t.text_dim);
+    }
+    for c in chords {
         chord(app, ui, &view, &c, &mut drag);
     }
     if let Some(d) = drag {
@@ -248,6 +254,13 @@ fn lane_menu(app: &mut SoundApp, ui: &mut Ui, s: &Session, at: i64) {
         run(app, "chords.from_midi", json!({}));
         ui.close();
     }
+    ui.add_enabled_ui(!list(s).is_empty(), |ui| {
+        ui.menu_button(text("Add Next Chord"), |ui| next_menu(app, ui, s));
+        if ui.button(text("Write Bass and Pad")).clicked() {
+            run(app, "chords.write_parts", json!({}));
+            ui.close();
+        }
+    });
     ui.menu_button(text("Insert Progression"), |ui| {
         for p in &PROGRESSIONS {
             if ui.button(text(p.name)).clicked() {
@@ -256,6 +269,18 @@ fn lane_menu(app: &mut SoundApp, ui: &mut Ui, s: &Session, at: i64) {
             }
         }
     });
+}
+
+/// The likely chords to go on with; one of them is added after the last chord, as long as it.
+fn next_menu(app: &mut SoundApp, ui: &mut Ui, s: &Session) {
+    let Some(last) = list(s).pop() else { return };
+    let chord = soundcraft_model::chords::Chord::parse(&last.symbol);
+    for symbol in following(tonality_at(s, last.at), chord.as_ref()) {
+        if ui.button(symbol.as_str()).clicked() {
+            run(app, "chords.add", json!({"symbol": symbol, "at": last.at + last.len, "len": last.len}));
+            ui.close();
+        }
+    }
 }
 
 /// The window that names a chord: a field to type it in, and the chords of the key.

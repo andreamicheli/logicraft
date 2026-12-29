@@ -600,6 +600,9 @@ impl RowPaint<'_, '_> {
         if !has_param(track, &lane.auto()?) {
             return Some(text("This track has no such control, so the row writes nothing"));
         }
+        if self.ed.in_cell {
+            return Some(text(soundcraft_engine::cmd::pattern::IN_CELL));
+        }
         let off = track.mixer.automation_mode == soundcraft_model::AutomationMode::Off;
         off.then(|| text("The track's automation is off, so the row is written but not played"))
     }

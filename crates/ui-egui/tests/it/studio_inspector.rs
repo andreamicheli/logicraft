@@ -1,6 +1,6 @@
 //! The Studio inspector, strips and Quick Controls under a real pointer: drags, menus and reordering.
 
-use egui::{Event, Modifiers, PointerButton, Pos2, Rect, vec2};
+use egui::{Event, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use serde_json::{Value, json};
@@ -244,4 +244,117 @@ fn an_empty_send_makes_an_auxiliary_that_returns_it() {
     let target = s.track_by_name("Kick").unwrap().mixer.sends.first().cloned().flatten().map(|send| send.target);
     assert!(target.is_some());
     assert!(s.tracks.iter().any(|t| t.kind == soundcraft_model::TrackKind::Aux && Some(&t.mixer.input) == target.as_ref()));
+}
+
+#[test]
+fn option_click_solos_one_track_alone_and_bypasses_an_insert() {
+    let mut h = harness(vec2(1440.0, 900.0));
+    run(&mut h, "studio.toggle_pane", json!({"pane": "mixer", "value": true}));
+    run(&mut h, "mix.solo", json!({"tracks": ["Kick"], "value": true}));
+    h.query_all_by_label("Solo for Bass").last().unwrap().click_modifiers(Modifiers::ALT);
+    h.run_steps(3);
+    let s = h.state().engine.session();
+    let soloed: Vec<&str> = s.tracks.iter().filter(|t| t.mixer.solo).map(|t| t.name.as_str()).collect();
+    assert_eq!(soloed, ["Bass"]);
+
+    h.query_all_by_label("Insert A for Kick").last().unwrap().click_modifiers(Modifiers::ALT);
+    h.run_steps(3);
+    let kick = h.state().engine.session().track_by_name("Kick").unwrap();
+    assert!(kick.mixer.inserts[0].as_ref().is_some_and(|i| i.bypass));
+}
+
+#[test]
+fn the_plugin_window_copies_pastes_and_compares_its_settings() {
+    let mut h = harness(vec2(1440.0, 900.0));
+    run(&mut h, "window.plugin", json!({"track": "Keys", "slot": "instrument"}));
+    let before = cutoff(&h);
+    run(&mut h, "mix.insert_params", json!({"track": "Keys", "slot": "instrument", "params": {"cutoff": before * 0.5}}));
+    h.get_by_label("Compare").click();
+    h.run_steps(3);
+    assert_eq!(cutoff(&h), before);
+    h.get_by_label("Compare").click();
+    h.run_steps(3);
+    assert!(cutoff(&h) < before);
+}
+
+#[test]
+fn a_selected_strips_pan_and_sends_move_the_other_selected_ones_by_as_much() {
+    let mut h = harness(vec2(1440.0, 900.0));
+    run(&mut h, "studio.toggle_pane", json!({"pane": "mixer", "value": true}));
+    for (track, pan) in [("Kick", 0.0), ("Snare", 0.3)] {
+        run(&mut h, "mix.pan", json!({"track": track, "pan": pan}));
+        run(&mut h, "mix.send", json!({"track": track, "slot": 0, "bus": "Verb", "level_db": -12.0}));
+    }
+    run(&mut h, "edit.select", json!({"tracks": ["Kick", "Snare"]}));
+    let mixer = |h: &Harness<'_, SoundApp>, name: &str| h.state().engine.session().track_by_name(name).unwrap().mixer.clone();
+    h.query_all_by_label_contains("Send A level for Kick").last().unwrap().click_modifiers(Modifiers::ALT);
+    h.run_steps(3);
+    assert!(mixer(&h, "Snare").sends[0].as_ref().is_some_and(|s| s.mute), "the other selected send mutes too");
+    run(&mut h, "edit.undo", json!({}));
+    assert!([mixer(&h, "Kick"), mixer(&h, "Snare")].iter().all(|m| !m.sends[0].as_ref().unwrap().mute), "in one step");
+}
+
+#[test]
+fn dragging_the_bar_number_up_moves_the_playhead() {
+    let mut h = harness(vec2(1440.0, 900.0));
+    let r = h.get_by_label_contains("bar 1").rect();
+    let at = pos2(r.min.x + 30.0, r.center().y);
+    drag(&mut h, at, at - vec2(0.0, 30.0));
+    assert!(h.state().position() > 0);
+}
+
+#[test]
+fn right_clicking_the_metronome_opens_its_settings() {
+    let mut h = harness(vec2(1440.0, 900.0));
+    assert!(h.query_by_label("Click Settings...").is_none());
+    h.get_by_label_contains("Metronome").click_secondary();
+    h.run_steps(4);
+    assert!(h.query_by_label("Click Settings...").is_some());
+}
+
+#[test]
+fn dragging_a_selected_strips_pan_turns_the_others_by_as_much() {
+    let mut h = harness(vec2(1440.0, 900.0));
+    run(&mut h, "studio.toggle_pane", json!({"pane": "mixer", "value": true}));
+    run(&mut h, "mix.pan", json!({"track": "Snare", "pan": 0.25}));
+    run(&mut h, "edit.select", json!({"tracks": ["Kick", "Snare"]}));
+    let pan = |h: &Harness<'_, SoundApp>, name: &str| h.state().engine.session().track_by_name(name).unwrap().mixer.pan[0];
+    let at = h.query_all_by_label_contains("Kick pan 1").last().unwrap().rect().center();
+    drag(&mut h, at, at - vec2(0.0, 30.0));
+    let by = pan(&h, "Kick");
+    assert!(by > 0.0);
+    assert!((pan(&h, "Snare") - (0.25 + by).min(1.0)).abs() < 1e-3);
+    run(&mut h, "edit.undo", json!({}));
+    assert_eq!((pan(&h, "Kick"), pan(&h, "Snare")), (0.0, 0.25));
+}
+
+#[test]
+fn a_plugin_turned_or_moved_on_one_selected_strip_follows_on_the_others() {
+    let mut h = harness(vec2(1440.0, 900.0));
+    for track in ["Kick", "Snare"] {
+        run(&mut h, "mix.insert_remove", json!({"track": track, "slot": 0}));
+        run(&mut h, "mix.insert", json!({"track": track, "slot": 0, "plugin": "gain"}));
+    }
+    run(&mut h, "edit.select", json!({"tracks": ["Kick", "Snare"]}));
+    let insert =
+        |h: &Harness<'_, SoundApp>, name: &str, slot: usize| h.state().engine.session().track_by_name(name).unwrap().mixer.inserts[slot].clone();
+    run(&mut h, "window.plugin", json!({"track": "Kick", "slot": 0}));
+    h.get_by_label("Next Preset").click();
+    h.run_steps(3);
+    let level = |h: &Harness<'_, SoundApp>, name: &str| insert(h, name, 0).unwrap().params["gain"];
+    let at = h.get_by_role_and_label(egui::accesskit::Role::Slider, "Gain").rect().center();
+    drag(&mut h, at, at + vec2(20.0, 0.0));
+    assert!(level(&h, "Kick") != 0.0);
+    assert_eq!(level(&h, "Snare"), level(&h, "Kick"));
+    run(&mut h, "edit.undo", json!({}));
+    assert_eq!((level(&h, "Kick"), level(&h, "Snare")), (0.0, 0.0));
+
+    run(&mut h, "window.plugin_close", json!({"track": "Kick", "slot": 0}));
+    run(&mut h, "studio.toggle_pane", json!({"pane": "mixer", "value": true}));
+    let slot = |label: &str| h.query_all_by_label_contains(label).last().unwrap().rect().center();
+    let (from, to) = (slot("Insert A for Kick"), slot("Insert C for Kick"));
+    drag(&mut h, from, to);
+    for name in ["Kick", "Snare"] {
+        assert!(insert(&h, name, 0).is_none() && insert(&h, name, 2).is_some(), "{name}'s insert moved");
+    }
 }

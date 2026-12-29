@@ -306,7 +306,7 @@ pub fn specs() -> Vec<CommandSpec> {
         ),
         cmd!(query "file.get_info", "Get Info...", ["File"], None, "{}", always, |e, _| Ok(crate::inspect::session(e, false))),
         #[cfg(any(unix, windows))]
-        cmd!(noundo "media.configure", "Media Catalog Settings", [], None, "{enabled, folders: [full path, ..], preferred?: one of the folders, record_to?: one of the folders, forget_drives?: [folder, ..] (use these as they are now, also where the drive they were on is away)} (this computer's Media Folders)", always, configure_media),
+        cmd!(noundo "media.configure", "Media Catalog Settings", [], None, "{enabled, folders: [full path, ..], preferred?: one of the folders, record_to?: one of the folders, forget_drives?: [folder, ..] (use these as they are now, also where the drive they were on is away), mounts?: not read, as SoundCraft fills it in} (this computer's Media Folders)", always, configure_media),
         #[cfg(any(unix, windows))]
         cmd!(noundo "media.refresh", "Scan Media Folders", [], None, "{} — list the recordings in the Media Folders and bring online those the session is missing", always, |e, _| {
             let found = match e.take_refresh() {
@@ -316,6 +316,8 @@ pub fn specs() -> Vec<CommandSpec> {
             let online = found.apply(e);
             Ok(found.report(&online))
         }),
+        #[cfg(any(unix, windows))]
+        cmd!(noundo "media.relink", "Locate Missing Audio", [], None, "{path, source?: the id of a missing audio file} — bring back missing audio: from the file at `path` (with `source` when more than one is missing), or from a folder searched for the missing files' names. Only audio of the same length and channels is taken", always, relink),
         #[cfg(any(unix, windows))]
         cmd!(query "media.sources", "Source Locations", [], None, "{} — where each audio file of the session is, or why it is offline", always, source_locations),
         cmd!(noundo "app.quit", "Quit", [], Some("Cmd+Q"), "{discard?} — sent by a script, unsaved work is offered at the next launch, or dropped with discard: true", always, |_, _| Ok(json!({"quit": true}))),
@@ -624,6 +626,22 @@ fn configure_media(e: &mut Engine, params: &Value) -> Result<Value> {
 }
 
 #[cfg(any(unix, windows))]
+fn relink(e: &mut Engine, p: &Value) -> Result<Value> {
+    use crate::io::relink::Relink;
+    let id = "media.relink";
+    if let Some(found) = e.take_relink() {
+        return Ok(found.apply(e));
+    }
+    let path = str_param(p, "path").ok_or_else(|| bad(id, "`path` required"))?;
+    let only = match p.get("source") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(soundcraft_model::SourceId(v.as_u64().ok_or_else(|| bad(id, "`source` must be the id of an audio file"))?)),
+    };
+    let found = Relink::new(e, std::path::Path::new(path), only)?.run(|| false)?;
+    Ok(found.apply(e))
+}
+
+#[cfg(any(unix, windows))]
 fn source_locations(e: &mut Engine, _: &Value) -> Result<Value> {
     let s = e.session();
     let row = |src: &soundcraft_model::Source| {
@@ -644,7 +662,9 @@ fn source_locations(e: &mut Engine, _: &Value) -> Result<Value> {
 
 /// Saves the session at `path`. `warning` says what could not be saved with it.
 fn save(e: &mut Engine, path: &str) -> Result<Value> {
-    let (written, why) = crate::io::save_session_warned(e, path)?;
+    let backed_up = crate::io::keep_backup(&crate::io::session_file(path));
+    let (written, mut why) = crate::io::save_session_warned(e, path)?;
+    why.extend(backed_up.err());
     Ok(with_warning(json!({"path": path, "audio_files_written": written}), &why))
 }
 

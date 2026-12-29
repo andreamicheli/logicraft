@@ -123,6 +123,15 @@ pub fn specs() -> Vec<CommandSpec> {
             always,
             last_crash
         ),
+        cmd!(
+            noundo "plugins.hold_back",
+            "Keep a Plugin Off",
+            [],
+            None,
+            "{plugin: name, format: VST3|CLAP|Audio Unit, value: bool} — true doesn't load this plugin until SoundCraft quits (one that runs already goes on): its inserts stay in the session with their settings, and make no sound of their own. The desktop app does this for a plugin an earlier run ended in while loading it. false loads it again → {held_back: [{plugin, format, ids}]}; refused under automation roots",
+            always,
+            hold_back
+        ),
     ]
 }
 
@@ -136,7 +145,25 @@ fn last_crash(e: &mut Engine, _p: &Value) -> Result<Value> {
             "not available under automation roots: it tells what an earlier run was doing, which may have been on a session outside them",
         ));
     }
-    Ok(json!({"plugins": e.plugin_crashes}))
+    Ok(json!({"plugins": e.plugin_crashes, "held_back": soundcraft_dsp::plugin_hold::list()}))
+}
+
+fn hold_back(e: &mut Engine, p: &Value) -> Result<Value> {
+    use soundcraft_dsp::plugin_hold;
+    let id = "plugins.hold_back";
+    if crate::file_access::current().is_some_and(|roots| !roots.is_local()) {
+        return Err(bad(id, "not available under automation roots: it is about every session open on this computer"));
+    }
+    let text = |key: &str| str_param(p, key).ok_or_else(|| bad(id, format!("`{key}` required")));
+    let (plugin, format) = (text("plugin")?, text("format")?);
+    let value = p.get("value").and_then(Value::as_bool).ok_or_else(|| bad(id, "`value` must be true or false"))?;
+    if value {
+        plugin_hold::hold(plugin, format);
+    } else {
+        let held = plugin_hold::release(plugin, format).ok_or_else(|| bad(id, format!("{plugin} ({format}) isn't kept off")))?;
+        e.load_plugins_again(&held.ids);
+    }
+    Ok(json!({"held_back": plugin_hold::list()}))
 }
 
 const FORMATS: [Format; 3] = [Format::Clap, Format::Vst3, Format::Au];

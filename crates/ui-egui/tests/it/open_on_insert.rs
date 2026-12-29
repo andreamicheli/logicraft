@@ -6,6 +6,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use serde_json::json;
 use soundcraft_model::TrackId;
+use soundcraft_ui_egui::mix_window::category_name;
 use soundcraft_ui_egui::{MainWindow, Services, SoundApp};
 
 fn harness(engine: soundcraft_engine::Engine, window: MainWindow) -> Harness<'static, SoundApp> {
@@ -39,7 +40,7 @@ fn vox_id(h: &Harness<SoundApp>) -> TrackId {
 fn two_effects() -> (String, &'static soundcraft_dsp::PluginInfo, &'static soundcraft_dsp::PluginInfo) {
     let first = soundcraft_dsp::plugins().iter().find(|p| !p.is_instrument).unwrap();
     let other = soundcraft_dsp::plugins().iter().find(|p| p.category == first.category && p.id != first.id).unwrap();
-    (format!("{:?}", first.category), first, other)
+    (category_name(first.category).to_string(), first, other)
 }
 
 /// Opens `slot`'s quick menu (a right-click; a click on an empty slot opens the slot panel instead) and picks
@@ -84,6 +85,21 @@ fn picking_from_the_slot_panel_opens_it_too() {
     assert!(inserted(&h).is_some(), "Enter inserted a reverb");
     let id = vox_id(&h);
     assert_eq!(h.state().ui.plugin_windows, vec![(id, 0)]);
+}
+
+/// In the slot panel, Enter in the search field takes a search with one match, and only then.
+#[test]
+fn enter_in_the_slot_search_takes_only_a_single_match() {
+    for (typed, inserts) in [("e", false), ("auto filter", true)] {
+        let mut h = harness(vox(), MainWindow::Mix);
+        h.get_by_label("Insert A for Vox").click();
+        h.run_steps(3);
+        h.event(egui::Event::Text(typed.into()));
+        h.run_steps(2);
+        h.key_press(Key::Enter);
+        h.run_steps(3);
+        assert_eq!(inserted(&h).is_some(), inserts, "Enter after typing {typed:?}");
+    }
 }
 
 /// A window opened from the slot panel leaves the panel's search in sight, also when it takes the place of a window that

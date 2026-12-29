@@ -387,7 +387,7 @@ pub fn pan_knob(ui: &mut Ui, size: f32, value: &mut f32, tip: &str) -> Response 
     resp.widget_info(|| egui::WidgetInfo::slider(ui.is_enabled(), f64::from(*value), tip));
     if resp.dragged() {
         let d = resp.drag_delta();
-        let fine = ui.input(|i| i.modifiers.command || i.modifiers.ctrl);
+        let fine = crate::studio::pointer::fine(ui);
         *value = (*value + (d.x - d.y) * if fine { 0.001 } else { 0.01 }).clamp(-1.0, 1.0);
     }
     if resp.double_clicked() || (resp.clicked() && ui.input(|i| i.modifiers.alt)) {
@@ -623,7 +623,7 @@ pub fn fader(ui: &mut Ui, r: Rect, db: f32, id: egui::Id, name: &str) -> Option<
         // `drag_delta` accumulates from the drag start. Apply only this frame's movement because
         // `db` is already the value committed by the preceding frame; otherwise a held fader
         // keeps reapplying the old movement and fights Touch/Latch automation.
-        let (dy, fine) = ui.input(|i| (i.pointer.delta().y, i.modifiers.command || i.modifiers.ctrl));
+        let (dy, fine) = (ui.input(|i| i.pointer.delta().y), crate::studio::pointer::fine(ui));
         let dy = dy / slot.height() * if fine { 0.1 } else { 1.0 };
         let np = (pos - dy).clamp(0.0, 1.0);
         return Some(soundcraft_model::fader_pos_to_db(np).clamp(-144.0, 12.0));
@@ -739,7 +739,7 @@ impl<'a> FineSlider<'a> {
         let (integer, logarithmic, show_value) = (integer && straight, logarithmic && straight, show_value && straight);
         let id = ui.scope_id().with(("fine_slider", id_salt.unwrap_or(text)));
         let before = *value;
-        let (fine, x) = ui.input(|i| (i.modifiers.command || i.modifiers.ctrl, i.pointer.interact_pos().map(|p| p.x)));
+        let (fine, x) = (crate::studio::pointer::fine(ui), ui.input(|i| i.pointer.interact_pos().map(|p| p.x)));
         let reset = default.is_some() && ui.input(|i| i.modifiers.alt);
         // A drag lasts through the pass that releases the button, where egui still sets the value
         // from the pointer. An anchor that the previous pass did not store was left by an earlier

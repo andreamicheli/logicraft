@@ -20,7 +20,7 @@ const EQ_H: f32 = 28.0;
 const PAN_H: f32 = 32.0;
 const READ_H: f32 = 14.0;
 /// The least the fader and meter are drawn at: the slots above scroll before the fader gets any shorter.
-const FADER_MIN: f32 = 112.0;
+const FADER_MIN: f32 = 92.0;
 const MOST_INSERTS: usize = 10;
 const MOST_SENDS: usize = 10;
 
@@ -179,6 +179,8 @@ pub(super) fn show(app: &mut SoundApp, ui: &mut Ui, id: TrackId, rows: Rows, scr
     fader_and_meter(app, ui, track, read, fader);
     mute_solo(app, ui, track, ms);
     name_plate(app, ui, track, selected, name);
+    // What this strip's controls changed just now goes to the other selected strips too.
+    super::multi::follow(app, &s, id);
 }
 
 /// The EQ, the slots and the group, laid from the top of `r`.
@@ -236,9 +238,8 @@ fn setting_button(app: &mut SoundApp, ui: &mut Ui, track: &Track, r: Rect) {
         };
         ask(app, ui, "track.load_preset", text("Load Setting…"));
         ask(app, ui, "track.save_preset", text("Save Setting…"));
-        if processes(track.kind) && ui.button(text("Bypass All Effects")).clicked() {
-            run(app, "track.bypass_inserts", json!({"tracks": [id.0]}));
-            ui.close();
+        if processes(track.kind) {
+            super::setting_menu::items(app, ui, id);
         }
     });
 }
@@ -257,17 +258,22 @@ fn eq_thumb(app: &mut SoundApp, ui: &mut Ui, track: &Track, r: Rect) {
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &said));
     let p = ui.painter();
     p.rect(r, 3.0, t.counter_bg, Stroke::new(1.0, if resp.hovered() { t.text_dim } else { t.border }), StrokeKind::Inside);
-    p.hline(r.shrink(2.0).x_range(), r.center().y, Stroke::new(1.0, t.border_light));
     let rate = app.engine.session().sample_rate.hz() as f32;
     let n = 40;
     let freqs = crate::mix_window::eq_freqs(n, rate);
+    let zero = Stroke::new(1.0, t.border_light);
+    let span = r.shrink(2.0).x_range();
     if let Some(curve) = crate::mix_window::eq_curve(track, &freqs, rate) {
+        p.hline(span, r.center().y, zero);
         let points = curve.iter().enumerate().map(|(i, db)| {
             pos2(r.min.x + 2.0 + (r.width() - 4.0) * i as f32 / (n - 1) as f32, r.center().y - db.clamp(-18.0, 18.0) / 18.0 * r.height() * 0.42)
         });
         p.add(egui::Shape::line(points.collect(), Stroke::new(1.5, t.accent)));
     } else {
-        p.text(r.center(), Align2::CENTER_CENTER, text("EQ"), bold(10.0), t.text_dim);
+        // The flat line stops short of the word, so it does not strike it through.
+        let word = p.text(r.center(), Align2::CENTER_CENTER, text("EQ"), bold(10.0), t.text_dim).expand(4.0);
+        p.hline(span.min..=word.left(), r.center().y, zero);
+        p.hline(word.right()..=span.max, r.center().y, zero);
     }
     show_focus(p, r, &resp);
     let resp = resp.on_hover_text(&said);
@@ -434,6 +440,11 @@ fn pan_knobs(app: &mut SoundApp, ui: &mut Ui, track: &Track, r: Rect) {
         let name = crate::localized_format!("{} pan {} (drag; double-click centres)", track.name, i + 1);
         let resp = crate::widgets::pan_knob(&mut c, size, &mut v, &name);
         let step = format!("pan:{}:{i}", track.id.0);
+        let typed = super::pointer::pan_entry(&mut c, &resp, before);
+        if resp.double_clicked() {
+            v = before;
+        }
+        v = typed.unwrap_or(v);
         if (v - before).abs() > f32::EPSILON
             && let Err(e) = app.engine.execute_merged("mix.pan", &json!({"track": track.id.0, "pan": v, "index": i}), &step)
         {
@@ -472,9 +483,16 @@ fn fader_and_meter(app: &mut SoundApp, ui: &mut Ui, track: &Track, read: Rect, r
     crate::widgets::inset(ui.painter(), peak, t.counter_bg);
     let peak_color = if md.clip { t.meter_red } else { t.counter_text };
     ui.painter().text(peak.center(), Align2::CENTER_CENTER, &held_db, regular(10.0), peak_color);
-    let peak_resp = ui.interact(peak, ui.scope_id().with(("studio_peak", id.0)), Sense::hover());
+    let peak_resp = ui.interact(peak, ui.scope_id().with(("studio_peak", id.0)), Sense::click());
     let said = crate::localized_format!("Peak of {track}: {value} dB", track = track.name, value = held_db);
-    peak_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &said));
+    peak_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &said));
+    show_focus(ui.painter(), peak, &peak_resp);
+    if peak_resp.on_hover_text(crate::localization::text("Click to reset the peak")).clicked() {
+        run(app, "track.clear_clip_indicators", json!({}));
+        if let Some(m) = app.meters.get_mut(&id) {
+            m.hold = Default::default();
+        }
+    }
 
     let fr = Rect::from_min_size(r.min, vec2(r.width() * 0.56, r.height()));
     if let Some(next) = crate::widgets::fader(ui, fr, db, ui.scope_id().with(("studio_fader", id.0)), &format!("{} level", track.name)) {
@@ -508,7 +526,8 @@ fn mute_solo(app: &mut SoundApp, ui: &mut Ui, track: &Track, r: Rect) {
     row.spacing_mut().item_spacing.x = 4.0;
     let size = vec2((r.width() - 4.0) / 2.0, ROW);
     let name = crate::localized_format!("Mute for {}", track.name);
-    if text_toggle(&mut row, size, "M", track.mixer.mute, t.mute, &name).clicked() {
+    let mute = text_toggle(&mut row, size, "M", track.mixer.mute, t.mute, &name);
+    if super::track_header::swipe(app, &row, &mute, super::track_header::What::Mute, id, track.mixer.mute) && mute.clicked() {
         let held = row.input(|i| i.modifiers);
         if !super::multi::toggle(app, id, "mix.mute", track.mixer.mute, held) {
             crate::solo_mute::mute_click(app, id, held);
@@ -520,7 +539,10 @@ fn mute_solo(app: &mut SoundApp, ui: &mut Ui, track: &Track, r: Rect) {
         crate::solo_mute::mark_solo_safe(&row, &solo, track.mixer.solo);
     }
     let held = row.input(|i| i.modifiers);
-    if solo.clicked() && !super::multi::toggle(app, id, "mix.solo", track.mixer.solo, held) {
+    if super::track_header::swipe(app, &row, &solo, super::track_header::What::Solo, id, track.mixer.solo)
+        && solo.clicked()
+        && !super::multi::toggle(app, id, "mix.solo", track.mixer.solo, held)
+    {
         crate::solo_mute::solo_click(app, id, held);
     }
 }

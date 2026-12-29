@@ -51,8 +51,8 @@ pub(crate) fn show(app: &mut SoundApp, ui: &mut Ui) {
                 ui.end_row();
                 ui.label(text("As"));
                 ui.horizontal(|ui| {
-                    ui.radio_value(&mut ask.aliases, false, text("Copies"));
-                    ui.radio_value(&mut ask.aliases, true, text("Aliases"));
+                    crate::widgets::radio_value(ui, &mut ask.aliases, false, text("Copies"));
+                    crate::widgets::radio_value(ui, &mut ask.aliases, true, text("Aliases"));
                 });
                 ui.end_row();
                 ui.label(text("Spacing"));
@@ -62,7 +62,9 @@ pub(crate) fn show(app: &mut SoundApp, ui: &mut Ui) {
                         ask.spacing = "auto";
                     }
                     for (value, label) in [("auto", "Auto"), ("bar", "Bar"), ("beat", "Beat")] {
-                        ui.add_enabled_ui(!ask.aliases || value == "auto", |ui| ui.radio_value(&mut ask.spacing, value, text(label)));
+                        ui.add_enabled_ui(!ask.aliases || value == "auto", |ui| {
+                            crate::widgets::radio_value(ui, &mut ask.spacing, value, text(label))
+                        });
                     }
                 });
                 ui.end_row();

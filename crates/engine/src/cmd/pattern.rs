@@ -69,7 +69,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Add Pattern Row",
             [],
             None,
-            "{clip, pitch?: 0..127 | controller?: 0..127|\"pitch_bend\"|\"pressure\" | automation?: a lane of the track as automation.set_point takes it (volume, pan, plugin:a:<parameter>, ...), whose steps' velocity 0..127 spans low?..high? | from_clip?: a row for each pitch of that MIDI clip, name?, color?: [r,g,b], channel?: 0..15, index?} → {rows: [ids added]}",
+            "{clip, pitch?: 0..127 | controller?: 0..127|\"pitch_bend\"|\"pressure\" | automation?: a lane of the track as automation.set_point takes it (volume, pan, plugin:a:<parameter>, ...), whose steps' velocity 0..127 spans `low`..`high`; not played in a Clip Grid cell, and then there is a warning | from_clip?: a row for each pitch of that MIDI clip, name?, color?: [r,g,b], channel?: 0..15, index?, low?, high?} → {rows: [ids added]}",
             always,
             row_add
         ),
@@ -373,6 +373,13 @@ pub(super) fn create(e: &mut Engine, p: &Value) -> Result<Value> {
     Ok(json!({"clip": id, "start": at, "end": end}))
 }
 
+/// What automation rows do in a cell of the Clip Grid.
+pub const IN_CELL: &str = "Automation rows don't play in a Clip Grid cell. Copy the cell to the tracks to hear this row";
+
+pub fn in_cell(e: &Engine, clip: ClipId) -> bool {
+    crate::grid::cell(e.session(), clip).is_some()
+}
+
 fn get(e: &mut Engine, p: &Value) -> Result<Value> {
     const CMD: &str = "pattern.get";
     let id = clip_id(p, CMD)?;
@@ -383,6 +390,9 @@ fn get(e: &mut Engine, p: &Value) -> Result<Value> {
         m.insert("ticks".into(), json!(ticks));
         m.insert("offset".into(), json!(data.offset));
         m.insert("detached".into(), json!(data.detached));
+        if data.pattern.rows.iter().any(|r| r.target == Target::Automation) && in_cell(e, id) {
+            m.insert("warning".into(), json!(IN_CELL));
+        }
     }
     Ok(v)
 }

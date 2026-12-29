@@ -4817,6 +4817,17 @@ fn with_transparency_a_selected_clips_waveform_reads_on_what_shows() {
     assert!(ratio >= 4.5, "waveform {wave:?} on {shows:?} ({body:?} over {lane_bg:?}) is only {ratio:.2}:1");
 }
 
+/// The rectangles in what is drawn, also those that share a mesh, as the notes of a clip do.
+fn drawn_rects(shape: &Shape) -> Vec<Rect> {
+    match shape {
+        Shape::Rect(r) => vec![r.rect],
+        Shape::Mesh(m) => {
+            m.vertices.as_chunks::<4>().0.iter().map(|quad| quad.iter().fold(Rect::NOTHING, |r, v| r.union(Rect::from_pos(v.pos)))).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// A note too short to see is drawn 2 points wide; when that carries it across the selection's
 /// start, the selected part draws it too.
 #[test]
@@ -4839,11 +4850,9 @@ fn a_short_note_reaching_into_the_selection_is_drawn_there() {
     h.state_mut().engine.execute("edit.select", &json!({"tracks": [track.0], "start": sel_start, "end": sel_start + 96_000})).unwrap();
     h.run_steps(2);
     let sel_x = x_of(h.state().engine.session(), tl, sel_start);
-    let in_selected_part = h.output().shapes.iter().any(|c| match &c.shape {
-        Shape::Rect(r) => {
-            (r.rect.min.x - note_x).abs() < 0.6 && r.rect.width() < 3.0 && c.clip_rect.min.x >= sel_x - 1.0 && r.rect.max.x > c.clip_rect.min.x
-        }
-        _ => false,
+    let in_selected_part = h.output().shapes.iter().any(|c| {
+        let mark = |r: &Rect| (r.min.x - note_x).abs() < 0.6 && r.width() < 3.0 && c.clip_rect.min.x >= sel_x - 1.0 && r.max.x > c.clip_rect.min.x;
+        drawn_rects(&c.shape).iter().any(mark)
     });
     assert!(in_selected_part, "the note's 2-point mark reaches into the selected part and is drawn there");
 }
@@ -4981,9 +4990,8 @@ fn a_note_starting_just_inside_the_views_right_edge_is_drawn() {
         s.track_mut(track).and_then(Track::playlist_mut).unwrap().clips = vec![clip];
         h.run_steps(2);
         // Two ticks can start on the same sample, so the notes are counted, not looked up by x.
-        let near_edge =
-            |r: &egui::epaint::RectShape| r.rect.height() <= 6.01 && r.rect.width() < 6.0 && xs.iter().any(|&x| (r.rect.min.x - x).abs() < 0.01);
-        let drawn = h.output().shapes.iter().filter(|c| matches!(&c.shape, Shape::Rect(r) if near_edge(r))).count();
+        let near_edge = |r: &Rect| r.height() <= 6.01 && r.width() < 6.0 && xs.iter().any(|&x| (r.min.x - x).abs() < 0.01);
+        let drawn = h.output().shapes.iter().flat_map(|c| drawn_rects(&c.shape)).filter(near_edge).count();
         if drawn < xs.len() {
             missing.push((spp, scroll, xs.len() - drawn, tl.max.x));
         }

@@ -629,6 +629,14 @@ pub(crate) fn slot_letter(slot: usize) -> String {
 /// not, goes to the live region and the status line.
 /// Returns whether the plugin went in, or was already there and is kept: false when that one couldn't be loaded again.
 pub(crate) fn insert(app: &mut SoundApp, plugin: &Plugin, preset: Option<&str>) -> bool {
+    match app.plugin_browser.target {
+        // In the Studio layout the other selected strips take the insert too.
+        Some(Target::Insert(t, _)) => crate::studio::multi::mirrored(app, t, |app| insert_one(app, plugin, preset)),
+        _ => insert_one(app, plugin, preset),
+    }
+}
+
+fn insert_one(app: &mut SoundApp, plugin: &Plugin, preset: Option<&str>) -> bool {
     let instrument = plugin.instrument();
     if preset.is_some() && instrument {
         app.plugin_browser.note =

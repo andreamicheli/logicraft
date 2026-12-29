@@ -22,6 +22,7 @@ mod params;
 pub mod pitch_detect;
 pub mod pitch_track;
 pub mod plugin_activity;
+pub mod plugin_hold;
 pub mod plugins;
 pub mod spectrum;
 pub mod tune;

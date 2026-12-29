@@ -11,15 +11,21 @@ pub use track_paths::{PathRef, PathView, feeds_output, path_view, tracks_using_p
 
 mod aaf;
 mod arrange;
+pub mod arrangement;
 mod audio_midi;
 mod audiosuite;
 mod auto_rename;
+mod automation_delete;
+mod bounce_place;
+pub mod chord_parts;
+mod chord_song;
 pub mod chords;
 pub(crate) mod clap;
 mod clip;
 mod clip_list;
 mod clip_more;
 pub mod controls;
+pub mod describe;
 mod edit;
 mod edit_more;
 mod event;
@@ -29,12 +35,14 @@ mod file;
 pub mod folder_block;
 pub(crate) mod freeze;
 mod grid;
+mod grid_clip;
 mod grid_pads;
 mod health;
 pub(crate) mod impulse;
 mod impulse_library;
 mod insert_sections;
 mod instrument;
+pub(crate) mod known;
 pub(crate) mod loops;
 mod merge_strip;
 mod midi;
@@ -48,17 +56,19 @@ mod midifx;
 mod mix;
 pub(crate) mod more_util;
 pub(crate) mod names;
+mod new_tracks;
 mod note_names;
 mod options;
 mod param_key;
 pub mod patch;
 mod patch_audio;
 mod patch_factory;
-mod pattern;
+pub mod pattern;
 mod plugin_params;
 mod plugin_presets;
 mod plugin_state;
 mod plugins;
+pub mod project;
 mod query;
 mod region;
 mod region_edit;
@@ -74,6 +84,7 @@ pub mod source_file;
 pub(crate) use source_file::Change;
 mod stacks;
 mod steps;
+mod strip_setting;
 mod strip_silence;
 mod surround;
 mod tab;
@@ -111,7 +122,7 @@ mod panic_probe {
     use crate::cmd;
 
     pub fn specs() -> Vec<CommandSpec> {
-        vec![cmd!(noundo "test.panic_probe", "Panic Probe", [], None, "{}", always, probe)]
+        vec![cmd!(noundo "test.panic_probe", "Panic Probe", [], None, "{panic?}", always, probe)]
     }
 
     fn probe(e: &mut Engine, p: &Value) -> Result<Value> {
@@ -134,6 +145,7 @@ pub use event_more::{BEAT_ANALYSIS_MAX_MINUTES, MIDI_OFFSET_SECONDS, identify_st
 pub use file::{bounce_job, stems_job};
 pub(crate) use impulse_library::Run as ImpulseRun;
 pub use insert_sections::{INSERT_SECTIONS, InsertSection, SECTION_SLOTS};
+pub use known::{check as check_params, check_against as check_params_against};
 pub(crate) use midi::KEPT_BY_UNDO as MIDI_EDITOR_KEPT_BY_UNDO;
 pub(crate) use midi::reference_kept_by_undo as midi_reference_kept_by_undo;
 pub(crate) use midi::sort_edited_notes;
@@ -225,11 +237,13 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(edit_more::specs());
         v.extend(folder_block::specs());
         v.extend(arrange::specs());
+        v.extend(automation_delete::specs());
         v.extend(view::specs());
         v.extend(track::specs());
         v.extend(freeze::specs());
         v.extend(patch::specs());
         v.extend(stacks::specs());
+        v.extend(strip_setting::specs());
         v.extend(track_rename::specs());
         v.extend(clip::specs());
         v.extend(event::specs());
@@ -262,6 +276,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(vst3::specs());
         v.extend(surround::specs());
         v.extend(plugin_params::specs());
+        v.extend(describe::specs());
         v.extend(plugin_presets::specs());
         v.extend(plugin_state::specs());
         v.extend(plugins::specs());
@@ -278,12 +293,17 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(room_tone::specs());
         v.extend(extension::specs());
         v.extend(section::specs());
+        v.extend(new_tracks::specs());
+        v.extend(project::specs());
+        v.extend(bounce_place::specs());
+        v.extend(arrangement::specs());
         v.extend(region_edit::specs());
         v.extend(reverse::specs());
         v.extend(region::specs());
         v.extend(midifx::specs());
         v.extend(sidechain::specs());
         v.extend(chords::specs());
+        v.extend(chord_parts::specs());
         v.extend(track_icon::specs());
         v.extend(controls::specs());
         v.extend(pattern::specs());
@@ -292,6 +312,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(tune::specs());
         v.extend(warp::specs());
         v.extend(grid::specs());
+        v.extend(grid_clip::specs());
         v.extend(grid_pads::specs());
         #[cfg(test)]
         v.extend(panic_probe::specs());

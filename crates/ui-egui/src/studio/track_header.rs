@@ -27,7 +27,10 @@ pub(crate) fn show(app: &mut SoundApp, ui: &mut Ui, track: &Track, head: Rect, s
     crate::track_reorder::begin(app, &bg, id, crate::track_reorder::View::Edit);
     // What its menu opens gives the focus back to the name, because the background can't take it.
     let name_id = ui.scope_id().with(("name", id.0));
-    bg.context_menu(|ui| track_context_menu(app, ui, id, name_id));
+    bg.context_menu(|ui| {
+        track_context_menu(app, ui, id, name_id);
+        super::track_menu::extras(app, ui, id);
+    });
     let p = ui.painter().clone();
     p.rect_filled(head.with_max_x(head.min.x + 4.0), 0.0, crate::theme::rgb(track.color));
     let number = app.engine.session().track_index(id).map_or(0, |i| i + 1);
@@ -126,7 +129,10 @@ fn name(app: &mut SoundApp, ui: &mut Ui, track: &Track, r: Rect, id: egui::Id, s
     } else if resp.clicked() {
         select(app, ui, track.id);
     }
-    resp.context_menu(|ui| track_context_menu(app, ui, track.id, resp.id));
+    resp.context_menu(|ui| {
+        track_context_menu(app, ui, track.id, resp.id);
+        super::track_menu::extras(app, ui, track.id);
+    });
     crate::track_reorder::begin(app, &resp, track.id, crate::track_reorder::View::Edit);
 }
 
@@ -141,7 +147,7 @@ struct Swipe {
 }
 
 /// Take the swipe on to the button `r` of `track`. Whether the button's own click is still to be run.
-fn swipe(app: &mut SoundApp, ui: &Ui, resp: &egui::Response, what: What, track: TrackId, on: bool) -> bool {
+pub(super) fn swipe(app: &mut SoundApp, ui: &Ui, resp: &egui::Response, what: What, track: TrackId, on: bool) -> bool {
     let key = egui::Id::unique("studio_header_swipe");
     let (pressed, down, at) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down(), i.pointer.latest_pos()));
     if pressed && resp.is_pointer_button_down_on() {
@@ -175,7 +181,7 @@ fn swipe(app: &mut SoundApp, ui: &Ui, resp: &egui::Response, what: What, track: 
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum What {
+pub(super) enum What {
     Mute,
     Solo,
     Record,
@@ -255,8 +261,9 @@ fn automation(app: &mut SoundApp, ui: &mut Ui, track: &Track, param: &AutoParam,
     let text = crate::localization::text;
     let r = r.shrink2(vec2(0.0, 1.5));
     super::lanes::disclosure(app, ui, track, Rect::from_center_size(pos2(r.min.x - 9.0, r.center().y), vec2(16.0, 16.0)));
-    let (mode_r, rest) = r.split_left_right_at_x(r.min.x + 74.0);
-    let (param_r, value_r) = rest.split_left_right_at_x((rest.max.x - 54.0).max(rest.min.x + 40.0));
+    let (mode_r, rest) = r.split_left_right_at_x(r.min.x + 62.0);
+    let fields = super::automation_fields::width(rest.width() - 58.0);
+    let (param_r, value_r) = rest.split_left_right_at_x((rest.max.x - fields).max(rest.min.x + 40.0));
     let mode = track.mixer.automation_mode;
     let id = track.id.0;
     let key = |what: &str| egui::Id::unique(("studio_automation", what.to_owned(), id));
@@ -282,20 +289,7 @@ fn automation(app: &mut SoundApp, ui: &mut Ui, track: &Track, param: &AutoParam,
             let _ = app.run("track.view", json!({"track": id, "view": to}));
         });
     });
-    let value = value_text(param, crate::edit_window::value_at(track, param, app.position()));
-    let well = value_r.with_min_x(value_r.min.x + 4.0);
-    ui.painter().rect(well, 3.0, t.slot_bg, Stroke::new(1.0, t.border), StrokeKind::Inside);
-    ui.painter().with_clip_rect(well.intersect(ui.clip_rect())).text(
-        well.center(),
-        Align2::CENTER_CENTER,
-        &value,
-        crate::theme::regular(11.0),
-        t.text,
-    );
-    let resp = ui.interact(well, key("value"), Sense::hover());
-    let said = crate::localized_format!("{parameter} at the playhead: {value}", parameter = shown, value = value);
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &said));
-    resp.on_hover_text(said);
+    super::automation_fields::show(app, ui, track, param, value_r.with_min_x(value_r.min.x + 4.0));
 }
 
 pub(super) fn value_text(param: &AutoParam, v: f32) -> String {
@@ -370,7 +364,15 @@ fn pan(app: &mut SoundApp, ui: &mut Ui, track: &Track, r: Rect) {
     let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("studio_pan", track.id.0)).max_rect(r));
     let tip = crate::localized_format!("{} pan", track.name);
     let resp = crate::widgets::pan_knob(&mut child, r.height(), &mut value, &tip);
-    if resp.double_clicked() || (resp.clicked() && ui.input(|i| i.modifiers.alt)) {
+    // A double-click types the value; the knob's own centring on it is not sent.
+    let typed = super::pointer::pan_entry(ui, &resp, now);
+    if resp.double_clicked() {
+        value = now;
+    }
+    if let Some(v) = typed {
+        value = v;
+    }
+    if resp.clicked() && ui.input(|i| i.modifiers.alt) {
         crate::edit_window::reset_pan(app, track);
     } else if (value - now).abs() > f32::EPSILON {
         let to: Vec<f32> = if stereo { pans.iter().map(|p| (p + value - now).clamp(-1.0, 1.0)).collect() } else { vec![value] };
