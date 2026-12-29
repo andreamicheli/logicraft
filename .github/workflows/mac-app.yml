@@ -8,7 +8,7 @@ on:
       runner:
         description: Runner to build on; an arm64 one cross-compiles the x86_64 app
         type: choice
-        default: macos-15-intel
+        default: macos-26-intel
         options: [macos-15-intel, macos-26-intel, macos-15, macos-26, macos-14]
 
 permissions:
@@ -22,7 +22,7 @@ concurrency:
 jobs:
   mac-app:
     name: macOS x86_64 (ad-hoc signed)
-    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     timeout-minutes: 120
     env:
       CARGO_TERM_COLOR: always
