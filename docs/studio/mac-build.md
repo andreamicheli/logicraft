@@ -16,8 +16,11 @@ identity and not notarized, so macOS blocks a downloaded copy until you clear it
 
    Leave scheduled workflows off.
 
-The build runs on each push to `main`. To run it by hand: **Actions** > **Mac app** >
+The build runs only by hand: **Actions** > **Mac app** >
 **Run workflow**. A newer run of the same branch cancels the one in progress.
+
+A run that ends after 15 minutes with "The job was not acquired by Runner" never started: no hosted
+Mac was free. Run it again.
 
 ## Download
 
